@@ -1,5 +1,8 @@
 'use client';
 
+import { ActionFeedback, showResults } from '@/components/ui/workspace-action'
+import { requestReason } from '@/components/ui/action-dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { AuditPanel } from '@/components/layout/AuditPanel';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -25,7 +28,7 @@ import { LearningCategoryItem, EducationLevelItem, DiscoveryJobItem } from '@/ty
 type Section = 'overview' | 'users' | 'courses' | 'ai' | 'categories' | 'discovery' | 'audit';
 type ServiceStatus = 'online' | 'offline';
 
-interface Stats { totalUsers: number; totalStudents: number; totalInstructors: number; totalCourses: number; publishedCourses: number; totalLessons: number; totalQuizSubmissions: number; totalIndexedChunks: number; paidDemoOrders?: number; demoAmount?: number }
+interface Stats { openTickets?: number; activeClasses?: number; pendingReviews?: number; pendingProfiles?: number; totalUsers: number; totalStudents: number; totalInstructors: number; totalCourses: number; publishedCourses: number; totalLessons: number; totalQuizSubmissions: number; totalIndexedChunks: number; paidDemoOrders?: number; demoAmount?: number }
 interface UserItem { id: string; name: string; email: string; role: string; isActive: boolean; createdAt: string }
 interface CourseItem { id: string; title: string; instructor: { fullName: string }; level: string; educationLevelName?: string; totalLessons: number; status: 'draft' | 'published' | 'archived' | 'in_review' }
 interface UsageByFeature { feature: string; tokens: number; requests: number }
@@ -66,7 +69,7 @@ const emptyStats: Stats = { totalUsers: 0, totalStudents: 0, totalInstructors: 0
 function StatusPill({ status }: { status: ServiceStatus }) {
   const online = status === 'online';
   return (
-    <Badge variant={online ? 'success' : 'destructive'} className="gap-1.5 px-2.5 py-1 text-[11px] font-bold">
+    <Badge variant={online ? 'success' : 'destructive'} className="gap-1.5 px-2.5 py-1 text-xs font-bold">
       <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-rose-500'}`} />
       {online ? 'Sẵn sàng' : 'Không kết nối'}
     </Badge>
@@ -92,35 +95,42 @@ export default function AdminDashboardPage() {
   const [role, setRole] = useState('all');
   const [actionMessage, setActionMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  const load = async () => {
+  const [page, setPage] = useState(0);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const load = () => { setActionMessage(null); setRefresh(value => value + 1) };
+  useEffect(() => setActionMessage(null), [section, page, role, search]);
+  useEffect(() => {
+    if (!isAuthorized) return;
+    let active = true;
     setLoading(true);
-    const [statsResult, usersResult, coursesResult, monitoringResult] = await Promise.allSettled([
-      adminApi.getStats(), adminApi.getUsers(), adminApi.getCourses(), adminApi.getAIMonitoring(),
-    ]);
-    if (statsResult.status === 'fulfilled') setStats(statsResult.value.data?.data || emptyStats);
-    if (usersResult.status === 'fulfilled') setUsers(usersResult.value.data?.data || []);
-    if (coursesResult.status === 'fulfilled') setCourses(coursesResult.value.data?.data || []);
-    if (monitoringResult.status === 'fulfilled') setMonitoring(monitoringResult.value.data?.data || null);
-    if (statsResult.status === 'rejected' && usersResult.status === 'rejected') {
-      setActionMessage({
-        kind: 'error',
-        text:
-          (statsResult.reason as any)?.response?.data?.detail ||
-          'Không tải được dữ liệu quản trị. Vui lòng thử lại.',
-      });
-    }
-    setLoading(false);
-  };
-
-  useEffect(() => { if (isAuthorized) load(); }, [isAuthorized]);
+    if (section === 'users') setUsers([]);
+    const timer = setTimeout(async () => {
+      try {
+        if (section === 'users') {
+          const response = await adminApi.getUsers({ search, role, offset: page * 25, limit: 25 });
+          if (active) { setUsers(response.data.data); setTotalUsers(response.data.total); }
+        } else if (section === 'overview') {
+          const response = await adminApi.getStats();
+          if (active) setStats(response.data.data);
+        } else if (section === 'courses') {
+          const response = await adminApi.getCourses();
+          if (active) setCourses(response.data.data);
+        } else if (section === 'ai') {
+          const response = await adminApi.getAIMonitoring();
+          if (active) setMonitoring(response.data.data);
+        }
+      } catch {
+        if (active) setActionMessage({ kind: 'error', text: 'Không tải được dữ liệu quản trị. Vui lòng thử lại.' });
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, section === 'users' ? 200 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [isAuthorized, page, refresh, role, search, section]);
   useEffect(() => {
     if (window.location.hash === '#ai') router.replace('/admin-dashboard?tab=ai', { scroll: false });
   }, [router]);
-
-  const filteredUsers = useMemo(() => users.filter((user) => {
-    const q = search.toLowerCase();
-    return (!q || user.name.toLowerCase().includes(q) || user.email.toLowerCase().includes(q)) && (role === 'all' || user.role === role);
-  }), [users, search, role]);
 
   const reportError = (err: unknown, fallback: string) => {
     const detail =
@@ -129,32 +139,43 @@ export default function AdminDashboardPage() {
     setActionMessage({ kind: 'error', text: typeof detail === 'string' && detail ? detail : messages.join(' ') || fallback });
   };
 
-  const toggleUser = async (id: string) => {
-    setActionMessage(null);
-    try {
-      await adminApi.toggleUserStatus(id);
-      setUsers((items) => items.map((u) => u.id === id ? { ...u, isActive: !u.isActive } : u));
-      setActionMessage({ kind: 'ok', text: 'Đã cập nhật trạng thái tài khoản.' });
-    } catch (err) {
-      reportError(err, 'Không cập nhật được trạng thái tài khoản.');
-    }
+  const [decision, setDecision] = useState<{ user: UserItem; role?: string } | null>(null);
+  const [reason, setReason] = useState('');
+  const [savingDecision, setSavingDecision] = useState(false);
+  const [decisionError, setDecisionError] = useState('');
+  const roleNames: Record<string, string> = { student: 'Học viên', instructor: 'Giảng viên', admin: 'Quản trị viên' };
+  const requestDecision = (id: string, role?: string) => {
+    const user = users.find(item => item.id === id);
+    if (!user) return;
+    setDecision({ user, role });
+    setReason('');
+    setDecisionError('');
   };
 
-  const changeRole = async (id: string, newRole: string) => {
-    setActionMessage(null);
+  const submitDecision = async () => {
+    if (!decision || savingDecision || reason.trim().length < 3) return;
+    const { user, role } = decision;
+    setSavingDecision(true);
     try {
-      await adminApi.changeUserRole(id, newRole);
-      setUsers((items) => items.map((u) => u.id === id ? { ...u, role: newRole } : u));
-      setActionMessage({ kind: 'ok', text: 'Đã cập nhật vai trò người dùng.' });
+      const response = role
+        ? await adminApi.changeUserRole(user.id, role, reason.trim())
+        : await adminApi.setUserStatus(user.id, !user.isActive, reason.trim());
+      setUsers(items => items.map(item => item.id === user.id ? { ...item, ...response.data.data } : item));
+      setDecision(null);
+      if (role && role !== decision.user.role) load();
+      setActionMessage({ kind: 'ok', text: response.data.message });
     } catch (err) {
-      reportError(err, 'Không cập nhật được vai trò người dùng.');
+      const detail = (err as any)?.response?.data?.detail;
+      setDecisionError(typeof detail === 'string' ? detail : 'Không lưu được thay đổi. Vui lòng thử lại.');
+    } finally {
+      setSavingDecision(false);
     }
   };
 
   const changeCourse = async (id: string, newStatus: CourseItem['status']) => {
     setActionMessage(null);
     const returning = newStatus === 'draft' && courses.find((course) => course.id === id)?.status === 'in_review';
-    const note = returning ? window.prompt('Lý do trả khóa học về bản nháp?')?.trim() : undefined;
+    const note = returning ? (await requestReason('Lý do trả khóa học về bản nháp?'))?.trim() : undefined;
     if (returning && !note) return;
     try {
       await adminApi.changeCourseStatus(id, newStatus, note);
@@ -167,11 +188,11 @@ export default function AdminDashboardPage() {
 
   const heading: Record<Section, [string, string]> = {
     audit: ['Nhật ký hoạt động', 'Theo dõi những thay đổi quan trọng trên hệ thống.'],
-    overview: ['Bảng điều khiển Quản trị viên', 'Tổng quan vận hành hệ thống SmartTutor LMS.'],
+    overview: ['Tổng quan hệ thống', 'Tổng quan vận hành hệ thống SmartTutor LMS.'],
     users: ['Quản lý tài khoản & phân quyền', 'Quản lý trạng thái truy cập và vai trò người dùng.'],
     courses: ['Kiểm duyệt khóa học', 'Xuất bản, đưa về bản nháp hoặc lưu trữ từng khóa học.'],
     ai: ['Giám sát AI & dữ liệu', 'Trạng thái được kiểm tra từ backend, PostgreSQL/pgvector và AI Service.'],
-    categories: ['Quản lý Danh mục & Cấp học', 'Cấu hình động lĩnh vực, môn học và cấp độ đào tạo mà không cần sửa mã nguồn.'],
+    categories: ['Lĩnh vực và cấp học', 'Cấu hình động lĩnh vực, môn học và cấp độ đào tạo mà không cần sửa mã nguồn.'],
     discovery: ['Trung tâm Khám phá Học liệu AI', 'AI tự động tìm kiếm, đề xuất chương trình, video và học liệu mở để Admin duyệt.'],
   };
 
@@ -180,10 +201,10 @@ export default function AdminDashboardPage() {
   }
 
   return (
-    <main className="mx-auto max-w-[1600px] space-y-6 p-5 sm:p-7 lg:p-8 font-sans">
+    <main tabIndex={-1} id="admin-results" className="mx-auto max-w-[1440px] space-y-4 p-4 sm:p-5 lg:p-6 font-sans">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{heading[section][0]}</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-2xl">{heading[section][0]}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{heading[section][1]}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -198,21 +219,34 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {actionMessage && (
-        <div
-          role={actionMessage.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border px-3.5 py-2.5 text-xs font-semibold ${
-            actionMessage.kind === 'error'
-              ? 'border-destructive/30 bg-destructive/10 text-destructive'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-          }`}
-        >
-          {actionMessage.text}
-        </div>
-      )}
+      {actionMessage && <ActionFeedback error={actionMessage.kind === "error"} message={actionMessage.text} />}
 
+      <Dialog open={Boolean(decision)} onOpenChange={open => { if (!open && !savingDecision) setDecision(null); }}>
+        {decision && <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{decision.role ? 'Đổi vai trò' : decision.user.isActive ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}</DialogTitle>
+            <DialogDescription>{decision.user.name} · {decision.user.email}</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm">{decision.role
+            ? roleNames[decision.user.role] + ' → ' + roleNames[decision.role]
+            : decision.user.isActive ? 'Các phiên đăng nhập hiện tại sẽ hết hiệu lực.' : 'Người dùng sẽ có thể đăng nhập lại.'}</p>
+          <label className="space-y-2 text-sm">Lý do thay đổi
+            <Textarea value={reason} minLength={3} maxLength={500} onChange={e => setReason(e.target.value)} />
+          </label>
+          {decisionError && <p role="alert" className="text-sm text-destructive">{decisionError}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={savingDecision} onClick={() => setDecision(null)}>Hủy</Button>
+            <Button disabled={savingDecision || reason.trim().length < 3} onClick={submitDecision}>{savingDecision ? 'Đang lưu…' : 'Xác nhận'}</Button>
+          </DialogFooter>
+        </DialogContent>}
+      </Dialog>
       {section === 'overview' && <Overview stats={stats} />}
-      {section === 'users' && <UsersPanel users={filteredUsers} search={search} role={role} setSearch={setSearch} setRole={setRole} onToggle={toggleUser} onRoleChange={changeRole} />}
+      {section === 'users' && <UsersPanel users={users} search={search} role={role} setSearch={v => { setSearch(v); setPage(0); }} setRole={v => { setRole(v); setPage(0); }} onToggle={requestDecision} onRoleChange={requestDecision} />}
+      {section === 'users' && <nav aria-label="Phân trang người dùng" className="flex items-center gap-3">
+        <Button variant="outline" size="sm" disabled={loading || page === 0} onClick={() => { showResults('admin-results'); setPage(page - 1) }}>Trước</Button>
+        <span className="text-sm" role="status">{loading ? 'Đang tải…' : `Trang ${page + 1} · ${totalUsers} tài khoản`}</span>
+        <Button variant="outline" size="sm" disabled={loading || (page + 1) * 25 >= totalUsers} onClick={() => { showResults('admin-results'); setPage(page + 1) }}>Sau</Button>
+      </nav>}
       {section === 'courses' && <CoursesPanel courses={courses} onStatusChange={changeCourse} />}
       {section === 'ai' && <AiPanel monitoring={monitoring} />}
       {section === 'categories' && <CategoriesPanel onMessage={setActionMessage} />}
@@ -224,13 +258,13 @@ export default function AdminDashboardPage() {
 
 function Overview({ stats }: { stats: Stats }) {
   const cards = [
-    [Users, 'Tổng người dùng', stats.totalUsers, `${stats.totalStudents} học sinh/sinh viên · ${stats.totalInstructors} giảng viên`],
+    [Users, 'Tổng người dùng', stats.totalUsers, `${stats.totalStudents} học viên · ${stats.totalInstructors} giảng viên`],
     [BookOpen, 'Tổng khóa học', stats.totalCourses, `${stats.publishedCourses} đã xuất bản`],
-    [Layers, 'Bài học & Nội dung', stats.totalLessons, `${stats.totalQuizSubmissions} lượt làm bài kiểm tra`],
-    [Database, 'Kho tri thức AI (pgvector)', stats.totalIndexedChunks, 'Đoạn văn bản/phụ đề đã số hóa cho RAG'],
+    [Layers, 'Bài học', stats.totalLessons, `${stats.totalQuizSubmissions} lượt làm bài kiểm tra`],
+    [Database, 'Học liệu AI', stats.totalIndexedChunks, 'Đoạn học liệu đã lập chỉ mục'],
   ] as const;
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {cards.map(([Icon, title, value, sub]) => (
         <Card key={title}>
           <CardContent className="p-5">
@@ -245,8 +279,27 @@ function Overview({ stats }: { stats: Stats }) {
           </CardContent>
         </Card>
       ))}
+      <section className="rounded-xl border bg-card p-5 sm:col-span-2 xl:col-span-4">
+        <h2 className="mb-3 text-base font-semibold">Công việc quản trị</h2>
+        <div className="grid gap-1 md:grid-cols-2 md:gap-x-6">
+      {([
+        ['Lớp đang giảng dạy', stats.activeClasses, '/classes'],
+        ['Khóa học chờ duyệt', stats.pendingReviews, '/admin-dashboard?tab=courses'],
+        ['Yêu cầu hỗ trợ đang mở', stats.openTickets, '/help#support'],
+        ['Hồ sơ chờ xác minh', stats.pendingProfiles, '/admin-catalog?tab=requests'],
+      ] as const).map(([label, value, href]) => value !== undefined && <Link href={href} key={label}
+        className="flex items-center justify-between gap-3 rounded-lg px-3 py-3 transition hover:bg-accent focus-visible:ring-2">
+        <span className="block text-sm font-medium">{label}</span><strong className="grid min-w-9 place-items-center rounded-lg bg-accent px-2 py-1 text-base text-accent-foreground">{value}</strong>
+      </Link>)}
+        </div>
+      </section>
+      <Card className="p-5 sm:col-span-2">
+        <h2 className="font-semibold">Trạng thái xuất bản</h2>
+        <p className="mt-2 text-sm text-muted-foreground">{stats.publishedCourses} / {stats.totalCourses} khóa học đã xuất bản</p>
+        <progress className="mt-4 block h-2.5 w-full overflow-hidden rounded-full accent-primary" max={stats.totalCourses || 1} value={stats.publishedCourses} />
+      </Card>
       {stats.demoAmount !== undefined && (
-        <Card>
+        <Card className="sm:col-span-2">
           <CardContent className="space-y-2 p-5">
             <p className="text-sm font-semibold">Tổng thanh toán Demo</p>
             <p className="text-2xl font-bold">{new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(stats.demoAmount)}</p>
@@ -267,7 +320,7 @@ function UsersPanel({ users, search, role, setSearch, setRole, onToggle, onRoleC
           <p className="mt-1 text-xs text-muted-foreground">Khóa tài khoản hoặc phân quyền giảng viên, quản trị viên.</p>
         </div>
         <div className="flex gap-2">
-          <Input placeholder="Tìm theo tên hoặc email..." value={search} onChange={(e) => setSearch(e.target.value)} className="h-8 w-56 text-xs" />
+          <Input placeholder="Tìm theo tên hoặc email..." value={search} onChange={(e) => setSearch(e.target.value)} className="h-10 w-full sm:w-56 text-sm" />
           <select value={role} onChange={(e) => setRole(e.target.value)} className="rounded-lg border border-input bg-background px-2.5 text-xs font-semibold text-foreground shadow-sm">
             <option value="all">Tất cả vai trò</option>
             <option value="student">Học viên</option>
@@ -301,13 +354,13 @@ function UsersPanel({ users, search, role, setSearch, setRole, onToggle, onRoleC
                   </select>
                 </td>
                 <td className="p-4">
-                  <Badge variant={u.isActive ? 'success' : 'destructive'} className="text-[11px] font-bold">
+                  <Badge variant={u.isActive ? 'success' : 'destructive'} className="text-xs font-bold">
                     {u.isActive ? 'Đang hoạt động' : 'Bị khóa'}
                   </Badge>
                 </td>
                 <td className="p-4">
                   <Button variant="outline" size="sm" onClick={() => onToggle(u.id)} className="gap-1.5 text-xs font-semibold">
-                    {u.isActive ? <Lock className="h-3.5 w-3.5 text-destructive" /> : <Unlock className="h-3.5 w-3.5 text-emerald-600" />}
+                    {u.isActive ? <Lock className="h-3.5 w-3.5 text-destructive" /> : <Unlock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />}
                     {u.isActive ? 'Khóa' : 'Mở khóa'}
                   </Button>
                 </td>
@@ -414,11 +467,11 @@ function AiPanel({ monitoring }: { monitoring: Monitoring | null }) {
               <div>
                 <h2 className="font-bold text-foreground">Lượng token AI đã dùng</h2>
                 <p className="text-xs text-muted-foreground">
-                  Số liệu ghi tại bảng <code className="rounded bg-muted px-1 py-0.5 text-[11px]">ai_usage_logs</code> sau mỗi lượt gọi mô hình.
+                  Số liệu ghi tại bảng <code className="rounded bg-muted px-1 py-0.5 text-xs">ai_usage_logs</code> sau mỗi lượt gọi mô hình.
                 </p>
               </div>
             </div>
-            <Badge variant="secondary" className="text-[11px] font-semibold">
+            <Badge variant="secondary" className="text-xs font-semibold">
               {usage?.requests ?? 0} lượt gọi
             </Badge>
           </div>
@@ -429,7 +482,7 @@ function AiPanel({ monitoring }: { monitoring: Monitoring | null }) {
               <p className="mt-1 text-2xl font-semibold text-foreground">
                 {formatTokens(usage?.totalTokens ?? 0)}
               </p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 {formatTokens(usage?.promptTokens ?? 0)} đầu vào · {formatTokens(usage?.completionTokens ?? 0)} đầu ra
               </p>
             </div>
@@ -438,12 +491,12 @@ function AiPanel({ monitoring }: { monitoring: Monitoring | null }) {
               <p className="mt-1 text-2xl font-semibold text-foreground">
                 {formatTokens(usage?.last7DaysTokens ?? 0)}
               </p>
-              <p className="mt-1 text-[11px] text-muted-foreground">Token tiêu thụ trong tuần</p>
+              <p className="mt-1 text-xs text-muted-foreground">Token tiêu thụ trong tuần</p>
             </div>
             <div className="rounded-lg border border-border p-4">
               <p className="text-xs font-medium text-muted-foreground">Số liệu ước lượng</p>
               <p className="mt-1 text-2xl font-semibold text-foreground">{estimatedPercent}%</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 {estimatedPercent > 0
                   ? 'Phần còn lại là số thật do nhà cung cấp trả về'
                   : 'Toàn bộ đều là số thật do nhà cung cấp trả về'}
@@ -576,14 +629,14 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
 
   return (
     <div className="space-y-6">
-      {/* ── Cây Danh mục Lĩnh vực & Môn học ── */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+      {/* ── Lĩnh vực và môn học ── */}
+      <div className="grid gap-6 grid-cols-1 xl:grid-cols-3">
+        <div className="min-w-0 xl:col-span-2">
           <Card>
-            <div className="border-b border-border p-5 flex items-center justify-between">
+            <div className="border-b border-border p-5 flex flex-wrap gap-y-2 items-center justify-between">
               <div>
                 <h2 className="font-bold text-foreground">Cây Danh mục Lĩnh vực & Môn học ({tree.length} nhóm chính)</h2>
-                <p className="mt-1 text-xs text-muted-foreground">Admin chủ động thêm môn học, phân nhánh cha-con mà không cần sửa code.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Chọn lĩnh vực cha khi thêm môn học để giảng viên và học viên dễ tìm khóa học.</p>
               </div>
               <Button size="sm" variant="outline" onClick={loadData} disabled={loading}>
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Làm mới
@@ -591,33 +644,33 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
             </div>
             <div className="p-5 space-y-4 max-h-[550px] overflow-y-auto">
               {tree.map((parent) => (
-                <div key={parent.id} className="border border-stone-200 rounded-lg p-3.5 bg-stone-50/50 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-stone-900">{parent.name}</span>
-                      <Badge variant={parent.isActive ? 'success' : 'secondary'} className="text-[10px]">
+                <div key={parent.id} className="border border-border rounded-lg p-3.5 bg-background/50 space-y-2.5">
+                  <div className="flex flex-wrap gap-y-2 items-center justify-between">
+                    <div className="flex flex-wrap gap-y-2 items-center gap-2">
+                      <span className="font-bold text-sm text-foreground">{parent.name}</span>
+                      <Badge variant={parent.isActive ? 'success' : 'secondary'} className="text-xs">
                         {parent.isActive ? 'Hoạt động' : 'Đã ẩn'}
                       </Badge>
-                      <span className="text-[11px] text-stone-400">({parent.children?.length || 0} môn con)</span>
+                      <span className="text-xs text-muted-foreground">({parent.children?.length || 0} môn con)</span>
                     </div>
                     <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => toggleCategoryStatus(parent)}>
                       {parent.isActive ? 'Ẩn' : 'Bật'}
                     </Button>
                   </div>
-                  {parent.description && <p className="text-xs text-stone-500">{parent.description}</p>}
+                  {parent.description && <p className="text-xs text-muted-foreground">{parent.description}</p>}
 
                   {/* Môn học con */}
                   {parent.children && parent.children.length > 0 && (
-                    <div className="pl-4 pt-1 border-l-2 border-brand-200 space-y-1.5">
+                    <div className="pl-4 pt-1 border-l-2 border-brand-200 dark:border-brand-800 space-y-1.5">
                       {parent.children.map((ch) => (
-                        <div key={ch.id} className="flex items-center justify-between text-xs py-1 px-2.5 bg-white rounded border border-stone-200">
-                          <span className="font-medium text-stone-800">{ch.name}</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] text-stone-400 font-mono">/{ch.slug}</span>
+                        <div key={ch.id} className="flex flex-wrap gap-y-2 items-center justify-between text-xs py-1 px-2.5 bg-card rounded border border-border">
+                          <span className="font-medium text-foreground">{ch.name}</span>
+                          <div className="flex flex-wrap gap-y-2 items-center gap-2">
+                            <span className="text-xs text-muted-foreground font-mono">/{ch.slug}</span>
                             <button
                               type="button"
                               onClick={() => toggleCategoryStatus(ch)}
-                              className="text-[10px] text-brand-600 hover:underline"
+                              className="text-xs text-brand-600 dark:text-brand-300 hover:underline"
                             >
                               {ch.isActive ? 'Ẩn' : 'Bật'}
                             </button>
@@ -635,12 +688,12 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
         {/* Form thêm danh mục */}
         <div>
           <Card className="p-5 space-y-4">
-            <h3 className="font-bold text-sm text-foreground flex items-center gap-1.5">
-              <Plus className="w-4 h-4 text-brand-600" /> Thêm Lĩnh vực / Môn học
+            <h3 className="font-bold text-sm text-foreground flex flex-wrap gap-y-2 items-center gap-1.5">
+              <Plus className="w-4 h-4 text-brand-600 dark:text-brand-300" /> Thêm Lĩnh vực / Môn học
             </h3>
             <form onSubmit={handleCreateCategory} className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-stone-700">Tên lĩnh vực / môn học *</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Tên lĩnh vực / môn học *</label>
                 <Input
                   value={newCatName}
                   onChange={(e) => setNewCatName(e.target.value)}
@@ -650,7 +703,7 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-stone-700">Thuộc nhóm cha (để trống nếu là gốc)</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Thuộc nhóm cha (để trống nếu là gốc)</label>
                 <select
                   value={newCatParent ?? ''}
                   onChange={(e) => setNewCatParent(e.target.value ? Number(e.target.value) : null)}
@@ -663,7 +716,7 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
                 </select>
               </div>
               <div>
-                <label className="text-xs font-semibold text-stone-700">Mô tả ngắn</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Mô tả ngắn</label>
                 <Input
                   value={newCatDesc}
                   onChange={(e) => setNewCatDesc(e.target.value)}
@@ -680,11 +733,11 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
       </div>
 
       {/* ── Cấp học & Trình độ đào tạo độc lập ── */}
-      <div className="grid gap-6 lg:grid-cols-3 pt-2">
-        <div className="lg:col-span-2">
+      <div className="grid gap-6 grid-cols-1 xl:grid-cols-3 pt-2">
+        <div className="min-w-0 xl:col-span-2">
           <Card>
             <div className="border-b border-border p-5">
-              <h2 className="font-bold text-foreground">Cấp học & Trình độ Đào tạo ({levels.length} cấp)</h2>
+              <h2 className="font-bold text-foreground">Cấp học và trình độ ({levels.length} cấp)</h2>
               <p className="mt-1 text-xs text-muted-foreground">Bậc học đại học (ĐH Đông Á): Đại cương, Cơ sở ngành, Chuyên ngành, Đồ án, Chuẩn đầu ra, Sau đại học.</p>
             </div>
             <div className="overflow-x-auto">
@@ -700,11 +753,11 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
                 <tbody>
                   {levels.map((lvl) => (
                     <tr key={lvl.id} className="border-t border-border">
-                      <td className="p-3.5 font-mono font-bold text-brand-600">{lvl.code}</td>
+                      <td className="p-3.5 font-mono font-bold text-brand-600 dark:text-brand-300">{lvl.code}</td>
                       <td className="p-3.5 font-bold text-foreground">{lvl.name}</td>
-                      <td className="p-3.5 text-stone-500">{lvl.description}</td>
+                      <td className="p-3.5 text-muted-foreground">{lvl.description}</td>
                       <td className="p-3.5">
-                        <Badge variant={lvl.isActive ? 'success' : 'secondary'} className="text-[10px]">
+                        <Badge variant={lvl.isActive ? 'success' : 'secondary'} className="text-xs">
                           {lvl.isActive ? 'Bật' : 'Tắt'}
                         </Badge>
                       </td>
@@ -719,12 +772,12 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
         {/* Form thêm cấp học */}
         <div>
           <Card className="p-5 space-y-4">
-            <h3 className="font-bold text-sm text-foreground flex items-center gap-1.5">
-              <Plus className="w-4 h-4 text-brand-600" /> Thêm Cấp học mới
+            <h3 className="font-bold text-sm text-foreground flex flex-wrap gap-y-2 items-center gap-1.5">
+              <Plus className="w-4 h-4 text-brand-600 dark:text-brand-300" /> Thêm Cấp học mới
             </h3>
             <form onSubmit={handleCreateLevel} className="space-y-3">
               <div>
-                <label className="text-xs font-semibold text-stone-700">Tên cấp học *</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Tên cấp học *</label>
                 <Input
                   value={newLevelName}
                   onChange={(e) => setNewLevelName(e.target.value)}
@@ -734,7 +787,7 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-stone-700">Mã cấp học (Unique code) *</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Mã cấp học (Unique code) *</label>
                 <Input
                   value={newLevelCode}
                   onChange={(e) => setNewLevelCode(e.target.value)}
@@ -744,7 +797,7 @@ function CategoriesPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold text-stone-700">Mô tả</label>
+                <label className="text-xs font-semibold text-secondary-foreground">Mô tả</label>
                 <Input
                   value={newLevelDesc}
                   onChange={(e) => setNewLevelDesc(e.target.value)}
@@ -770,14 +823,17 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
   const [targetAudience, setTargetAudience] = useState('Sinh viên');
 
   const [loading, setLoading] = useState(false);
+  const [jobError, setJobError] = useState('');
+  const [detailLoading, setDetailLoading] = useState(false);
   const [jobs, setJobs] = useState<DiscoveryJobItem[]>([]);
   const [activeJob, setActiveJob] = useState<any | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
+      setJobError('');
       const res = await aiDiscoveryApi.getJobs();
       setJobs(res.data?.data || []);
-    } catch {}
+    } catch { setJobError('Không tải được lịch sử. Hãy thử làm mới.'); }
   }, []);
 
   useEffect(() => {
@@ -799,10 +855,7 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
       loadJobs();
       // Mở chi tiết job vừa tạo
       const jobId = res.data?.data?.jobId;
-      if (jobId) {
-        const detailRes = await aiDiscoveryApi.getJob(jobId);
-        setActiveJob(detailRes.data?.data);
-      }
+      if (jobId) await viewDetail(jobId);
     } catch (err: any) {
       onMessage({ kind: 'error', text: err?.response?.data?.detail || 'Lỗi khi chạy AI Discovery.' });
     }
@@ -833,43 +886,50 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
 
   const viewDetail = async (id: number) => {
     try {
+      setDetailLoading(true);
       const res = await aiDiscoveryApi.getJob(id);
-      setActiveJob(res.data?.data);
-    } catch {}
+      if (!res.data?.data) throw new Error()
+      setActiveJob(res.data.data);
+      requestAnimationFrame(() => showResults('discovery-detail'))
+    } catch {
+      onMessage({ kind: 'error', text: 'Không tải được đề xuất. Vui lòng thử lại.' });
+    } finally {
+      setDetailLoading(false)
+    }
   };
 
   return (
     <div className="space-y-6">
       {/* ── Search / Discovery Input Form ── */}
-      <Card className="p-6 bg-linear-to-r from-brand-50/50 to-white border-brand-200">
+      <Card className="p-6 bg-gradient-to-r from-brand-50/50 dark:from-brand-950/60 to-card border-brand-200 dark:border-brand-800">
         <div className="flex items-center gap-2 mb-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-100 text-brand-800">
-            <Sparkles className="w-3.5 h-3.5 text-brand-600" /> AI Discovery & Curriculum Builder
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-100 dark:bg-brand-950/60 text-brand-800 dark:text-brand-300">
+            <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-300" /> AI Discovery & Curriculum Builder
           </span>
         </div>
-        <h2 className="text-xl font-bold text-stone-900">Khám phá và Đề xuất Học liệu Tự động bằng AI</h2>
-        <p className="mt-1 text-xs text-stone-600 max-w-2xl leading-relaxed">
+        <h2 className="text-xl font-bold text-foreground">Khám phá và Đề xuất Học liệu Tự động bằng AI</h2>
+        <p className="mt-1 text-xs text-secondary-foreground max-w-2xl leading-relaxed">
           Nhập chủ đề bất kỳ (Toán học, Tiếng Anh, Lập trình, Kỹ năng sống...). AI sẽ tự động nghiên cứu khung chương trình, đề xuất các bài học kèm video YouTube thực tế, bài tập và học liệu mở để bạn xem trước và duyệt.
         </p>
 
         <form onSubmit={handleRunDiscovery} className="mt-5 space-y-4">
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="sm:col-span-2">
-              <label className="text-xs font-semibold text-stone-700">Học phần / Chủ đề đào tạo cần khám phá *</label>
+              <label className="text-xs font-semibold text-secondary-foreground">Học phần / Chủ đề đào tạo cần khám phá *</label>
               <Input
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 placeholder="VD: Toán cao cấp & Giải tích, Lập trình Web Next.js/FastAPI, Tiếng Anh chuyên ngành IT..."
-                className="mt-1 text-xs h-10 bg-white"
+                className="mt-1 text-xs h-10 bg-card"
                 required
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-stone-700">Khoa / Khối ngành</label>
+              <label className="text-xs font-semibold text-secondary-foreground">Khoa / Khối ngành</label>
               <select
                 value={domainCategory}
                 onChange={(e) => setDomainCategory(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-input bg-white p-2 text-xs font-medium h-10"
+                className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-10"
               >
                 <option value="Khoa Công nghệ Thông tin">Khoa Công nghệ Thông tin</option>
                 <option value="Khoa Ngoại ngữ">Khoa Ngoại ngữ</option>
@@ -880,11 +940,11 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-stone-700">Bậc đào tạo</label>
+              <label className="text-xs font-semibold text-secondary-foreground">Bậc đào tạo</label>
               <select
                 value={targetLevel}
                 onChange={(e) => setTargetLevel(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-input bg-white p-2 text-xs font-medium h-10"
+                className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-10"
               >
                 <option value="Đại cương (Năm 1 - 2)">Đại cương (Năm 1 - 2)</option>
                 <option value="Cơ sở ngành (Năm 2 - 3)">Cơ sở ngành (Năm 2 - 3)</option>
@@ -912,37 +972,37 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
           <Card>
             <div className="border-b border-border p-4 flex items-center justify-between">
               <h3 className="font-bold text-sm text-foreground">Lịch sử Khám phá ({jobs.length})</h3>
-              <Button variant="ghost" size="sm" onClick={loadJobs} className="h-7 text-xs">
+              <Button variant="ghost" size="sm" onClick={loadJobs} aria-label="Làm mới lịch sử" className="h-7 text-xs">
                 <RefreshCw className="w-3 h-3" />
               </Button>
             </div>
             <div className="p-3 space-y-2 max-h-[500px] overflow-y-auto">
-              {jobs.length === 0 ? (
-                <p className="text-xs text-stone-400 text-center py-6">Chưa có phiên khám phá nào. Hãy nhập chủ đề ở trên!</p>
+              {jobError ? <p role="alert">{jobError}</p> : jobs.length === 0 ? (
+                <p className="text-xs text-muted-foreground text-center py-6">Chưa có phiên khám phá nào. Hãy nhập chủ đề ở trên!</p>
               ) : (
                 jobs.map((j) => (
                   <button
                     key={j.id}
                     type="button"
-                    onClick={() => viewDetail(j.id)}
+                    disabled={detailLoading} onClick={() => viewDetail(j.id)}
                     className={`w-full text-left p-3 rounded-lg border transition text-xs space-y-1 cursor-pointer ${
                       activeJob?.id === j.id
-                        ? 'border-brand-500 bg-brand-50/60 shadow-xs'
-                        : 'border-stone-200 bg-white hover:bg-stone-50'
+                        ? 'border-brand-500 bg-brand-50/60 dark:bg-brand-950/60 shadow-sm'
+                        : 'border-border bg-card hover:bg-background'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-stone-900 truncate max-w-[180px]">{j.topic}</span>
+                      <span className="font-bold text-foreground truncate max-w-[180px]">{j.topic}</span>
                       <Badge
                         variant={
                           j.status === 'converted' ? 'success' : j.status === 'approved' ? 'default' : 'secondary'
                         }
-                        className="text-[9px]"
+                        className="text-xs"
                       >
-                        {j.status === 'converted' ? 'Đã thành Course' : j.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
+                        {j.status === 'converted' ? 'Đã tạo khóa học' : j.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}
                       </Badge>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-stone-500">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>{j.domainCategory} · {j.targetLevel}</span>
                       <span>{j.itemCount} học liệu</span>
                     </div>
@@ -954,24 +1014,24 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
         </div>
 
         {/* Xem trước Chi tiết Blueprint của Job */}
-        <div className="lg:col-span-2">
-          {activeJob ? (
+        <div id="discovery-detail" tabIndex={-1} className="lg:col-span-2">
+          {detailLoading ? <p role="status">Đang tải đề xuất…</p> : activeJob ? (
             <Card className="p-5 space-y-4">
               <div className="flex items-start justify-between border-b border-border pb-4">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-brand-600 uppercase tracking-wider">{activeJob.domainCategory} · {activeJob.targetLevel}</span>
-                    <Badge variant={activeJob.status === 'converted' ? 'success' : 'default'} className="text-[10px]">
-                      {activeJob.status === 'converted' ? 'Đã khởi tạo thành Course' : activeJob.status}
+                    <span className="text-xs font-bold text-brand-600 dark:text-brand-300 uppercase tracking-wider">{activeJob.domainCategory} · {activeJob.targetLevel}</span>
+                    <Badge variant={activeJob.status === 'converted' ? 'success' : 'default'} className="text-xs">
+                      {activeJob.status === 'converted' ? 'Đã tạo khóa học' : activeJob.status}
                     </Badge>
                   </div>
-                  <h3 className="text-lg font-bold text-stone-900 mt-1">{activeJob.blueprint?.course_title || activeJob.topic}</h3>
-                  <p className="text-xs text-stone-500 mt-0.5">{activeJob.summary}</p>
+                  <h3 className="text-lg font-bold text-foreground mt-1">{activeJob.blueprint?.course_title || activeJob.topic}</h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">{activeJob.summary}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {activeJob.status !== 'approved' && activeJob.status !== 'converted' && (
                     <Button size="sm" variant="outline" className="text-xs gap-1" onClick={() => handleApprove(activeJob.id)}>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" /> Duyệt đề xuất
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" /> Duyệt đề xuất
                     </Button>
                   )}
                   {activeJob.status !== 'converted' && (
@@ -984,9 +1044,9 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
 
               {/* Mục tiêu đào tạo */}
               {activeJob.blueprint?.outcomes && (
-                <div className="bg-stone-50 p-3 rounded-lg border border-stone-200 text-xs space-y-1.5">
-                  <span className="font-bold text-stone-800">Mục tiêu đầu ra (Learning Outcomes):</span>
-                  <ul className="list-disc pl-4 space-y-0.5 text-stone-600">
+                <div className="bg-background p-3 rounded-lg border border-border text-xs space-y-1.5">
+                  <span className="font-bold text-foreground">Mục tiêu đầu ra (Learning Outcomes):</span>
+                  <ul className="list-disc pl-4 space-y-0.5 text-secondary-foreground">
                     {activeJob.blueprint.outcomes.map((oc: string, idx: number) => (
                       <li key={idx}>{oc}</li>
                     ))}
@@ -996,18 +1056,18 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
 
               {/* Danh sách bài học đề xuất */}
               <div className="space-y-2">
-                <span className="text-xs font-bold text-stone-800">Danh sách bài học & Video bài giảng ({activeJob.items?.length || 0}):</span>
+                <span className="text-xs font-bold text-foreground">Danh sách bài học & Video bài giảng ({activeJob.items?.length || 0}):</span>
                 <div className="space-y-2 max-h-[350px] overflow-y-auto">
                   {activeJob.items?.map((item: any) => (
-                    <div key={item.id} className="p-3 bg-white border border-stone-200 rounded-lg flex items-start justify-between gap-3 text-xs">
+                    <div key={item.id} className="p-3 bg-card border border-border rounded-lg flex items-start justify-between gap-3 text-xs">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-stone-900">Bài {item.order}: {item.title}</span>
-                          <span className="text-[10px] text-stone-400">({item.provider})</span>
+                          <span className="font-bold text-foreground">Bài {item.order}: {item.title}</span>
+                          <span className="text-xs text-muted-foreground">({item.provider})</span>
                         </div>
-                        {item.description && <p className="text-stone-500 text-[11px]">{item.description}</p>}
+                        {item.description && <p className="text-muted-foreground text-xs">{item.description}</p>}
                         {item.sourceUrl && (
-                          <div className="flex items-center gap-1 text-[11px] text-brand-600 truncate max-w-md">
+                          <div className="flex items-center gap-1 text-xs text-brand-600 dark:text-brand-300 truncate max-w-md">
                             <Play className="w-3 h-3 text-rose-500 shrink-0" />
                             <a href={item.sourceUrl} target="_blank" rel="noreferrer" className="hover:underline truncate">
                               {item.sourceUrl}
@@ -1015,7 +1075,7 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
                           </div>
                         )}
                       </div>
-                      <Badge variant="outline" className="text-[10px] shrink-0">
+                      <Badge variant="outline" className="text-xs shrink-0">
                         {item.type}
                       </Badge>
                     </div>
@@ -1024,7 +1084,7 @@ function DiscoveryPanel({ onMessage }: { onMessage: (msg: { kind: 'ok' | 'error'
               </div>
             </Card>
           ) : (
-            <Card className="p-12 text-center text-stone-400 text-xs">
+            <Card className="p-12 text-center text-muted-foreground text-xs">
               Chọn một đề xuất từ danh sách bên trái hoặc nhập chủ đề mới để xem chi tiết giáo trình do AI khám phá.
             </Card>
           )}

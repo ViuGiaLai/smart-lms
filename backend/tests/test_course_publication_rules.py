@@ -59,3 +59,19 @@ def test_publication_check_rejects_unfinished_material() -> None:
 
     assert raised.value.status_code == 422
     assert raised.value.detail["errors"] == ['"Bài 1" còn học liệu đang xử lý hoặc bị lỗi.']
+
+
+def test_admin_cannot_return_review_via_metadata_form_without_reason(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from app.models.course import CourseStatus
+    from app.models.user import User, UserRole
+    from app.schemas.course import CourseUpdate
+
+    course = _course(id=2, status=CourseStatus.in_review)
+    monkeypatch.setattr(CourseService, "_get_or_404", AsyncMock(return_value=course))
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(CourseService.update(AsyncMock(), course.id, CourseUpdate(status="draft"),
+                                   User(id=3, role=UserRole.admin)))
+    assert raised.value.status_code == 422
+    assert course.status == CourseStatus.in_review

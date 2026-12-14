@@ -33,6 +33,8 @@ class Quiz(Base):
     time_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)  # seconds
     pass_score: Mapped[float] = mapped_column(Float, default=0.6, nullable=False)  # 0.0 – 1.0
     is_ai_generated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    opens_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -58,6 +60,7 @@ class QuizQuestion(Base):
     quiz_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    bank_version_id: Mapped[int | None] = mapped_column(ForeignKey("bank_question_versions.id"))
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     # options stored as JSON list of {"key": "A", "text": "..."}
     options: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
@@ -103,3 +106,5 @@ class QuizSession(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submission_id: Mapped[int | None] = mapped_column(ForeignKey("quiz_submissions.id", ondelete="SET NULL"))
+    draft_answers: Mapped[dict | None] = mapped_column(JSON)
+    draft_version: Mapped[int] = mapped_column(Integer, server_default="0")

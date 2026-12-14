@@ -1,5 +1,6 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -45,7 +46,7 @@ interface StudentRow {
 interface StudentsData {
   students: StudentRow[];
   courses: { id: string; title: string }[];
-  summary: { totalEnrollments: number; uniqueStudents: number; totalCourses: number };
+  summary: { totalEnrollments: number; uniqueStudents: number; coursesWithStudents: number; totalCourses: number };
 }
 
 const formatDate = (value: string | null) => {
@@ -61,7 +62,7 @@ export default function InstructorStudentsPage() {
   const [data, setData] = useState<StudentsData>({
     students: [],
     courses: [],
-    summary: { totalEnrollments: 0, uniqueStudents: 0, totalCourses: 0 },
+    summary: { totalEnrollments: 0, uniqueStudents: 0, coursesWithStudents: 0, totalCourses: 0 },
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -78,7 +79,7 @@ export default function InstructorStudentsPage() {
         students: Array.isArray(payload?.students) ? payload.students : [],
         courses: Array.isArray(payload?.courses) ? payload.courses : [],
         summary:
-          payload?.summary || { totalEnrollments: 0, uniqueStudents: 0, totalCourses: 0 },
+          payload?.summary || { totalEnrollments: 0, uniqueStudents: 0, coursesWithStudents: 0, totalCourses: 0 },
       });
     } catch (err: unknown) {
       const detail =
@@ -111,7 +112,7 @@ export default function InstructorStudentsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-6">
       {/* ── HEADER ── */}
       <PageHeader
         badges={[
@@ -136,12 +137,11 @@ export default function InstructorStudentsPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard icon={Users} label="Học viên duy nhất" value={data.summary.uniqueStudents} accent="primary" />
         <StatCard icon={UserCheck} label="Lượt ghi danh" value={data.summary.totalEnrollments} accent="emerald" />
-        <StatCard icon={BookOpen} label="Khóa học có học viên" value={data.summary.totalCourses} accent="violet" />
+        <StatCard icon={BookOpen} label="Khóa học có học viên" value={data.summary.coursesWithStudents} accent="violet" />
       </div>
 
       {/* ── TOOLBAR ── */}
-      <Card className="p-4">
-        <CardContent className="not-prose flex flex-col items-stretch justify-between gap-3 p-0 sm:flex-row sm:items-center">
+      <FilterWorkspace filters={<>
           <div className="relative max-w-md flex-1">
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -149,12 +149,12 @@ export default function InstructorStudentsPage() {
               placeholder="Tìm theo tên hoặc email học viên..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9 text-xs"
+              className="h-10 pl-9 text-sm"
             />
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="hidden text-xs font-medium text-muted-foreground md:block">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm font-medium">
               Lọc theo khóa:
             </label>
             <select
@@ -170,15 +170,14 @@ export default function InstructorStudentsPage() {
               ))}
             </select>
           </div>
-        </CardContent>
-      </Card>
+      </>}>
 
       {/* ── NỘI DUNG ── */}
       {loading ? (
         <div className="space-y-3">
           {[...Array(4)].map((_, i) => (
             <Card key={i} className="p-4 sm:p-5">
-              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+              <div className="flex flex-col justify-between gap-4 2xl:flex-row 2xl:items-center">
                 <div className="flex min-w-0 items-center gap-3.5">
                   <Skeleton className="h-10 w-10 rounded-lg" />
                   <div className="space-y-2">
@@ -216,7 +215,7 @@ export default function InstructorStudentsPage() {
               key={`${row.courseId}-${row.studentId}`}
               className="transition-colors hover:border-ring/40 hover:shadow-sm"
             >
-              <CardContent className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center sm:p-5">
+              <CardContent className="flex flex-col justify-between gap-4 p-4 2xl:flex-row 2xl:items-center sm:p-5">
                 <div className="flex min-w-0 items-center gap-3.5">
                   <Avatar className="h-10 w-10 rounded-lg border border-primary/20">
                     <AvatarFallback className="rounded-lg bg-primary/10 text-sm font-bold text-primary">
@@ -225,16 +224,16 @@ export default function InstructorStudentsPage() {
                   </Avatar>
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-bold text-foreground">{row.name}</h3>
-                    <p className="flex truncate items-center gap-1 text-[11px] text-muted-foreground">
+                    <p className="flex truncate items-center gap-1 text-xs text-muted-foreground">
                       <Mail className="h-3 w-3 shrink-0" />
                       <span className="truncate">{row.email}</span>
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 text-[11px] sm:grid-cols-3 lg:min-w-[520px] lg:gap-6">
+                <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 xl:min-w-[340px] lg:gap-6">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/70">
                       Khóa học
                     </p>
                     <Link
@@ -247,7 +246,7 @@ export default function InstructorStudentsPage() {
                   </div>
 
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/70">
                       Tiến độ
                     </p>
                     <div className="mt-1 flex items-center gap-2">
@@ -284,6 +283,7 @@ export default function InstructorStudentsPage() {
           ))}
         </div>
       )}
+      </FilterWorkspace>
     </div>
   );
 }

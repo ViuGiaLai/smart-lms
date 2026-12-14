@@ -1,5 +1,6 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
@@ -153,16 +154,17 @@ export default function InstructorResultsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-6">
       {/* ── HEADER ── */}
       <PageHeader
         badges={[
           { label: 'Khảo thí & chấm điểm', variant: 'info' },
           { label: 'Kết quả từ PostgreSQL', variant: 'success' },
         ]}
-        title="Bài làm & Kết quả"
+        title="Bài nộp và kết quả"
         description="Bài nộp, điểm số và trạng thái đạt/chưa đạt của các khóa học bạn được phép quản lý. Dữ liệu chỉ thuộc phạm vi khóa học do giảng viên phụ trách."
         actions={[
+          { label: 'Chấm bài tự luận', href: '/instructor/grading' },
           {
             label: 'Làm mới',
             icon: (
@@ -183,8 +185,7 @@ export default function InstructorResultsPage() {
       </div>
 
       {/* ── TOOLBAR ── */}
-      <Card className="p-4">
-        <CardContent className="flex flex-col items-stretch justify-between gap-3 p-0 lg:flex-row lg:items-center">
+      <FilterWorkspace filters={<>
           <div className="relative max-w-md flex-1">
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -192,11 +193,11 @@ export default function InstructorResultsPage() {
               placeholder="Tìm theo tên/email học viên hoặc đề thi..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9 text-xs"
+              className="h-10 pl-9 text-sm"
             />
           </div>
 
-          <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+          <div className="space-y-3">
             <select
               value={courseFilter}
               onChange={(e) => {
@@ -226,15 +227,14 @@ export default function InstructorResultsPage() {
               ))}
             </select>
           </div>
-        </CardContent>
-      </Card>
+      </>}>
 
       {/* ── NỘI DUNG ── */}
       {loading ? (
         <div className="space-y-3">
           {[...Array(4)].map((_, i) => (
             <Card key={i} className="p-4 sm:p-5">
-              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+              <div className="flex flex-col justify-between gap-4 2xl:flex-row 2xl:items-center">
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Skeleton className="h-4 w-32" />
@@ -273,20 +273,20 @@ export default function InstructorResultsPage() {
               key={row.id}
               className="transition-colors hover:border-ring/40 hover:shadow-sm"
             >
-              <CardContent className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-center sm:p-5">
+              <CardContent className="flex flex-col justify-between gap-4 p-4 2xl:flex-row 2xl:items-center sm:p-5">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-sm font-bold text-foreground">{row.studentName}</h3>
                     <Badge
                       variant={row.passed ? 'success' : 'destructive'}
-                      className="rounded-lg px-2 py-0.5 text-[10px] font-bold"
+                      className="rounded-lg px-2 py-0.5 text-xs font-bold"
                     >
                       {row.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
                       {row.passed ? 'Đạt' : 'Chưa đạt'}
                     </Badge>
                   </div>
-                  <p className="truncate text-[11px] text-muted-foreground">{row.studentEmail}</p>
-                  <p className="flex truncate items-center gap-1 text-[11px] text-muted-foreground">
+                  <p className="truncate text-xs text-muted-foreground">{row.studentEmail}</p>
+                  <p className="flex truncate items-center gap-1 text-xs text-muted-foreground">
                     <BookOpen className="h-3 w-3 shrink-0 text-muted-foreground/70" />
                     <span className="truncate">{row.courseTitle}</span>
                     <span className="text-muted-foreground/40">·</span>
@@ -294,14 +294,14 @@ export default function InstructorResultsPage() {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 text-[11px] lg:min-w-[420px] lg:gap-6">
+                <div className="grid grid-cols-3 gap-3 text-xs xl:min-w-[310px] lg:gap-6">
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/70">
                       Điểm
                     </p>
                     <p
                       className={`mt-0.5 text-lg font-bold ${
-                        row.passed ? 'text-emerald-600' : 'text-destructive'
+                        row.passed ? 'text-emerald-600 dark:text-emerald-300' : 'text-destructive'
                       }`}
                     >
                       {Math.round(row.score)}%
@@ -309,7 +309,7 @@ export default function InstructorResultsPage() {
                   </div>
 
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/70">
                       Số câu đúng
                     </p>
                     <p className="mt-1 font-bold text-foreground">
@@ -318,7 +318,7 @@ export default function InstructorResultsPage() {
                   </div>
 
                   <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/70">
                       Thời gian / Nộp lúc
                     </p>
                     <p className="mt-1 flex items-center gap-1 text-foreground/80">
@@ -332,6 +332,7 @@ export default function InstructorResultsPage() {
           ))}
         </div>
       )}
+      </FilterWorkspace>
     </div>
   );
 }

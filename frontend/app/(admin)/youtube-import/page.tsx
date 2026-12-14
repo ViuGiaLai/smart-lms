@@ -1,7 +1,9 @@
 'use client';
 
+import { showResults } from '@/components/ui/workspace-action'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
   CheckCircle2,
@@ -137,7 +139,14 @@ export default function YouTubeImportPage() {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [courses, setCourses] = useState<CourseOption[]>([]);
   const [courseId, setCourseId] = useState('');
+  const [importSection, setImportSection] = useState<{ courseId: string; sectionId: number }>();
   const [coursesLoading, setCoursesLoading] = useState(true);
+  const curriculum = useQuery({
+    queryKey: ['youtube-curriculum', user?.id, courseId],
+    enabled: Boolean(courseId && isAuthorized && tab === 'source'),
+    queryFn: async () => ((await coursesApi.getById(courseId)).data.data?.sections ?? []) as { id: number; title: string }[],
+  });
+  const sectionId = importSection?.courseId === courseId ? importSection.sectionId : undefined;
 
   // ── Phân tích nguồn ──
   const [sourceUrl, setSourceUrl] = useState('');
@@ -332,7 +341,7 @@ export default function YouTubeImportPage() {
     let failed = 0;
     for (const videoId of videoIds) {
       try {
-        const res = await youtubeApi.importVideo(courseId, videoId);
+        const res = await youtubeApi.importVideo(courseId, videoId, sectionId);
         const data = res.data?.data;
         if (data?.status === 'exists') {
           existed += 1;
@@ -486,7 +495,7 @@ export default function YouTubeImportPage() {
             'flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-[13px]',
             notice.kind === 'error'
               ? 'border-destructive/30 bg-destructive/5 text-destructive'
-              : 'border-brand-200 bg-brand-50 text-brand-800',
+              : 'border-brand-200 dark:border-brand-800 bg-brand-50 dark:bg-brand-950/60 text-brand-800 dark:text-brand-300',
           )}
         >
           {notice.kind === 'error' ? (
@@ -498,7 +507,8 @@ export default function YouTubeImportPage() {
         </div>
       )}
 
-      <div className="flex gap-1 border-b border-border">
+      <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-2">
         {(
           [
             ['source', 'Nhập từ YouTube'],
@@ -510,9 +520,9 @@ export default function YouTubeImportPage() {
             type="button"
             onClick={() => switchTab(value)}
             className={cn(
-              '-mb-px border-b-2 px-4 py-2.5 text-[13px] font-medium transition-colors',
+              'rounded-lg border text-left px-4 py-2.5 text-[13px] font-medium transition-colors',
               tab === value
-                ? 'border-primary text-foreground'
+                ? 'border-transparent bg-accent text-accent-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
@@ -520,6 +530,7 @@ export default function YouTubeImportPage() {
           </button>
         ))}
       </div>
+      <div className="min-w-0 space-y-5">
 
       {tab === 'source' && (
         <div className="space-y-6">
@@ -546,11 +557,11 @@ export default function YouTubeImportPage() {
                     {analyzing ? 'Đang phân tích…' : 'Phân tích'}
                   </Button>
                 </div>
-                <p className="text-[12px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Hệ thống chỉ lấy metadata công khai. Phụ đề của video không thuộc sở hữu của bạn cần được tải lên thủ công.
                 </p>
                 {analyzeError && (
-                  <p className="text-[12px] text-destructive" role="alert">
+                  <p className="text-xs text-destructive" role="alert">
                     {analyzeError}
                   </p>
                 )}
@@ -560,11 +571,11 @@ export default function YouTubeImportPage() {
 
           {source && (
             <>
-              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-3">
+              <div tabIndex={-1} id="video-results" className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-3">
                 <div className="min-w-0">
                   <p className="kicker">{source.sourceType === 'video' ? 'Video' : source.sourceType === 'playlist' ? 'Playlist' : 'Kênh'}</p>
-                  <h2 className="mt-1 truncate font-serif text-xl text-foreground">{source.title}</h2>
-                  <p className="mt-1 text-[12px] text-muted-foreground">
+                  <h2 className="mt-1 truncate font-bold text-xl text-foreground">{source.title}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
                     {source.channelTitle} · {source.videos.length} video khả dụng
                     {source.skipped.length > 0 ? ` · ${source.skipped.length} video bị bỏ qua` : ''}
                     {source.truncated ? ' · đã giới hạn số lượng' : ''}
@@ -605,7 +616,7 @@ export default function YouTubeImportPage() {
                         key={video.videoId}
                         className={cn(
                           'flex gap-3 rounded-lg border p-2.5 transition-colors',
-                          checked ? 'border-brand-300 bg-brand-50/40' : 'border-border bg-card',
+                          checked ? 'border-brand-300 bg-brand-50/40 dark:bg-brand-950/60' : 'border-border bg-card',
                         )}
                       >
                         <input
@@ -631,7 +642,7 @@ export default function YouTubeImportPage() {
                           <p className="line-clamp-2 text-[13px] font-medium leading-snug text-foreground">
                             {video.title}
                           </p>
-                          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
                               <Clock3 className="h-3 w-3" />
                               {formatDuration(video.durationSeconds)}
@@ -643,23 +654,23 @@ export default function YouTubeImportPage() {
                           </p>
                           <div className="mt-1.5">
                             {!video.available ? (
-                              <Badge variant="destructive" className="text-[10px]">
+                              <Badge variant="destructive" className="text-xs">
                                 {video.unavailableReason || 'Không khả dụng'}
                               </Badge>
                             ) : state?.state === 'created' ? (
-                              <Badge variant="success" className="text-[10px]">
+                              <Badge variant="success" className="text-xs">
                                 Đã thêm bài học
                               </Badge>
                             ) : state?.state === 'exists' ? (
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge variant="secondary" className="text-xs">
                                 Đã tồn tại
                               </Badge>
                             ) : state?.state === 'error' ? (
-                              <Badge variant="destructive" className="text-[10px]" title={state.message}>
+                              <Badge variant="destructive" className="text-xs" title={state.message}>
                                 Lỗi import
                               </Badge>
                             ) : state?.state === 'importing' ? (
-                              <Badge variant="info" className="text-[10px]">
+                              <Badge variant="info" className="text-xs">
                                 Đang import…
                               </Badge>
                             ) : null}
@@ -676,7 +687,7 @@ export default function YouTubeImportPage() {
                   )}
 
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-between pt-1 text-[12px] text-muted-foreground">
+                    <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
                       <span>
                         Trang {page}/{totalPages} · {filteredVideos.length} video
                       </span>
@@ -686,7 +697,7 @@ export default function YouTubeImportPage() {
                           variant="outline"
                           size="icon-sm"
                           disabled={page <= 1}
-                          onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                          onClick={() => { showResults('video-results'); setPage((prev) => Math.max(1, prev - 1)) }}
                           aria-label="Trang trước"
                         >
                           <ChevronLeft className="h-4 w-4" />
@@ -696,7 +707,7 @@ export default function YouTubeImportPage() {
                           variant="outline"
                           size="icon-sm"
                           disabled={page >= totalPages}
-                          onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
+                          onClick={() => { showResults('video-results'); setPage((prev) => Math.min(totalPages, prev + 1)) }}
                           aria-label="Trang sau"
                         >
                           <ChevronRight className="h-4 w-4" />
@@ -710,7 +721,7 @@ export default function YouTubeImportPage() {
                   <CardContent className="space-y-4 p-5">
                     <div>
                       <h3 className="text-[13px] font-semibold text-foreground">Khóa học đích</h3>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      <p className="mt-0.5 text-xs text-muted-foreground">
                         Mỗi video trở thành một bài học, theo đúng thứ tự chọn.
                       </p>
                     </div>
@@ -731,10 +742,22 @@ export default function YouTubeImportPage() {
                       ))}
                     </select>
 
+                    <label className="block space-y-1 text-sm font-medium">
+                      <span>Chương học đích</span>
+                      <select value={sectionId ?? ''} disabled={!courseId || curriculum.isFetching || importing}
+                        onChange={(event) => setImportSection(event.target.value ? { courseId, sectionId: Number(event.target.value) } : undefined)}
+                        className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-[13px] text-foreground">
+                        <option value="">Chưa xếp chương</option>
+                        {curriculum.data?.map((section) => <option key={section.id} value={section.id}>{section.title}</option>)}
+                      </select>
+                    </label>
+                    {curriculum.isFetching && <p role="status" className="text-xs text-muted-foreground">Đang tải chương học…</p>}
+                    {curriculum.isError && <button className="text-xs text-destructive underline" type="button" onClick={() => void curriculum.refetch()}>Tải lại chương học</button>}
+
                     <button
                       type="button"
                       onClick={() => setShowCreate((prev) => !prev)}
-                      className="text-[12px] font-medium text-brand-700 underline-offset-2 hover:underline"
+                      className="text-xs font-medium text-brand-700 dark:text-brand-300 underline-offset-2 hover:underline"
                     >
                       {showCreate ? 'Đóng form tạo khóa học' : '+ Tạo khóa học mới'}
                     </button>
@@ -795,7 +818,7 @@ export default function YouTubeImportPage() {
                     )}
 
                     <div className="space-y-2 border-t border-border pt-3">
-                      <div className="flex items-center justify-between text-[12px]">
+                      <div className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">Đã chọn</span>
                         <span className="font-semibold text-foreground">{selected.size} video</span>
                       </div>
@@ -809,7 +832,7 @@ export default function YouTubeImportPage() {
                               }}
                             />
                           </div>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             Đang import {progress.done}/{progress.total}…
                           </p>
                         </div>
@@ -837,9 +860,9 @@ export default function YouTubeImportPage() {
                     </div>
 
                     {Object.keys(results).length > 0 && (
-                      <div className="space-y-1 border-t border-border pt-3 text-[11px]">
+                      <div className="space-y-1 border-t border-border pt-3 text-xs">
                         {Object.entries(results).some(([, value]) => value.state === 'created') && (
-                          <p className="flex items-center gap-1.5 text-brand-700">
+                          <p className="flex items-center gap-1.5 text-brand-700 dark:text-brand-300">
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Đã tạo bài học. Chuyển sang tab “Phụ đề & kho tri thức” để bổ sung SRT.
                           </p>
@@ -857,7 +880,7 @@ export default function YouTubeImportPage() {
               </div>
 
               {source.skipped.length > 0 && (
-                <details className="rounded-lg border border-border bg-card px-4 py-3 text-[12px]">
+                <details className="rounded-lg border border-border bg-card px-4 py-3 text-xs">
                   <summary className="cursor-pointer font-medium text-foreground">
                     {source.skipped.length} video bị bỏ qua (riêng tư/đã xóa)
                   </summary>
@@ -900,7 +923,7 @@ export default function YouTubeImportPage() {
               </div>
               <div className="flex items-end gap-2">
                 <div className="space-y-2">
-                  <Label htmlFor="subtitle-language" className="text-[12px]">
+                  <Label htmlFor="subtitle-language" className="text-xs">
                     Ngôn ngữ SRT
                   </Label>
                   <select
@@ -931,7 +954,7 @@ export default function YouTubeImportPage() {
           </Card>
 
           {!subtitleEnabled && (
-            <div className="rounded-lg border border-clay-200 bg-clay-50/70 px-4 py-3 text-[12px] text-clay-800">
+            <div className="rounded-lg border border-ai-200 dark:border-ai-800 bg-ai-50/70 dark:bg-ai-950/60 px-4 py-3 text-xs text-ai-800 dark:text-ai-300">
               Tự động tải phụ đề đang tắt trên máy chủ. Bạn vẫn có thể tải tệp SRT lên thủ công.
             </div>
           )}
@@ -963,16 +986,16 @@ export default function YouTubeImportPage() {
                         <p className="truncate text-[13px] font-medium text-foreground">
                           {lesson.orderIndex}. {lesson.title}
                         </p>
-                        <Badge variant={badge.variant} className="text-[10px]">
+                        <Badge variant={badge.variant} className="text-xs">
                           {badge.label}
                         </Badge>
                         {lesson.subtitle.language && (
-                          <span className="text-[11px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {lesson.subtitle.language}
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
+                      <p className="mt-1 text-xs text-muted-foreground">
                         {formatDuration(lesson.duration)} · {lesson.transcriptLength.toLocaleString('vi-VN')} ký tự transcript
                         {lesson.subtitle.error ? ` · ${lesson.subtitle.error}` : ''}
                       </p>
@@ -1031,6 +1054,8 @@ export default function YouTubeImportPage() {
           )}
         </div>
       )}
+      </div>
+      </div>
     </main>
   );
 }

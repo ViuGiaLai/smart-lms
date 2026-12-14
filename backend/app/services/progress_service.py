@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.dialects.postgresql import insert
 
 from app.models.lesson import Lesson
 from app.models.progress import Progress
@@ -40,36 +41,26 @@ class ProgressService:
         # khi lưu tiến độ bài học, tránh lỗ hổng tự ghi danh qua API progress.
         await require_course_access(db, user, lesson.course_id)
 
-        result = await db.execute(
-            select(Progress).where(
-                Progress.user_id == user_id,
-                Progress.lesson_id == lesson_id,
-            )
+        return await ProgressService.save(db, user_id, lesson_id, payload.percent_complete, payload.last_position)
+
+    @staticmethod
+    async def save(db: AsyncSession, user_id: int, lesson_id: int, percent: float, position: int | None) -> Progress:
+        completed = percent >= 100
+        statement = insert(Progress).values(
+            user_id=user_id, lesson_id=lesson_id, percent_complete=percent, last_position=position or 0,
+            is_completed=completed, completed_at=datetime.now(timezone.utc) if completed else None,
         )
-        progress = result.scalar_one_or_none()
-
-        is_completed = payload.percent_complete >= 100.0
-
-        if progress is None:
-            progress = Progress(
-                user_id=user_id,
-                lesson_id=lesson_id,
-                percent_complete=payload.percent_complete,
-                last_position=payload.last_position,
-                is_completed=is_completed,
-                completed_at=datetime.now(timezone.utc) if is_completed else None,
-            )
-            db.add(progress)
-        else:
-            progress.percent_complete = max(progress.percent_complete, payload.percent_complete)
-            progress.last_position = payload.last_position
-            if is_completed and not progress.is_completed:
-                progress.is_completed = True
-                progress.completed_at = datetime.now(timezone.utc)
-
-        await db.flush()
-        await db.refresh(progress)
-        return progress
+        changes = {
+            "percent_complete": func.greatest(Progress.percent_complete, statement.excluded.percent_complete),
+            "is_completed": Progress.is_completed | statement.excluded.is_completed,
+            "completed_at": func.coalesce(Progress.completed_at, statement.excluded.completed_at),
+            "updated_at": func.now(),
+        }
+        if position is not None:
+            changes["last_position"] = position
+        return (await db.scalars(statement.on_conflict_do_update(
+            index_elements=[Progress.user_id, Progress.lesson_id], set_=changes
+        ).returning(Progress).execution_options(populate_existing=True))).one()
 
     @staticmethod
     async def course_summary(
@@ -104,10 +95,7 @@ class ProgressService:
         records = progress_result.scalars().all()
 
         completed_lessons = sum(1 for r in records if r.is_completed)
-        # Chia cho TỔNG số bài học (không phải số bài đã có bản ghi tiến độ),
-        # nếu không học viên chỉ học 1/10 bài sẽ bị hiển thị sai thành ~100%.
-        total_percent = sum(r.percent_complete for r in records)
-        overall_percent = (total_percent / total_lessons) if total_lessons else 0.0
+        overall_percent = completed_lessons * 100 / total_lessons
 
         return CourseSummary(
             course_id=course_id,

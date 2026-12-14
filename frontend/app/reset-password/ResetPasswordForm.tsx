@@ -20,7 +20,7 @@ import { authApi } from '@/lib/api'
 import { AuthShell } from '@/components/auth/AuthShell'
 
 const inputClass =
-  'w-full rounded-lg border border-stone-200 bg-white py-2.5 pl-10 pr-12 text-sm text-stone-900 transition-all placeholder:text-stone-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30'
+  'w-full rounded-lg border border-border bg-card py-2.5 pl-10 pr-12 text-sm text-foreground transition-all placeholder:text-muted-foreground focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30'
 
 export function ResetPasswordForm() {
   const searchParams = useSearchParams()
@@ -98,11 +98,11 @@ export function ResetPasswordForm() {
           </Link>
         }
       >
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-6 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-rose-600 shadow-sm">
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-4 py-6 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-card text-rose-600 dark:text-rose-300 shadow-sm">
             <Link2Off className="h-6 w-6" />
           </span>
-          <p className="text-xs leading-relaxed text-rose-700">
+          <p className="text-xs leading-relaxed text-rose-700 dark:text-rose-300">
             Mã đặt lại chỉ được gửi qua email và đi kèm trong liên kết. Vui lòng kiểm tra lại hộp thư của bạn.
           </p>
         </div>
@@ -118,7 +118,7 @@ export function ResetPasswordForm() {
         subtitle="Vì lý do bảo mật, tất cả phiên đăng nhập cũ đã bị thu hồi."
         footer={
           <Link
-            href="/login"
+            href="/?auth=login"
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-600 py-3 text-sm font-semibold text-white transition hover:bg-brand-700"
           >
             Đăng nhập bằng mật khẩu mới
@@ -126,11 +126,11 @@ export function ResetPasswordForm() {
           </Link>
         }
       >
-        <div className="flex flex-col items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-6 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-white text-emerald-600 shadow-sm">
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-4 py-6 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-card text-emerald-600 dark:text-emerald-300 shadow-sm">
             <CheckCircle2 className="h-6 w-6" />
           </span>
-          <p className="text-xs leading-relaxed text-emerald-800">
+          <p className="text-xs leading-relaxed text-emerald-800 dark:text-emerald-300">
             Bạn có thể đăng nhập ngay trên mọi thiết bị bằng mật khẩu vừa tạo.
           </p>
         </div>
@@ -143,18 +143,18 @@ export function ResetPasswordForm() {
       eyebrow="Đặt lại mật khẩu"
       title="Tạo mật khẩu mới"
       subtitle="Chọn mật khẩu mạnh, không dùng lại mật khẩu ở các dịch vụ khác."
-      backHref="/login"
+      backHref="/?auth=login"
       backLabel="Quay lại đăng nhập"
     >
-      <div className="mb-5 flex items-start gap-2 rounded-lg border border-brand-100 bg-brand-50/70 px-3.5 py-3 text-xs leading-relaxed text-brand-900">
-        <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+      <div className="mb-5 flex items-start gap-2 rounded-lg border border-brand-100 dark:border-brand-800 bg-brand-50/70 dark:bg-brand-950/60 px-3.5 py-3 text-xs leading-relaxed text-brand-900 dark:text-brand-300">
+        <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />
         <span>Liên kết này chỉ dùng được một lần và hết hạn sau 30 phút.</span>
       </div>
 
       {error && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs leading-relaxed text-rose-700"
+          className="mb-5 flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 px-3.5 py-3 text-xs leading-relaxed text-rose-700 dark:text-rose-300"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
@@ -163,11 +163,11 @@ export function ResetPasswordForm() {
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div>
-          <label htmlFor="new-password" className="mb-1.5 block text-xs font-semibold text-stone-700">
+          <label htmlFor="new-password" className="mb-1.5 block text-xs font-semibold text-secondary-foreground">
             Mật khẩu mới
           </label>
           <div className="relative">
-            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               id="new-password"
               type={showPassword ? 'text' : 'password'}
@@ -182,7 +182,7 @@ export function ResetPasswordForm() {
               type="button"
               onClick={() => setShowPassword(!showPassword)}
               aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-stone-400 transition-colors hover:text-stone-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted-foreground transition-colors hover:text-secondary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -194,12 +194,12 @@ export function ResetPasswordForm() {
                   <div
                     key={i}
                     className={`h-1 flex-1 rounded-full transition-all ${
-                      i <= strength ? strengthColors[strength] : 'bg-stone-200'
+                      i <= strength ? strengthColors[strength] : 'bg-muted'
                     }`}
                   />
                 ))}
               </div>
-              <p className="mt-1 text-[11px] text-stone-500">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Độ mạnh mật khẩu: <span className="font-semibold">{strengthLabels[strength]}</span>
               </p>
             </div>
@@ -207,11 +207,11 @@ export function ResetPasswordForm() {
         </div>
 
         <div>
-          <label htmlFor="confirm-password" className="mb-1.5 block text-xs font-semibold text-stone-700">
+          <label htmlFor="confirm-password" className="mb-1.5 block text-xs font-semibold text-secondary-foreground">
             Xác nhận mật khẩu mới
           </label>
           <div className="relative">
-            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               id="confirm-password"
               type={showPassword ? 'text' : 'password'}

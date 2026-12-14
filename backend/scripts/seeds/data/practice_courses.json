@@ -1,0 +1,51 @@
+[
+  {
+    "code":"PY", "source":"lap-trinh-python-nang-cao-ung-dung-tri-tue-nhan-tao", "topic":"Xử lý dữ liệu bằng Python",
+    "cases":[
+      ["Chuẩn hóa bản ghi","Danh sách nhiệt độ chứa các chuỗi '28', ' 30 ', '', 'mất tín hiệu' và số 0. Hãy tách các phép đọc hợp lệ trước khi tính trung bình. Loại bỏ khoảng trắng trước khi đổi kiểu, giữ giá trị 0 và ghi nhận hai dòng lỗi. Ba phép đọc hợp lệ có trung bình 58/3.","Viết hàm nhận danh sách trên và trả về các số hợp lệ cùng vị trí các dòng lỗi. Nộp mã và kết quả khi danh sách chỉ chứa dòng lỗi.","Có bao nhiêu phép đọc hợp lệ trong ví dụ?","3","2","5"],
+      ["Tổng hợp theo nhóm","Hai cảm biến A và B lần lượt ghi A=18, B=21, A=24. Để tính trung bình theo cảm biến trong một lượt đọc, lưu tổng và số lần xuất hiện cho mỗi mã. Sau bản ghi cuối, A có tổng 42 và hai lần đo; B có tổng 21 và một lần đo.","Thiết kế bộ tổng hợp dùng được với một trình lặp. So sánh kết quả với cách gom toàn bộ bản ghi vào danh sách khi một cảm biến chỉ xuất hiện một lần.","Thông tin nào đủ để cập nhật trung bình của từng cảm biến?","Tổng và số phép đo","Chỉ giá trị cuối","Chỉ giá trị lớn nhất"]
+    ]
+  },
+  {
+    "code":"API", "source":"thiet-ke-restful-api-chuan-quoc-te-voi-fastapi-postgresql", "topic":"Thiết kế API ghi danh",
+    "cases":[
+      ["Ràng buộc ghi danh","Hai yêu cầu ghi danh cùng học viên vào cùng khóa đến gần như đồng thời. Nếu cả hai chỉ đọc trước rồi ghi thì cả hai có thể thấy chưa có dữ liệu. Đặt ràng buộc duy nhất trên cặp học viên và khóa học trong cơ sở dữ liệu, sau đó xử lý kết quả xung đột tại API.","Viết lược đồ bảng ghi danh và mô tả phản hồi khi người dùng gửi lại cùng yêu cầu. Nêu trạng thái bảng sau hai lần gửi.","Cặp nào cần duy nhất để tránh hai lượt ghi danh cho cùng khóa?","Học viên và khóa học","Học viên và ngày tạo","Giảng viên và học viên"],
+      ["Phân trang theo con trỏ","Danh sách bản ghi sắp theo id giảm dần, trang đầu có 105, 104, 103. Khi có bản ghi 106 mới, truy vấn trang sau với điều kiện id nhỏ hơn 103 vẫn bắt đầu ở 102. Điều kiện này tránh lặp phần tử cuối của trang trước.","Viết hai truy vấn lấy hai trang liên tiếp. Chèn một id mới vào giữa hai lần đọc rồi giải thích vì sao kết quả cũ vẫn liên tục.","Con trỏ nào dùng để đọc tiếp sau id 103 theo thứ tự giảm dần?","id < 103","id <= 103","id > 103"]
+    ]
+  },
+  {
+    "code":"ML", "source":"nhap-mon-ai-va-machine-learning", "topic":"Đánh giá mô hình phân loại",
+    "cases":[
+      ["Đọc ma trận nhầm lẫn","Trong 20 dự đoán dương tính có 15 trường hợp đúng, còn 5 trường hợp thực tế âm tính. Precision đo phần dự đoán dương tính đúng nên bằng 15/20. Recall cần biết cả số trường hợp dương tính mà mô hình bỏ sót.","Lập ma trận khi có thêm 10 trường hợp dương tính bị bỏ sót và 70 âm tính đúng. Tính precision, recall và giải thích chúng bằng lời.","Precision trong ví dụ là bao nhiêu?","75%","60%","20%"],
+      ["Chia dữ liệu theo thời gian","Muốn dự báo đơn hàng tuần tới, mô hình chỉ được học từ dữ liệu đã có trước thời điểm dự báo. Dùng tháng 1 đến 9 để huấn luyện, tháng 10 để chọn mô hình và tháng 11 để đánh giá cuối. Các bước chuẩn hóa cũng chỉ học tham số từ tập huấn luyện.","Vẽ trục thời gian cho ba tập. Nêu hai ví dụ thông tin của tương lai dễ bị đưa nhầm vào đầu vào và cách loại chúng.","Tập nào được dùng để học trung bình chuẩn hóa?","Tập huấn luyện","Cả ba tập","Chỉ tập đánh giá cuối"]
+    ]
+  },
+  {
+    "code":"VL", "source":"ky-thuat-co-so-va-vat-lieu", "topic":"Đo lường và lựa chọn vật liệu",
+    "cases":[
+      ["Khối lượng riêng","Một mẫu có khối lượng 54 g và thể tích 20 cm³. Khối lượng riêng bằng khối lượng chia thể tích, cho kết quả 2,7 g/cm³. Khi so sánh hai mẫu, hãy đưa cả hai về cùng một hệ đơn vị trước.","Tính khối lượng riêng của mẫu thứ hai nặng 81 g và có thể tích 30 cm³. Nêu giới hạn của việc nhận dạng vật liệu chỉ bằng khối lượng riêng.","Khối lượng riêng của mẫu đầu là bao nhiêu?","2,7 g/cm³","0,37 g/cm³","34 g/cm³"],
+      ["Sai lệch của phép đo","Ba phép đo chiều dài cùng một mẫu cho kết quả 20,1; 20,2 và 20,0 mm. Trung bình là 20,1 mm và khoảng biến thiên là 0,2 mm. Đo lặp giúp nhận diện phân tán nhưng không tự loại bỏ sai số do thước bị lệch gốc.","Trình bày bảng phép đo và kết quả nếu thước luôn chỉ cao hơn 0,3 mm. Giải thích cách kiểm tra điểm gốc trước khi đo.","Đo lặp nhiều lần có tự sửa độ lệch gốc của thước không?","Không, cần kiểm tra hoặc hiệu chỉnh thước","Có, sau ba lần","Có, nếu làm tròn"]
+    ]
+  },
+  {
+    "code":"KD", "source":"kinh-doanh-khoi-nghiep-can-ban", "topic":"Lập ngân sách cho dự án nhỏ",
+    "cases":[
+      ["Điểm hòa vốn","Một sản phẩm bán với giá 80 nghìn đồng và tốn 50 nghìn đồng chi phí biến đổi. Mỗi sản phẩm đóng góp 30 nghìn đồng vào chi phí cố định. Nếu chi phí cố định là 3 triệu đồng, phải bán 100 sản phẩm để hòa vốn.","Lập bảng lợi nhuận cho 80, 100 và 120 sản phẩm. Tính lại điểm hòa vốn nếu chi phí biến đổi tăng thêm 5 nghìn đồng.","Trong ví dụ ban đầu, bán bao nhiêu sản phẩm thì hòa vốn?","100","60","38"],
+      ["Dòng tiền theo tuần","Đầu tuần có 4 triệu đồng tiền mặt. Doanh nghiệp bán chịu 3 triệu đồng, thu ngay 1 triệu đồng và trả nhà cung cấp 2 triệu đồng. Tiền mặt cuối tuần là 3 triệu đồng. Doanh thu bán chịu chỉ làm tăng tiền mặt khi khách hàng trả tiền.","Lập bảng thu chi hai tuần nếu tuần sau thu đủ khoản bán chịu và trả thêm 1 triệu đồng. Ghi rõ số dư đầu và cuối từng tuần.","Khoản nào chưa làm tăng tiền mặt tuần đầu?","Doanh thu bán chịu","Tiền khách trả ngay","Số tiền đã thu hồi"]
+    ]
+  },
+  {
+    "code":"WEB", "source":"thiet-ke-website-thuong-mai-dien-tu-voi-reactjs-4", "topic":"Xây dựng giỏ hàng với React",
+    "cases":[
+      ["Khóa ổn định trong danh sách","Mỗi dòng giỏ hàng có một mã SKU. Khi xóa dòng đầu, chỉ số mảng của mọi dòng sau thay đổi. Dùng SKU làm key giúp React giữ đúng trạng thái ô nhập số lượng của từng sản phẩm khi sắp xếp lại.","Viết component hiển thị ba SKU và cho phép xóa dòng giữa. Mô tả cách kiểm tra ô số lượng vẫn thuộc đúng sản phẩm sau khi xóa.","Giá trị nào phù hợp làm key cho dòng giỏ hàng?","SKU duy nhất và ổn định","Chỉ số đang hiển thị","Số ngẫu nhiên mỗi lần render"],
+      ["Tổng tiền dẫn xuất","Giỏ hàng có hai sản phẩm giá 30 nghìn đồng và một sản phẩm giá 50 nghìn đồng. Tổng tiền là 110 nghìn đồng. Tính lại tổng từ các dòng hiện tại khi số lượng thay đổi giúp tránh chênh lệch giữa hai bản lưu trạng thái.","Viết hàm tính tổng từ đơn giá và số lượng nguyên không âm. Trình bày kết quả cho giỏ rỗng và giỏ sau khi bỏ sản phẩm 50 nghìn đồng.","Sau khi bỏ sản phẩm 50 nghìn đồng, tổng còn bao nhiêu?","60 nghìn đồng","80 nghìn đồng","110 nghìn đồng"]
+    ]
+  },
+  {
+    "code":"BI", "source":"phan-tich-va-truc-quan-hoa-du-lieu-voi-microsoft-power-bi", "topic":"Phân tích số liệu bán hàng",
+    "cases":[
+      ["Tỷ lệ có trọng số","Chi nhánh A có 10 đơn trên 100 lượt ghé, chi nhánh B có 9 đơn trên 10 lượt ghé. Tỷ lệ chung là tổng 19 đơn chia 110 lượt ghé. Trung bình đơn giản của hai tỷ lệ sẽ gán cho chi nhánh nhỏ trọng số quá cao.","Tạo bảng gồm hai chi nhánh và dòng tổng. So sánh hai cách tính, giải thích tại sao kết quả khác nhau và ghi rõ đơn vị.","Mẫu số của tỷ lệ chuyển đổi chung là bao nhiêu?","110 lượt ghé","19 đơn","2 chi nhánh"],
+      ["Phân biệt dòng đơn và đơn hàng","Bảng chi tiết có ba dòng mang mã đơn DH01, DH01, DH02. Đếm dòng cho kết quả 3, đếm mã đơn phân biệt cho kết quả 2. Nếu muốn tính giá trị đơn trung bình, chia tổng doanh thu cho số mã đơn phân biệt.","Tạo bảng gồm ba dòng có thành tiền 40, 60 và 50 nghìn đồng theo thứ tự trên. Tính giá trị đơn trung bình rồi đối chiếu với giá trị dòng trung bình.","Có bao nhiêu đơn hàng khác nhau trong bảng?","2","3","1"]
+    ]
+  }
+]

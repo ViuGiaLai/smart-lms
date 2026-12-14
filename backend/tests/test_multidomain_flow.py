@@ -289,7 +289,12 @@ def test_convert_discovery_to_course(client, auth, discovery, tracked):
     # Lỗi cũ: khóa Toán bị xếp vào danh mục Lập trình và mất category_id.
     assert course["categoryId"] is not None, "Khóa học tạo từ AI bị mất category_id"
     assert course["educationLevelId"] is not None, "Khóa học tạo từ AI bị mất education_level_id"
-    assert any(lesson.get("youtubeVideoId") for lesson in course["lessons"])
+    assert all(not lesson["videoUrl"] for lesson in course["lessons"] if not lesson["isFree"])
+    managed = client.get(f"{API}/courses/id/{course_id}", headers=auth["instructor"]).json()["data"]
+    assert [lesson["videoUrl"] for lesson in managed["lessons"]] == [
+        lesson.get("video_url") or "" for lesson in discovery["blueprint"]["lessons"]
+    ]
+    assert all(not lesson["transcript"] for lesson in managed["lessons"])
 
 
 # ══════════════════ Học viên: ghi danh, tiến độ, mastery ══════════════════
@@ -312,8 +317,7 @@ def test_student_mastery_reflects_enrollment(client, auth, tracked):
     assert resp.status_code == 200, resp.text
     courses = resp.json()["data"]["courses"]
     mine = next((c for c in courses if int(c["courseId"]) == course_id), None)
-    assert mine is not None and mine["topics"], "Mastery không có dữ liệu chủ đề"
-    assert {"strongAreas", "needsReviewAreas", "overallMastery"} <= set(mine)
+    assert mine is None, "Hoàn thành bài học chưa phải bằng chứng đánh giá năng lực"
 
     other = client.get(f"{API}/student/mastery", headers=auth["other"]).json()["data"]["courses"]
     assert all(int(c["courseId"]) != course_id for c in other), "Rò dữ liệu mastery của người khác"

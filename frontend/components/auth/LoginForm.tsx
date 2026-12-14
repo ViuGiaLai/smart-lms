@@ -107,7 +107,7 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
 
       const nextPath = resolveNextPath()
       if (nextPath) {
-        router.push(nextPath)
+        router.replace(nextPath)
       } else if (userRole === 'admin') {
         router.push('/admin-dashboard')
       } else if (userRole === 'instructor') {
@@ -143,7 +143,7 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
       // Điều hướng thông minh theo vai trò (ưu tiên trang bị chặn trước đó)
       const nextPath = resolveNextPath()
       if (nextPath) {
-        router.push(nextPath)
+        router.replace(nextPath)
       } else if (role === 'admin') {
         router.push('/admin-dashboard')
       } else if (role === 'instructor') {
@@ -168,68 +168,62 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
     <>
       {/* Khối Tài khoản Trải nghiệm Nhanh (chỉ bật khi ALLOW_DEMO_LOGIN=true) */}
       {ALLOW_DEMO_LOGIN && (
-        <div className="mb-6 rounded-lg border border-stone-200/80 bg-stone-50 p-3.5">
-          <p className="mb-2 text-center text-[11px] font-semibold uppercase tracking-wider text-stone-600">
-            Chọn nhanh tài khoản thử nghiệm
-          </p>
-          <div className="grid grid-cols-3 gap-2 text-xs">
+        <details className="rounded-lg border border-border bg-muted/40 p-2.5">
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+            Tài khoản thử nghiệm
+          </summary>
+          <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
             <button
               type="button"
               onClick={() => handleQuickDemoLogin('admin')}
-              className="flex flex-col items-center gap-0.5 rounded-lg border border-stone-200 bg-white px-2 py-1.5 font-medium text-stone-700 shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50"
+              className="flex flex-col items-center gap-0.5 rounded-lg border border-border bg-card px-2 py-1.5 font-medium text-secondary-foreground shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50 dark:hover:bg-brand-950/60"
               title="Đăng nhập nhanh tài khoản Quản trị viên"
             >
-              <ShieldCheck className="h-4 w-4 text-rose-600" />
-              <span className="text-[11px] font-bold">Admin</span>
-              <span className="text-[9px] text-stone-400">Quản trị viên</span>
+              <ShieldCheck className="h-4 w-4 text-rose-600 dark:text-rose-300" />
+              <span className="text-xs font-bold">Admin</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleQuickDemoLogin('instructor')}
-              className="flex flex-col items-center gap-0.5 rounded-lg border border-stone-200 bg-white px-2 py-1.5 font-medium text-stone-700 shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50"
+              className="flex flex-col items-center gap-0.5 rounded-lg border border-border bg-card px-2 py-1.5 font-medium text-secondary-foreground shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50 dark:hover:bg-brand-950/60"
               title="Đăng nhập nhanh tài khoản Giảng viên"
             >
-              <GraduationCap className="h-4 w-4 text-emerald-600" />
-              <span className="text-[11px] font-bold">Giảng viên</span>
-              <span className="text-[9px] text-stone-400">Giảng viên</span>
+              <GraduationCap className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />
+              <span className="text-xs font-bold">Giảng viên</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleQuickDemoLogin('student')}
-              className="flex flex-col items-center gap-0.5 rounded-lg border border-stone-200 bg-white px-2 py-1.5 font-medium text-stone-700 shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50"
+              className="flex flex-col items-center gap-0.5 rounded-lg border border-border bg-card px-2 py-1.5 font-medium text-secondary-foreground shadow-sm transition hover:border-brand-400 hover:bg-brand-50/50 dark:hover:bg-brand-950/60"
               title="Đăng nhập nhanh tài khoản Học viên"
             >
-              <BookOpen className="h-4 w-4 text-brand-600" />
-              <span className="text-[11px] font-bold">Học viên</span>
-              <span className="text-[9px] text-stone-400">Học viên</span>
+              <BookOpen className="h-4 w-4 text-brand-600 dark:text-brand-300" />
+              <span className="text-xs font-bold">Học viên</span>
             </button>
           </div>
-        </div>
+        </details>
       )}
 
-      {passwordChanged && <p role="status" className="mb-4 rounded-lg bg-muted p-3 text-sm">Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.</p>}
+      {passwordChanged && <p role="status" className="rounded-lg bg-muted p-2.5 text-sm">Đã đổi mật khẩu. Hãy đăng nhập bằng mật khẩu mới.</p>}
       {serverError && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs leading-relaxed text-rose-700"
+          className="flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 p-2.5 text-sm text-rose-700 dark:text-rose-300"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{serverError}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-        <p className="-mb-0.5 text-xs leading-relaxed text-muted-foreground">
-          Dùng email đã đăng ký với hệ thống. Tài khoản của bạn sẽ được đưa về đúng không gian học tập.
-        </p>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-3" noValidate>
         <div>
-          <label htmlFor="email" className="mb-1.5 block text-xs font-semibold text-stone-700">
-            Địa chỉ Email
+          <label htmlFor="email" className="mb-1.5 block text-xs font-semibold text-secondary-foreground">
+            Email
           </label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               id="email"
               type="email"
@@ -239,11 +233,10 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
               aria-describedby={errors.email ? 'email-error' : undefined}
               {...register('email')}
               className={inputClass}
-              placeholder="vidu@domain.com"
             />
           </div>
           {errors.email && (
-            <p id="email-error" role="alert" className="mt-1.5 text-xs text-rose-600">
+            <p id="email-error" role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-300">
               {errors.email.message}
             </p>
           )}
@@ -251,18 +244,18 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
 
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <label htmlFor="password" className="block text-xs font-semibold text-stone-700">
+            <label htmlFor="password" className="block text-xs font-semibold text-secondary-foreground">
               Mật khẩu
             </label>
             <Link
               href="/forgot-password"
-              className="text-xs font-medium text-brand-600 transition hover:text-brand-800"
+              className="text-xs font-medium text-brand-600 dark:text-brand-300 transition hover:text-brand-800 dark:hover:text-brand-300"
             >
               Quên mật khẩu?
             </Link>
           </div>
           <div className="relative">
-            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               id="password"
               type={showPassword ? 'text' : 'password'}
@@ -271,19 +264,18 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
               aria-describedby={errors.password ? 'password-error' : undefined}
               {...register('password')}
               className={`${inputClass} pr-12`}
-              placeholder="••••••••"
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
               aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-stone-400 transition-colors hover:text-stone-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1 text-muted-foreground transition-colors hover:text-secondary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
           {errors.password && (
-            <p id="password-error" role="alert" className="mt-1.5 text-xs text-rose-600">
+            <p id="password-error" role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-300">
               {errors.password.message}
             </p>
           )}
@@ -308,18 +300,7 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
         </button>
       </form>
 
-      <p className="mt-6 text-center text-[11px] leading-relaxed text-stone-400">
-        Bằng việc đăng nhập, bạn đồng ý với{' '}
-        <Link href="/terms" className="underline transition hover:text-stone-600">
-          Điều khoản
-        </Link>{' '}
-        và{' '}
-        <Link href="/privacy" className="underline transition hover:text-stone-600">
-          Chính sách bảo mật
-        </Link>{' '}
-        của chúng tôi.
-      </p>
-      <p className="mt-5 border-t border-border pt-4 text-center text-sm text-muted-foreground">
+      <p className="border-t border-border pt-3 text-center text-sm text-muted-foreground">
         Chưa có tài khoản?{' '}
         <Link href={switchHref} scroll={false} className="font-semibold text-primary hover:underline">Đăng ký</Link>
       </p>

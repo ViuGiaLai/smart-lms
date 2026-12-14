@@ -28,3 +28,41 @@ class DemoPayment(Base):
     method: Mapped[str] = mapped_column(String(24), nullable=False)
     status: Mapped[str] = mapped_column(String(12), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+from sqlalchemy import CheckConstraint, Integer, Text
+
+class DemoFinanceSettings(Base):
+    __tablename__ = "demo_finance_settings"
+    __table_args__ = (CheckConstraint("id = 1"), CheckConstraint("instructor_percent between 0 and 100"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    instructor_percent: Mapped[int] = mapped_column(Integer, nullable=False, server_default="80")
+
+
+class DemoEarning(Base):
+    __tablename__ = "demo_earnings"
+    order_id: Mapped[str] = mapped_column(ForeignKey("demo_orders.id"), primary_key=True)
+    instructor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    instructor_percent: Mapped[int] = mapped_column(Integer)
+    instructor_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    platform_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
+class DemoPayout(Base):
+    __tablename__ = "demo_payouts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    instructor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(Text)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class DemoRefund(Base):
+    __tablename__ = "demo_refunds"
+    order_id: Mapped[str] = mapped_column(ForeignKey("demo_orders.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12))
+    reason: Mapped[str] = mapped_column(Text)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

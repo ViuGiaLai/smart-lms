@@ -1,0 +1,769 @@
+[
+  {
+    "slug": "du-lieu-khao-sat",
+    "title": "Thống kê mô tả cho khảo sát sinh viên",
+    "category": "xac-suat-thong-ke",
+    "level": "GENERAL",
+    "owner_source": "phan-tich-va-truc-quan-hoa-du-lieu-voi-microsoft-power-bi",
+    "sections": [
+      "Đọc số liệu",
+      "Diễn giải kết quả"
+    ],
+    "project": "Phân tích số giờ tự học 2, 3, 3, 4, 8, 10, 12. Nộp bảng tần số, hai số đo trung tâm, một nhận xét và giới hạn của mẫu.",
+    "cover": "Thống kê",
+    "lessons": [
+      {
+        "title": "Lập bảng tần số",
+        "example": "Năm người báo số giờ tự học là 1, 2, 2, 2, 3. Mỗi dòng là một người. Giá trị 2 xuất hiện ba lần nên tần suất là 3/5 = 60%. Tổng tần số phải bằng số phản hồi hợp lệ.",
+        "practice": "Lập bảng cho dãy 1, 1, 2, 3, 3, 3 và kiểm tra tổng.",
+        "question": "Trong dãy 1, 2, 2, 2, 3, tỷ lệ học 2 giờ là bao nhiêu?",
+        "answer": "60%",
+        "distractors": [
+          "40%",
+          "20%"
+        ]
+      },
+      {
+        "title": "Chọn trung vị hay trung bình",
+        "example": "Sắp dãy 2, 3, 4, 5, 26 theo thứ tự tăng. Trung vị là số giữa, bằng 4. Trung bình là 40/5 = 8. Một giá trị lớn có thể kéo trung bình lên dù bốn người học ít hơn 8 giờ.",
+        "practice": "Thay 26 bằng 6 rồi so sánh hai số đo.",
+        "question": "Trung vị của 2, 3, 4, 5, 26 là gì?",
+        "answer": "4",
+        "distractors": [
+          "8",
+          "5"
+        ]
+      },
+      {
+        "title": "So sánh mức phân tán",
+        "example": "Hai nhóm 4, 5, 6 và 1, 5, 9 có cùng trung bình 5. Khoảng biến thiên bằng số lớn nhất trừ số nhỏ nhất, lần lượt là 2 và 8. Chỉ nêu trung bình sẽ bỏ qua khác biệt này.",
+        "practice": "Tạo hai dãy cùng trung bình 6 nhưng có khoảng biến thiên khác nhau.",
+        "question": "Khoảng biến thiên của 1, 5, 9 bằng bao nhiêu?",
+        "answer": "8",
+        "distractors": [
+          "9",
+          "5"
+        ]
+      },
+      {
+        "title": "Giới hạn kết luận",
+        "example": "Khảo sát tự nguyện trong câu lạc bộ đọc sách chỉ mô tả nhóm đã trả lời. Người hay đọc có thể tham gia nhiều hơn. Hãy ghi rõ phạm vi, cách tuyển người và số phản hồi trước khi nêu tỷ lệ.",
+        "practice": "Viết lại câu “80% sinh viên trường thích đọc” khi chỉ có 20 thành viên câu lạc bộ trả lời.",
+        "question": "Kết quả chắc chắn mô tả ai?",
+        "answer": "Những người trả lời",
+        "distractors": [
+          "Mọi sinh viên",
+          "Mọi giảng viên"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "bang-tinh-diem",
+    "title": "Bảng tính theo dõi kết quả học tập",
+    "category": "he-thong-thong-tin",
+    "level": "GENERAL",
+    "owner_source": "excel-tu-co-ban-den-phan-tich-du-lieu",
+    "sections": [
+      "Thiết kế bảng",
+      "Tính và kiểm tra điểm"
+    ],
+    "project": "Tạo bảng 6 dòng với ba cột điểm, gồm một ô trống và một điểm 0. Tính điểm theo trọng số 20%, 30%, 50%. Giải thích hai cách kiểm tra kết quả.",
+    "cover": "Bảng tính",
+    "lessons": [
+      {
+        "title": "Tách dữ liệu và nhãn",
+        "example": "Dùng một hàng cho một sinh viên, một cột cho mỗi thành phần điểm. Mã SV nên ở dạng văn bản để giữ số 0 đầu. Điểm là số để các phép tính hoạt động nhất quán.",
+        "practice": "Nhập hai mã 001, 002 và kiểm tra khi mở lại bảng.",
+        "question": "Nên định dạng mã 001 thế nào?",
+        "answer": "Văn bản",
+        "distractors": [
+          "Phần trăm",
+          "Ngày"
+        ]
+      },
+      {
+        "title": "Cố định ô trọng số",
+        "example": "Trong công thức =B3*B$1, ký hiệu $ trước 1 giữ nguyên hàng trọng số khi sao chép xuống. Hàng điểm B3 thay đổi theo sinh viên. Kiểm tra công thức ở dòng cuối sau khi kéo.",
+        "practice": "Viết công thức cho cột C và kéo xuống hai hàng.",
+        "question": "Kéo =B3*B$1 xuống một hàng cho kết quả nào?",
+        "answer": "=B4*B$1",
+        "distractors": [
+          "=B3*B$2",
+          "=B4*B$2"
+        ]
+      },
+      {
+        "title": "Tính tổng có trọng số",
+        "example": "Điểm 8, 7, 9 với trọng số 20%, 30%, 50% cho 1,6 + 2,1 + 4,5 = 8,2. Có thể dùng =B3*B$1+C3*C$1+D3*D$1. Chỉ làm tròn sau phép cộng.",
+        "practice": "Thử ba điểm đều bằng 7 để kiểm tra tổng trọng số.",
+        "question": "Nếu cả ba điểm là 7 và tổng trọng số là 100%, kết quả là gì?",
+        "answer": "7",
+        "distractors": [
+          "21",
+          "2,33"
+        ]
+      },
+      {
+        "title": "Phân biệt ô trống và điểm 0",
+        "example": "COUNT(B3:D3) đếm các ô chứa số, kể cả số 0. Khi kết quả nhỏ hơn 3, cần kiểm tra điểm còn thiếu trước khi tính tổng. Không tự đổi dữ liệu chưa có thành điểm 0.",
+        "practice": "Xóa một điểm rồi nhập 0 và quan sát COUNT.",
+        "question": "COUNT trên ba ô chứa 0, 8 và một ô trống trả về gì?",
+        "answer": "2",
+        "distractors": [
+          "3",
+          "1"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "sql-thu-vien",
+    "title": "SQL thực hành với dữ liệu thư viện",
+    "category": "he-thong-thong-tin",
+    "level": "FOUNDATION",
+    "owner_source": "sql-va-co-so-du-lieu-quan-he",
+    "sections": [
+      "Truy vấn cơ bản",
+      "Kết hợp bảng"
+    ],
+    "project": "Với books(id, title) và loans(id, book_id, returned_at), viết truy vấn liệt kê mọi sách và số lượt mượn. Minh họa bằng ba sách, một sách chưa từng mượn.",
+    "cover": "SQL",
+    "lessons": [
+      {
+        "title": "Chọn đúng cột",
+        "example": "Bảng books có id và title. SELECT title FROM books ORDER BY title; trả về tên sách theo thứ tự. Nếu hai sách cùng tên, thêm id vào danh sách cột và thứ tự sắp xếp để phân biệt.",
+        "practice": "Viết truy vấn lấy cả mã lẫn tiêu đề, sắp theo mã giảm dần.",
+        "question": "Mệnh đề nào quy định thứ tự kết quả?",
+        "answer": "ORDER BY",
+        "distractors": [
+          "WHERE",
+          "FROM"
+        ]
+      },
+      {
+        "title": "Lọc lượt mượn còn mở",
+        "example": "Quy ước returned_at để trống khi sách chưa trả. SELECT id FROM loans WHERE returned_at IS NULL; tìm các lượt đang mở. So sánh bằng dấu bằng với NULL sẽ không cho kết quả đúng.",
+        "practice": "Đổi điều kiện để lấy các lượt đã trả.",
+        "question": "Điều kiện tìm thời điểm trả còn trống là gì?",
+        "answer": "returned_at IS NULL",
+        "distractors": [
+          "returned_at = NULL",
+          "returned_at = 0"
+        ]
+      },
+      {
+        "title": "Nối bảng bằng khóa",
+        "example": "books.id định danh sách, loans.book_id tham chiếu sách đó. Dùng FROM books b LEFT JOIN loans l ON b.id = l.book_id để vẫn giữ sách chưa có lượt mượn. Các cột bên l khi ấy nhận NULL.",
+        "practice": "Vẽ kết quả nối hai sách với hai lượt cùng mượn sách thứ nhất.",
+        "question": "Phép nối nào giữ mọi sách khi books đứng bên trái?",
+        "answer": "LEFT JOIN",
+        "distractors": [
+          "INNER JOIN",
+          "Chỉ JOIN các mã trùng"
+        ]
+      },
+      {
+        "title": "Đếm theo nhóm",
+        "example": "Sau phép nối trái, GROUP BY b.id, b.title tạo một nhóm cho mỗi sách. COUNT(l.id) đếm lượt có mã, còn COUNT(*) đếm cả dòng giữ chỗ của sách chưa mượn.",
+        "practice": "Viết SELECT hoàn chỉnh và thử với một sách chưa có lượt.",
+        "question": "COUNT(l.id) của sách chưa từng mượn là bao nhiêu?",
+        "answer": "0",
+        "distractors": [
+          "1",
+          "NULL"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "git-nhom",
+    "title": "Git cho đồ án nhóm sinh viên",
+    "category": "ky-thuat-phan-mem",
+    "level": "FOUNDATION",
+    "owner_source": "thiet-ke-restful-api-chuan-quoc-te-voi-fastapi-postgresql",
+    "sections": [
+      "Lịch sử thay đổi",
+      "Cộng tác nhóm"
+    ],
+    "project": "Thực hiện hai thay đổi trên một nhánh riêng trong kho thực hành. Nộp lịch sử commit, mô tả thay đổi và danh sách bước kiểm tra trước khi hợp nhất.",
+    "cover": "Git",
+    "lessons": [
+      {
+        "title": "Đọc trạng thái",
+        "example": "git status phân biệt tệp chưa theo dõi, thay đổi đã chọn và thay đổi chưa chọn. git diff hiển thị phần sửa chưa đưa vào vùng chuẩn bị. Hãy đọc kết quả trước khi chọn tệp.",
+        "practice": "Trong kho thực hành, sửa README.md rồi mô tả kết quả git status.",
+        "question": "Lệnh nào cho biết tệp đang chờ commit?",
+        "answer": "git status",
+        "distractors": [
+          "git branch",
+          "git log"
+        ]
+      },
+      {
+        "title": "Ghi một thay đổi nhỏ",
+        "example": "git add README.md chọn phiên bản hiện tại của tệp. git diff --staged cho thấy phần sẽ được ghi. Dùng git commit -m \"Bổ sung hướng dẫn cài đặt\" để tạo một mốc có ý nghĩa.",
+        "practice": "Sửa tệp thêm lần nữa sau git add và so sánh hai lệnh diff.",
+        "question": "Lệnh nào xem phần đã chọn?",
+        "answer": "git diff --staged",
+        "distractors": [
+          "git diff",
+          "git log --oneline"
+        ]
+      },
+      {
+        "title": "Tách công việc bằng nhánh",
+        "example": "Từ bản ổn định của kho thực hành, git switch -c docs/setup tạo nhánh và chuyển sang đó. Mỗi nhánh nên gắn với một việc để người duyệt dễ xem phạm vi thay đổi.",
+        "practice": "Đề xuất tên nhánh cho việc bổ sung ví dụ nhập dữ liệu.",
+        "question": "Lệnh nào vừa tạo vừa chuyển nhánh?",
+        "answer": "git switch -c docs/setup",
+        "distractors": [
+          "git status",
+          "git branch --show-current"
+        ]
+      },
+      {
+        "title": "Viết mô tả yêu cầu hợp nhất",
+        "example": "Một yêu cầu hợp nhất nên nêu vấn đề, thay đổi và cách kiểm tra. Ví dụ “README thiếu bước cấu hình. Đã thêm mục cấu hình. Kiểm tra bằng cách chạy theo hướng dẫn từ thư mục sạch”.",
+        "practice": "Viết mô tả ba câu cho thay đổi của bạn và nêu một điều còn cần kiểm tra.",
+        "question": "Thông tin nào giúp người duyệt lặp lại kết quả?",
+        "answer": "Các bước kiểm tra",
+        "distractors": [
+          "Màu trình soạn thảo",
+          "Thời gian nghỉ"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "viet-email-tieng-anh",
+    "title": "Tiếng Anh viết email học thuật",
+    "category": "tieng-anh-chuyen-nganh",
+    "level": "GENERAL",
+    "owner_source": "tieng-anh-a2-ngu-phap-nen-tang",
+    "sections": [
+      "Mở đầu rõ ý",
+      "Đề nghị và phản hồi"
+    ],
+    "project": "Viết email 80–120 từ xin gặp giảng viên để trao đổi đề cương. Nêu lớp, vấn đề cụ thể, hai khung giờ và lời cảm ơn. Kèm một câu xác nhận lịch.",
+    "cover": "English",
+    "lessons": [
+      {
+        "title": "Viết tiêu đề",
+        "example": "Tiêu đề “Question about Week 3 assignment – ENG101” cho biết nội dung và mã lớp trước khi mở thư. Tránh tiêu đề chỉ có “Hello” hoặc “Important” vì người nhận khó tìm lại.",
+        "practice": "Viết tiêu đề hỏi về hạn nộp báo cáo môn BIO102.",
+        "question": "Tiêu đề nào rõ nhất?",
+        "answer": "BIO102 – Report deadline",
+        "distractors": [
+          "Hi",
+          "Please read"
+        ]
+      },
+      {
+        "title": "Giới thiệu đúng ngữ cảnh",
+        "example": "Mở bằng “Dear Dr Nguyen,” nếu biết người nhận dùng học vị này. Câu “I am in your Monday writing class” giúp xác định lớp. Chuyển ngay sang mục đích ở câu kế tiếp.",
+        "practice": "Viết hai câu mở đầu cho email của sinh viên lớp sáng thứ Sáu.",
+        "question": "Câu nào giúp xác định lớp?",
+        "answer": "I am in your Friday class.",
+        "distractors": [
+          "It is sunny.",
+          "I have a question."
+        ]
+      },
+      {
+        "title": "Đặt câu hỏi lịch sự",
+        "example": "“Could you clarify whether the word limit includes references?” yêu cầu một thông tin cụ thể. Sau whether dùng trật tự câu kể. Tách hai yêu cầu khác nhau thành hai câu.",
+        "practice": "Đặt câu hỏi xem phụ lục có được tính trong giới hạn trang không.",
+        "question": "Chọn cách viết đúng sau whether.",
+        "answer": "the limit includes references",
+        "distractors": [
+          "does the limit include references",
+          "include the limit references"
+        ]
+      },
+      {
+        "title": "Xác nhận cuộc hẹn",
+        "example": "“Thank you. I will meet you on Friday at 10 a.m. in Room 204.” nhắc lại ngày, giờ và địa điểm. Nếu lịch trực tuyến, xác nhận múi giờ và đường dẫn đã nhận.",
+        "practice": "Viết câu xác nhận cuộc gặp trực tuyến lúc 14 giờ thứ Ba theo giờ Việt Nam.",
+        "question": "Trong cụm chỉ giờ chính xác, dùng giới từ nào?",
+        "answer": "at 10 a.m.",
+        "distractors": [
+          "in 10 a.m.",
+          "on 10 a.m."
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "doc-bai-bao",
+    "title": "Đọc và ghi chú bài báo khoa học",
+    "category": "nghien-cuu-khoa-hoc",
+    "level": "GENERAL",
+    "owner_source": "khoa-hoc-ung-dung-thuc-nghiem",
+    "sections": [
+      "Đọc có mục tiêu",
+      "Đánh giá bằng chứng"
+    ],
+    "project": "Chọn một bài báo mở thuộc ngành của bạn. Nộp phiếu đọc một trang gồm nguồn, câu hỏi, phương pháp, một kết quả và hai giới hạn. Ghi số trang hoặc mục để tra lại.",
+    "cover": "Nghiên cứu",
+    "lessons": [
+      {
+        "title": "Xác định câu hỏi",
+        "example": "Đọc tiêu đề, tóm tắt và đoạn cuối phần mở đầu. Chuyển mục tiêu thành câu hỏi có đối tượng và biến quan sát. Ví dụ “Việc dùng thư viện liên quan thế nào tới thời gian tự học của sinh viên năm nhất?”",
+        "practice": "Tách đối tượng và hai biến trong ví dụ.",
+        "question": "Đối tượng được nêu là ai?",
+        "answer": "Sinh viên năm nhất",
+        "distractors": [
+          "Toàn bộ giảng viên",
+          "Nhân viên thư viện"
+        ]
+      },
+      {
+        "title": "Đọc phần phương pháp",
+        "example": "Ghi cách tuyển người tham gia, số người và cách đo. “100 người tự khai số giờ học tuần trước” khác với “100 người có nhật ký đo thời gian”. Tự khai có thể chịu ảnh hưởng của trí nhớ.",
+        "practice": "Viết một câu giải thích giới hạn của việc nhớ lại thời gian học.",
+        "question": "Đo bằng tự khai dễ chịu ảnh hưởng nào?",
+        "answer": "Sai lệch do nhớ lại",
+        "distractors": [
+          "Lỗi định dạng hình",
+          "Thứ tự tên tác giả"
+        ]
+      },
+      {
+        "title": "Kiểm tra mẫu số",
+        "example": "Một bảng báo 30 người đồng ý trong 50 câu trả lời hợp lệ. Có 60 người được mời. Tỷ lệ đồng ý trong người trả lời là 30/50 = 60%, khác với 30/60 = 50% trên toàn bộ người được mời.",
+        "practice": "Viết hai câu ghi rõ mẫu số thay vì chỉ báo phần trăm.",
+        "question": "Tỷ lệ đồng ý trong người trả lời là bao nhiêu?",
+        "answer": "60%",
+        "distractors": [
+          "50%",
+          "30%"
+        ]
+      },
+      {
+        "title": "Ghi chú bằng lời của mình",
+        "example": "Chia phiếu thành ba cột gồm điều tác giả báo cáo, vị trí nguồn và nhận xét cá nhân. Đọc xong một đoạn, đóng tài liệu, viết lại ý rồi đối chiếu để giữ đúng mức chắc chắn.",
+        "practice": "Diễn đạt lại một kết quả, thêm vị trí nguồn và câu hỏi còn bỏ ngỏ.",
+        "question": "Nhận xét cá nhân nên nằm ở đâu?",
+        "answer": "Cột riêng có nhãn",
+        "distractors": [
+          "Trong trích dẫn nguyên văn",
+          "Thay cho kết quả gốc"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "de-cuong-do-an",
+    "title": "Lập đề cương và kế hoạch đồ án tốt nghiệp",
+    "category": "nghien-cuu-khoa-hoc",
+    "level": "CAPSTONE",
+    "owner_source": "khoa-hoc-ung-dung-thuc-nghiem",
+    "sections": [
+      "Xác định phạm vi",
+      "Kế hoạch nghiệm thu"
+    ],
+    "project": "Lập đề cương hai trang cho một đồ án 8 tuần. Nêu vấn đề, sản phẩm, tiêu chí đo, mốc kiểm tra và một phương án dự phòng khi thiếu dữ liệu.",
+    "cover": "Đồ án",
+    "lessons": [
+      {
+        "title": "Thu hẹp đề tài",
+        "example": "Thay “Ứng dụng cho trường đại học” bằng “Công cụ tìm phòng tự học trống trong một tòa nhà theo lịch công bố”. Đối tượng, phạm vi và nguồn dữ liệu đều có giới hạn kiểm tra được.",
+        "practice": "Thu hẹp một đề tài của bạn về một nhóm dùng và một tác vụ.",
+        "question": "Chi tiết nào giới hạn phạm vi địa điểm?",
+        "answer": "Một tòa nhà",
+        "distractors": [
+          "Một ứng dụng",
+          "Một sinh viên"
+        ]
+      },
+      {
+        "title": "Đặt tiêu chí đo",
+        "example": "“Dễ dùng” khó nghiệm thu. Có thể đặt mục tiêu thử nghiệm “ít nhất 8 trong 10 người tìm được phòng trong 60 giây”. Ghi rõ điểm bắt đầu đo và thế nào là hoàn thành đúng.",
+        "practice": "Đề xuất tiêu chí cho chức năng lọc theo giờ.",
+        "question": "Bảy người hoàn thành đúng hạn có đạt mục tiêu ví dụ không?",
+        "answer": "Chưa đạt",
+        "distractors": [
+          "Đạt",
+          "Không cần đo"
+        ]
+      },
+      {
+        "title": "Sắp xếp công việc phụ thuộc",
+        "example": "Chuẩn hóa lịch phòng trước khi kiểm tra bộ lọc. Nếu nhập lịch mất 2 ngày và kiểm tra mất 3 ngày sau khi nhập xong, chuỗi này cần ít nhất 5 ngày. Thiết kế giao diện có thể làm song song.",
+        "practice": "Vẽ sơ đồ phụ thuộc cho ba công việc trên.",
+        "question": "Thời gian tối thiểu của hai việc nối tiếp là bao lâu?",
+        "answer": "5 ngày",
+        "distractors": [
+          "3 ngày",
+          "2 ngày"
+        ]
+      },
+      {
+        "title": "Lập phương án dự phòng",
+        "example": "Nếu chưa nhận lịch thật ở tuần 2, dùng bộ lịch tự tạo có nhãn thử nghiệm để kiểm tra thuật toán. Báo cáo phải tách kết quả thử nghiệm khỏi kết luận về sử dụng thực tế.",
+        "practice": "Viết một rủi ro kèm dấu hiệu kích hoạt và phương án thay thế.",
+        "question": "Khi dùng dữ liệu tự tạo, cần làm gì?",
+        "answer": "Ghi rõ nguồn và giới hạn",
+        "distractors": [
+          "Gọi là dữ liệu chính thức",
+          "Bỏ mô tả dữ liệu"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "trinh-bay-so-lieu",
+    "title": "Thuyết trình kết quả bằng biểu đồ",
+    "category": "ky-nang-mem",
+    "level": "GENERAL",
+    "owner_source": "giao-tiep-va-thuyet-trinh",
+    "sections": [
+      "Chọn hình thức",
+      "Trình bày và phản biện"
+    ],
+    "project": "Làm ba slide cho báo cáo lượt mượn sách trong bốn tuần lần lượt là 40, 48, 36, 60. Nộp lời trình bày 90 giây và câu trả lời cho một phản biện.",
+    "cover": "Biểu đồ",
+    "lessons": [
+      {
+        "title": "Chọn loại biểu đồ",
+        "example": "Biểu đồ cột giúp so sánh các nhóm, đường giúp nhìn thay đổi qua thời gian. Nếu muốn so sánh số người tham dự ba khoa trong cùng một ngày, các cột có chung đường gốc giúp đọc độ lớn.",
+        "practice": "Chọn biểu đồ cho số lượt truy cập theo từng tuần và giải thích.",
+        "question": "So sánh ba khoa cùng thời điểm nên dùng gì?",
+        "answer": "Cột",
+        "distractors": [
+          "Đường nối khoa theo bảng chữ cái",
+          "Biểu đồ không nhãn"
+        ]
+      },
+      {
+        "title": "Kiểm tra trục",
+        "example": "Hai cột 95 và 100 trên trục bắt đầu từ 90 có chiều cao biểu diễn 5 và 10. Người xem có thể tưởng nhóm sau lớn gấp đôi. Với cột biểu diễn độ lớn, nên bắt đầu trục từ 0.",
+        "practice": "Vẽ lại hai cột từ 0 và so sánh ấn tượng thị giác.",
+        "question": "Chênh lệch thực tế giữa 95 và 100 là bao nhiêu?",
+        "answer": "5",
+        "distractors": [
+          "10",
+          "50"
+        ]
+      },
+      {
+        "title": "Viết tiêu đề thông điệp",
+        "example": "Thay “Lượt mượn” bằng “Lượt mượn tăng từ 40 lên 60 sau bốn tuần”. Câu nêu hai mốc và độ lớn. Nếu giữa kỳ có giảm, tránh viết “tăng đều”.",
+        "practice": "Đặt tiêu đề cho dãy 10, 12, 9, 15.",
+        "question": "Nhận xét nào đúng với 10, 12, 9, 15?",
+        "answer": "Tuần cuối cao nhất",
+        "distractors": [
+          "Tăng đều",
+          "Tuần đầu thấp nhất"
+        ]
+      },
+      {
+        "title": "Trả lời phản biện",
+        "example": "Khi được hỏi vì sao lượt mượn tăng, tách điều quan sát được khỏi giả thuyết. Có thể báo số lượt tăng và đề nghị đối chiếu lịch thi trước khi kết luận nguyên nhân.",
+        "practice": "Viết câu trả lời ngắn gồm một bằng chứng và một điều chưa biết.",
+        "question": "Chỉ có số lượt mượn thì kết luận nào phù hợp?",
+        "answer": "Mô tả thay đổi",
+        "distractors": [
+          "Khẳng định do thi cử",
+          "Khẳng định do thời tiết"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "ux-sinh-vien",
+    "title": "Thiết kế trải nghiệm ứng dụng cho sinh viên",
+    "category": "ky-thuat-phan-mem",
+    "level": "FOUNDATION",
+    "owner_source": "thiet-ke-do-hoa-nen-tang",
+    "sections": [
+      "Khảo sát nhu cầu",
+      "Thử nghiệm giao diện"
+    ],
+    "project": "Thiết kế luồng tìm lịch thi trên điện thoại gồm ba màn hình. Nộp bản phác, hai tình huống lỗi và biên bản thử nghiệm ẩn danh hoặc kế hoạch thử nếu chưa có người tham gia.",
+    "cover": "UX",
+    "lessons": [
+      {
+        "title": "Hỏi về hành vi",
+        "example": "Câu “Bạn thích nút này chứ?” dễ gợi ý câu trả lời. Hỏi “Lần gần nhất bạn tìm lịch thi, bạn bắt đầu ở đâu?” giúp người tham gia kể lại một việc đã xảy ra.",
+        "practice": "Soạn ba câu hỏi mở về việc tra cứu lịch học.",
+        "question": "Câu nào tập trung vào hành vi?",
+        "answer": "Bạn đã tìm ở đâu lần trước?",
+        "distractors": [
+          "Màu này đẹp chứ?",
+          "Bạn sẽ thích tính năng mới chứ?"
+        ]
+      },
+      {
+        "title": "Vẽ luồng tác vụ",
+        "example": "Bắt đầu từ màn hình chính, chọn Lịch thi, lọc học kỳ rồi xem phòng thi. Mỗi mũi tên trong sơ đồ nên ghi hành động. Mỗi màn hình cần chỉ rõ người dùng có thể quay về đâu.",
+        "practice": "Vẽ thêm nhánh đổi học kỳ và quay về danh sách.",
+        "question": "Mũi tên giữa hai màn hình thường biểu thị gì?",
+        "answer": "Hành động chuyển bước",
+        "distractors": [
+          "Màu nền",
+          "Kiểu chữ"
+        ]
+      },
+      {
+        "title": "Thiết kế trạng thái lỗi",
+        "example": "“Chưa có lịch thi học kỳ này” khác với “Không tải được lịch thi”. Trường hợp đầu có thể đổi học kỳ, trường hợp sau cần thử tải lại mà vẫn giữ bộ lọc.",
+        "practice": "Viết thông báo và một hành động cho từng trường hợp.",
+        "question": "Khi mất kết nối, thao tác nào phù hợp?",
+        "answer": "Thử tải lại",
+        "distractors": [
+          "Thông báo chưa có kỳ thi",
+          "Xóa mọi lựa chọn"
+        ]
+      },
+      {
+        "title": "Đo khả năng hoàn thành",
+        "example": "Đặt nhiệm vụ “Tìm phòng thi môn A” mà không chỉ đường. Ghi nhận hoàn thành, thời gian và chỗ người dùng dừng. Nếu 3 trong 4 người hoàn thành, báo 3/4 và nêu cỡ mẫu.",
+        "practice": "Đề xuất một thay đổi khi nhiều người tìm phòng ở mục khác.",
+        "question": "Ba trong bốn người thành công tương ứng tỷ lệ nào?",
+        "answer": "75%",
+        "distractors": [
+          "25%",
+          "50%"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "van-hanh-kho",
+    "title": "Quản lý tồn kho cho cửa hàng trực tuyến",
+    "category": "e-commerce-logistics",
+    "level": "FOUNDATION",
+    "owner_source": "kinh-doanh-khoi-nghiep-can-ban",
+    "sections": [
+      "Ghi nhận biến động",
+      "Đối soát kho"
+    ],
+    "project": "Lập bảng nhập, xuất và tồn cho hai mã hàng trong ba ngày. Có một đơn hủy trước khi giao và một lần kiểm kê lệch. Nêu cách xử lý từng trường hợp.",
+    "cover": "Logistics",
+    "lessons": [
+      {
+        "title": "Xác định mã hàng",
+        "example": "Hai áo cùng kiểu nhưng khác kích cỡ cần mã riêng nếu quản lý tồn theo cỡ. Có thể quy ước AO01-M và AO01-L. Trên mọi phiếu nhập, dùng cùng mã và cùng đơn vị.",
+        "practice": "Đặt mã cho hai màu và ba cỡ của một mẫu áo.",
+        "question": "Hai màu nhân ba cỡ cần bao nhiêu mã khi theo dõi từng biến thể?",
+        "answer": "6",
+        "distractors": [
+          "5",
+          "2"
+        ]
+      },
+      {
+        "title": "Tính tồn cuối kỳ",
+        "example": "Tồn cuối bằng tồn đầu cộng số nhập trừ số xuất. Đầu ngày có 24 chiếc, nhập 10 và xuất 8 thì còn 26. Chuyển kho phải có phiếu ra và vào tương ứng ở hai kho.",
+        "practice": "Tính tồn nếu cuối ngày nhận thêm 2 chiếc trả lại đã kiểm tra.",
+        "question": "Tồn trước khi nhận hàng trả là bao nhiêu?",
+        "answer": "26",
+        "distractors": [
+          "42",
+          "22"
+        ]
+      },
+      {
+        "title": "Phân biệt hàng giữ chỗ",
+        "example": "Có 26 chiếc trong kho nhưng 6 chiếc đã giữ cho đơn chưa giao. Số cho phép đặt mới là 20. Nếu hủy giữ chỗ 2 chiếc, tồn vật lý vẫn là 26 còn số khả dụng tăng lên 22.",
+        "practice": "Giải thích vì sao hủy giữ chỗ không phải nhập kho.",
+        "question": "Sau khi hủy giữ 2 chiếc, có thể đặt mới bao nhiêu?",
+        "answer": "22",
+        "distractors": [
+          "28",
+          "24"
+        ]
+      },
+      {
+        "title": "Đối soát sai lệch",
+        "example": "Sổ ghi 26 nhưng kiểm kê có 25. Chênh lệch thực tế trừ sổ là âm một. Kiểm đếm lại, kiểm tra thời điểm chốt và đối chiếu phiếu trước khi ghi điều chỉnh.",
+        "practice": "Viết biên bản ngắn ghi hai con số, chênh lệch và bước kiểm tra.",
+        "question": "Bước đầu hợp lý khi phát hiện lệch là gì?",
+        "answer": "Đếm lại và đối chiếu",
+        "distractors": [
+          "Xóa phiếu cũ",
+          "Tự tăng số kiểm kê"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "phong-van-thuc-tap",
+    "title": "Chuẩn bị hồ sơ và phỏng vấn thực tập",
+    "category": "huong-nghiep-khoi-nghiep",
+    "level": "GENERAL",
+    "owner_source": "kinh-doanh-khoi-nghiep-can-ban",
+    "sections": [
+      "Hồ sơ có bằng chứng",
+      "Phỏng vấn tình huống"
+    ],
+    "project": "Soạn hồ sơ một trang và câu trả lời phỏng vấn 90 giây cho một vị trí thực tập. Dùng ví dụ từ dự án thật của bạn, bỏ thông tin liên hệ cá nhân khi nộp bài.",
+    "cover": "Thực tập",
+    "lessons": [
+      {
+        "title": "Đọc mô tả vị trí",
+        "example": "Gạch chân động từ chỉ nhiệm vụ, công cụ và kết quả cần bàn giao. Với “tổng hợp phản hồi bằng bảng tính mỗi tuần”, bằng chứng phù hợp là một bảng tổng hợp có cách kiểm tra số liệu.",
+        "practice": "Chọn một vị trí và lập bảng hai cột yêu cầu, bằng chứng.",
+        "question": "Minh chứng phù hợp cho kỹ năng tổng hợp phản hồi là gì?",
+        "answer": "Bảng tổng hợp có giải thích",
+        "distractors": [
+          "Ảnh đại diện",
+          "Danh sách sở thích"
+        ]
+      },
+      {
+        "title": "Mô tả đóng góp",
+        "example": "Viết theo cấu trúc hành động, phạm vi, kết quả. Ví dụ “Chuẩn hóa tên cột trong ba bảng khảo sát để nhóm ghép dữ liệu”. Chỉ đưa số lượng khi có tài liệu đối chiếu.",
+        "practice": "Viết lại câu “Tham gia đồ án nhóm” bằng một đóng góp cụ thể.",
+        "question": "Cụm nào thể hiện hành động cá nhân?",
+        "answer": "Chuẩn hóa tên cột",
+        "distractors": [
+          "Có tinh thần tốt",
+          "Dự án rất hay"
+        ]
+      },
+      {
+        "title": "Kể chuyện theo STAR",
+        "example": "STAR lần lượt là tình huống, nhiệm vụ, hành động và kết quả. Khi kể về lỗi trùng dữ liệu, tóm tắt bối cảnh rồi dành phần lớn thời gian cho cách bạn phát hiện và kiểm tra lỗi.",
+        "practice": "Chọn một khó khăn trong học tập và viết bốn câu theo STAR.",
+        "question": "Chữ A trong STAR là gì?",
+        "answer": "Action",
+        "distractors": [
+          "Audience",
+          "Award"
+        ]
+      },
+      {
+        "title": "Tập trả lời câu hỏi tiếp nối",
+        "example": "Người nghe có thể hỏi “Bạn biết kết quả đúng bằng cách nào?”. Hãy nêu phép kiểm tra đã làm, chẳng hạn so sánh số mã duy nhất trước và sau khi ghép bảng. Nếu chưa đo, nói rõ giới hạn.",
+        "practice": "Viết hai câu hỏi phản biện và chuẩn bị minh chứng cho mỗi câu.",
+        "question": "Nếu chưa đo hiệu quả, nên làm gì?",
+        "answer": "Nêu giới hạn và cách dự kiến đo",
+        "distractors": [
+          "Tự ước lượng thành tích",
+          "Dùng kết quả nhóm khác"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "du-lieu-cam-bien",
+    "title": "Đọc và kiểm tra dữ liệu cảm biến IoT",
+    "category": "tu-dong-hoa-iot",
+    "level": "FOUNDATION",
+    "owner_source": "ky-thuat-co-so-va-vat-lieu",
+    "sections": [
+      "Dữ liệu theo thời gian",
+      "Xử lý và trình bày"
+    ],
+    "project": "Tạo bảng 10 lần đo nhiệt độ cách nhau một phút, chủ động để thiếu một mốc và thêm một dòng trùng. Nộp dữ liệu gốc, bảng đã xử lý và giải thích hai quy tắc kiểm tra.",
+    "cover": "IoT",
+    "lessons": [
+      {
+        "title": "Thiết kế bản ghi",
+        "example": "Một bản ghi gồm mã cảm biến, thời điểm đo, giá trị và đơn vị. Ví dụ T01, 08 giờ 00, 27, °C. Khi tổng hợp nhiều ngày cần cả ngày và múi giờ. Giữ nguyên bản ghi gốc để đối chiếu.",
+        "practice": "Viết ba bản ghi cho hai thiết bị đo cùng thời điểm.",
+        "question": "Trường nào phân biệt hai thiết bị cùng đo lúc 8 giờ?",
+        "answer": "Mã cảm biến",
+        "distractors": [
+          "Phút đo",
+          "Đơn vị"
+        ]
+      },
+      {
+        "title": "Tìm mốc thiếu",
+        "example": "Nếu đo mỗi phút từ 08:00 đến 08:04, tính cả hai đầu có năm mốc. Dữ liệu 08:00, 08:01, 08:03, 08:04 thiếu 08:02. Đánh dấu thiếu thay vì tự gán nhiệt độ 0.",
+        "practice": "Liệt kê các mốc cách hai phút từ 09:00 đến 09:10.",
+        "question": "Có bao nhiêu mốc cách hai phút khi tính cả hai đầu?",
+        "answer": "6",
+        "distractors": [
+          "5",
+          "10"
+        ]
+      },
+      {
+        "title": "Phát hiện dòng trùng",
+        "example": "Khi quy ước mỗi thiết bị chỉ đo một lần mỗi phút, nhóm theo mã và phút rồi đếm dòng. Hai giá trị khác nhau tại cùng khóa cần kiểm tra bản ghi gốc, không xóa tùy ý.",
+        "practice": "Tạo ví dụ hai dòng trùng khóa nhưng khác giá trị và ghi cách xử lý.",
+        "question": "Khóa phù hợp cho ví dụ gồm gì?",
+        "answer": "Mã và phút đo đầy đủ ngày",
+        "distractors": [
+          "Chỉ giá trị",
+          "Chỉ đơn vị"
+        ]
+      },
+      {
+        "title": "Làm mượt chuỗi",
+        "example": "Trung bình trượt ba mẫu gần nhất của 24, 27, 30 là 27. Khi thêm 33, cửa sổ mới là 27, 30, 33 và trung bình bằng 30. Làm mượt có thể khiến đỉnh ngắn khó nhìn.",
+        "practice": "Vẽ cả chuỗi ban đầu và trung bình trượt, ghi rõ kích thước cửa sổ.",
+        "question": "Mẫu bị loại khi thêm 33 là gì?",
+        "answer": "24",
+        "distractors": [
+          "27",
+          "30"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "kiem-thu-phan-mem",
+    "title": "Viết ca kiểm thử cho ứng dụng quản lý lớp",
+    "category": "ky-thuat-phan-mem",
+    "level": "MAJOR",
+    "owner_source": "thiet-ke-restful-api-chuan-quoc-te-voi-fastapi-postgresql",
+    "sections": [
+      "Phân tích yêu cầu",
+      "Thiết kế bộ kiểm thử"
+    ],
+    "project": "Lập tám ca kiểm thử cho form tạo lớp với tên bắt buộc, sĩ số từ 1 đến 50 và mã lớp duy nhất. Ghi điều kiện đầu, dữ liệu, kết quả mong đợi và yêu cầu tương ứng.",
+    "cover": "Kiểm thử",
+    "lessons": [
+      {
+        "title": "Chuyển yêu cầu thành điều kiện",
+        "example": "Yêu cầu “sĩ số là số nguyên từ 1 đến 50” gồm kiểu dữ liệu và hai cận. Ca hợp lệ cần thỏa cả ba. Chỉ đổi một điều kiện mỗi lần để dễ xác định nguyên nhân thất bại.",
+        "practice": "Liệt kê điều kiện cho trường tên lớp bắt buộc, dài tối đa 80 ký tự.",
+        "question": "Giá trị nào hợp lệ cho sĩ số?",
+        "answer": "25",
+        "distractors": [
+          "0",
+          "2,5"
+        ]
+      },
+      {
+        "title": "Kiểm tra giá trị biên",
+        "example": "Với đoạn đóng 1 đến 50, kiểm tra ngay ngoài, tại và ngay trong mỗi biên. Bộ 0, 1, 2, 49, 50, 51 giúp phát hiện lỗi dùng dấu nhỏ hơn thay vì nhỏ hơn hoặc bằng.",
+        "practice": "Lập bộ tương tự cho độ dài từ 3 đến 20 ký tự.",
+        "question": "Giá trị ngay ngoài cận trên 50 là gì?",
+        "answer": "51",
+        "distractors": [
+          "50",
+          "49"
+        ]
+      },
+      {
+        "title": "Viết kết quả mong đợi",
+        "example": "Một ca kiểm thử lưu mã lớp đã tồn tại nên ghi rõ mã ban đầu, thao tác lưu và kết quả. Ví dụ hiển thị lỗi tại trường mã và tổng số lớp không đổi. “Không hoạt động” là mô tả quá mơ hồ.",
+        "practice": "Viết ca thử tên chỉ chứa dấu cách theo quy định bỏ khoảng trắng đầu cuối.",
+        "question": "Điều nào có thể kiểm chứng sau thao tác lỗi?",
+        "answer": "Số lớp không đổi",
+        "distractors": [
+          "Giao diện trông ổn",
+          "Cảm giác nhanh"
+        ]
+      },
+      {
+        "title": "Theo dõi độ bao phủ",
+        "example": "Gán mã yêu cầu R1, R2, R3 rồi nối mỗi ca thử với mã tương ứng. Nếu chỉ R1 và R3 có ca thử, độ bao phủ theo yêu cầu là 2/3. Chỉ số này không khẳng định mọi lỗi đã được phát hiện.",
+        "practice": "Bổ sung một ca cho R2 và giải thích độ bao phủ mới.",
+        "question": "Khi cả ba yêu cầu đều có ca thử, độ bao phủ theo yêu cầu là bao nhiêu?",
+        "answer": "100%",
+        "distractors": [
+          "67%",
+          "33%"
+        ]
+      }
+    ]
+  }
+]

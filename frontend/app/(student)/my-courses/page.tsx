@@ -1,5 +1,6 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -92,7 +93,7 @@ export default function MyCoursesPage() {
 
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="mx-auto max-w-[1440px] space-y-4">
         <PageHeader
           title="Khóa học của tôi"
           description="Các khóa học bạn đã ghi danh, tiến độ thực tế và chứng chỉ hoàn thành khóa học."
@@ -144,16 +145,18 @@ export default function MyCoursesPage() {
               <StatCard icon={GraduationCap} label="Tiến độ trung bình" value={`${summary.average}%`} accent="amber" />
             </div>
 
+      <FilterWorkspace filters={<>
             <div className="relative max-w-sm">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Tìm khóa học của bạn..."
-                className="h-9 pl-9 text-xs"
+                className="h-10 pl-9 text-sm"
                 aria-label="Tìm khóa học của tôi"
               />
             </div>
+      </>}>
 
             {visibleItems.length === 0 ? (
               <EmptyState
@@ -187,7 +190,7 @@ export default function MyCoursesPage() {
                               {item.course?.title || `Khóa học #${item.courseId}`}
                             </h2>
                             {item.course?.category?.name && (
-                              <p className="mt-1 truncate text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              <p className="mt-1 truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                                 {item.course.category.name}
                               </p>
                             )}
@@ -235,7 +238,7 @@ export default function MyCoursesPage() {
                           ) : (
                             <Link
                               href={`/courses/${item.courseId}`}
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground transition hover:text-primary"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground transition hover:text-primary"
                             >
                               Chi tiết khóa học
                               <ArrowRight className="h-3 w-3" />
@@ -248,6 +251,7 @@ export default function MyCoursesPage() {
                 })}
               </div>
             )}
+      </FilterWorkspace>
           </>
         )}
       </div>

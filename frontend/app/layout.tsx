@@ -1,24 +1,12 @@
 import type { Metadata } from 'next'
-import { Be_Vietnam_Pro, Lora } from 'next/font/google'
+import { ThemeProvider } from 'next-themes'
+import '@fontsource/be-vietnam-pro/400.css'
+import '@fontsource/be-vietnam-pro/500.css'
+import '@fontsource/be-vietnam-pro/600.css'
+import '@fontsource/be-vietnam-pro/700.css'
 import './globals.css'
 import { Providers } from './providers'
-import { Toaster } from '@/components/ui/toaster'
-
-// Bộ chữ: sans Việt hoá cho giao diện, serif cho tiêu đề trang.
-const sans = Be_Vietnam_Pro({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-sans',
-  display: 'swap',
-})
-
-const serif = Lora({
-  subsets: ['latin', 'vietnamese'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-serif',
-  display: 'swap',
-})
-
+import { ActionDialog } from '@/components/ui/action-dialog'
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXTAUTH_URL || 'http://localhost:3000'),
@@ -55,9 +43,36 @@ export default function RootLayout({
 }) {
   return (
     <html lang="vi" suppressHydrationWarning>
-      <body className={`${sans.variable} ${serif.variable} font-sans antialiased`}>
-        <Providers>{children}</Providers>
-        <Toaster />
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: `
+          (function () {
+            function retry() {
+              try {
+                var key = 'smarttutor-asset-retry';
+                var now = Date.now();
+                if (now - Number(sessionStorage.getItem(key)) < 60000) return;
+                sessionStorage.setItem(key, String(now));
+                location.reload();
+              } catch (_) {}
+            }
+            window.addEventListener('error', function (event) {
+              var target = event.target;
+              var url = target && (target.tagName === 'SCRIPT' ? target.src :
+                target.tagName === 'LINK' && target.rel === 'stylesheet' ? target.href : '');
+              if (url && url.indexOf(location.origin + '/_next/static/') === 0) retry();
+              else if (event.error && event.error.name === 'ChunkLoadError') retry();
+            }, true);
+            window.addEventListener('unhandledrejection', function (event) {
+              if (event.reason && event.reason.name === 'ChunkLoadError') retry();
+            });
+          })();
+        ` }} />
+      </head>
+      <body className="font-sans antialiased">
+        <ThemeProvider attribute="class" defaultTheme="light" disableTransitionOnChange>
+          <Providers>{children}</Providers>
+          <ActionDialog />
+        </ThemeProvider>
       </body>
     </html>
   )

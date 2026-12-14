@@ -50,7 +50,7 @@ export function AuditPanel() {
   useEffect(() => { void load() }, [])
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-6" aria-busy={busy}>
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5" aria-busy={busy}>
       {error && <ErrorState message={error} actionLabel="Thử lại" onAction={() => void load()} />}
       {busy && entries.length === 0 && <p role="status">Đang tải nhật ký…</p>}
       {!busy && !error && entries.length === 0 && <p>Chưa có thao tác được ghi nhận.</p>}

@@ -1,5 +1,7 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
+import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -167,20 +169,20 @@ export default function InstructorMaterialsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 px-4 py-5 pb-14 font-sans sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-5 pb-14 font-sans sm:px-6 lg:px-6">
       {/* ── HEADER ── */}
       <PageHeader
         badges={[
           { label: 'Quản lý chương & bài học', variant: 'info' },
           { label: 'Học liệu RAG · pgvector', variant: 'success' },
         ]}
-        title="Bài học & Tài liệu"
-        description="Tải PDF/DOCX/PPTX gắn đúng khóa học & bài học để AI Tutor dùng cho RAG. Mỗi tài liệu được bóc tách, tạo embedding và lưu vào cơ sở tri thức theo bài học."
+        title="Thư viện học liệu"
+        description="Quản lý tài liệu và video gắn với từng bài học. Theo dõi học liệu đã sẵn sàng cho Gia sư AI."
         actions={[
           {
-            label: 'Tạo khóa học mới',
-            icon: <BookOpen className="h-4 w-4" />,
-            href: '/courses/create',
+            label: 'Nhập học liệu YouTube',
+            icon: <Video className="h-4 w-4" />,
+            href: '/youtube-import',
           },
         ]}
       />
@@ -193,8 +195,7 @@ export default function InstructorMaterialsPage() {
       </div>
 
       {/* ── TOOLBAR ── */}
-      <Card className="p-4">
-        <CardContent className="flex flex-col items-stretch justify-between gap-3 p-0 sm:flex-row sm:items-center">
+      <FilterWorkspace filters={<>
           <div className="relative max-w-md flex-1">
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -202,12 +203,12 @@ export default function InstructorMaterialsPage() {
               placeholder="Tìm theo tên khóa học hoặc bài học..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-9 pl-9 text-xs"
+              className="h-10 pl-9 text-sm"
             />
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="hidden text-xs font-medium text-muted-foreground md:block">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm font-medium">
               Lọc theo khóa:
             </label>
             <select
@@ -223,8 +224,7 @@ export default function InstructorMaterialsPage() {
               ))}
             </select>
           </div>
-        </CardContent>
-      </Card>
+      </>}>
 
       {/* ── NỘI DUNG ── */}
       {loading ? (
@@ -282,12 +282,12 @@ export default function InstructorMaterialsPage() {
               <div className="flex flex-col justify-between gap-2 border-b border-border bg-muted/50 p-3.5 sm:flex-row sm:items-center">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="info" className="rounded-md text-[10px] font-bold">
+                    <Badge variant="info" className="rounded-md text-xs font-bold">
                       Khóa học #{course.id}
                     </Badge>
                     <Badge
                       variant={course.status === 'published' ? 'success' : 'warning'}
-                      className="rounded-md text-[10px] font-bold"
+                      className="rounded-md text-xs font-bold"
                     >
                       {course.status === 'published' ? 'Đã xuất bản' : 'Bản nháp'}
                     </Badge>
@@ -295,7 +295,7 @@ export default function InstructorMaterialsPage() {
                   <h2 className="mt-1.5 truncate text-sm font-semibold text-foreground">
                     {course.title}
                   </h2>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 text-xs text-muted-foreground">
                     {course.totalLessons} bài học · {course.indexedLessons} bài đã có học liệu RAG
                   </p>
                 </div>
@@ -348,7 +348,7 @@ export default function InstructorMaterialsPage() {
                     return (
                       <div
                         key={lesson.id}
-                        className="flex flex-col justify-between gap-2.5 p-3 lg:flex-row lg:items-center sm:p-3.5"
+                        className="flex flex-col justify-between gap-2.5 p-3 2xl:flex-row 2xl:items-center sm:p-3.5"
                       >
                         <div className="flex min-w-0 items-start gap-3">
                           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-bold text-primary">
@@ -358,31 +358,31 @@ export default function InstructorMaterialsPage() {
                             <h3 className="text-xs font-bold leading-snug text-foreground sm:text-sm">
                               {lesson.title}
                             </h3>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                               <span className="flex items-center gap-1 text-muted-foreground">
                                 <Clock className="h-3 w-3 text-muted-foreground/70" />
                                 {lesson.duration ? `${Math.round(lesson.duration / 60)} phút` : 'Chưa đặt'}
                               </span>
 
                               {lesson.videoUrl && (
-                                <Badge variant="destructive" className="rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                                <Badge variant="destructive" className="rounded-md px-2 py-0.5 text-xs font-semibold">
                                   <Video className="h-3 w-3" /> Video YouTube
                                 </Badge>
                               )}
 
                               {lesson.hasTranscript && (
-                                <Badge variant="secondary" className="rounded-md px-2 py-0.5 text-[10px] font-medium">
+                                <Badge variant="secondary" className="rounded-md px-2 py-0.5 text-xs font-medium">
                                   <FileText className="h-3 w-3" /> Transcript
                                 </Badge>
                               )}
 
                               {lesson.hasMaterial ? (
-                                <Badge variant="success" className="rounded-md px-2 py-0.5 text-[10px] font-semibold">
-                                  <CheckCircle2 className="h-3 w-3 text-emerald-600" /> RAG{' '}
+                                <Badge variant="success" className="rounded-md px-2 py-0.5 text-xs font-semibold">
+                                  <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-300" /> RAG{' '}
                                   {lesson.chunkCount > 0 ? `· ${lesson.chunkCount} đoạn` : ''}
                                 </Badge>
                               ) : (
-                                <Badge variant="secondary" className="rounded-md px-2 py-0.5 text-[10px] font-medium">
+                                <Badge variant="secondary" className="rounded-md px-2 py-0.5 text-xs font-medium">
                                   <AlertCircle className="h-3 w-3 text-muted-foreground/70" /> Chưa có học liệu RAG
                                 </Badge>
                               )}
@@ -390,7 +390,7 @@ export default function InstructorMaterialsPage() {
                               {lesson.resourcesUrl && (
                                 <Badge
                                   variant="info"
-                                  className="max-w-[180px] rounded-md px-2 py-0.5 text-[10px] font-medium"
+                                  className="max-w-[180px] rounded-md px-2 py-0.5 text-xs font-medium"
                                 >
                                   <FileText className="h-3 w-3 shrink-0" />
                                   <span className="truncate">{lesson.resourcesUrl}</span>
@@ -400,11 +400,11 @@ export default function InstructorMaterialsPage() {
 
                             {state?.message && (
                               <p
-                                className={`mt-2 text-[11px] ${
+                                className={`mt-2 text-xs ${
                                   state.status === 'error'
                                     ? 'text-destructive'
                                     : state.status === 'success'
-                                      ? 'text-emerald-600'
+                                      ? 'text-emerald-600 dark:text-emerald-300'
                                       : 'text-muted-foreground'
                                 }`}
                               >
@@ -440,17 +440,17 @@ export default function InstructorMaterialsPage() {
                               accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                               className="hidden"
                               disabled={state?.status === 'uploading'}
-                              onChange={(e) => {
+                              onChange={async (e) => {
                                 const file = e.target.files?.[0];
+                                e.currentTarget.value = '';
                                 if (
                                   file &&
-                                  confirm(
+                                  await confirmAction(
                                     `Tải "${file.name}" sẽ THAY THẾ toàn bộ tri thức AI hiện có của bài học này.\nBạn có muốn tiếp tục?`,
                                   )
                                 ) {
                                   void handleUpload(course.id, lesson.id, file);
                                 }
-                                e.currentTarget.value = '';
                               }}
                             />
                           </label>
@@ -478,6 +478,7 @@ export default function InstructorMaterialsPage() {
           ))}
         </div>
       )}
+      </FilterWorkspace>
     </div>
   );
 }

@@ -93,10 +93,31 @@ async def send_password_reset_email(to_email: str, reset_url: str) -> bool:
             )
         return False
 
+
     msg = _build_message(to_email, reset_url, expire_minutes)
     try:
         await asyncio.to_thread(_send_sync, msg)
         return True
     except Exception:
         logger.exception("Gui email dat lai mat khau that bai cho %s", to_email)
+        return False
+
+
+async def send_email_change_verification(to_email: str, verification_url: str) -> bool:
+    if not settings.SMTP_HOST or not settings.SMTP_FROM:
+        return False
+    message = EmailMessage()
+    message["Subject"] = "Xác minh email mới cho SmartTutor LMS"
+    message["From"] = settings.SMTP_FROM
+    message["To"] = to_email
+    message.set_content(
+        "Mở liên kết để xác nhận địa chỉ email mới. Liên kết có hiệu lực 30 phút và dùng được một lần.\n\n"
+        f"{verification_url}\n\n"
+        "Nếu bạn không yêu cầu thay đổi email, hãy bỏ qua thư này."
+    )
+    try:
+        await asyncio.to_thread(_send_sync, message)
+        return True
+    except Exception:
+        logger.exception("Unable to deliver an email change verification")
         return False

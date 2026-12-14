@@ -14,11 +14,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.curriculum import require_editor
 from app.core.cache import invalidate_course_caches
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import require_instructor
 from app.models.course import Course
+from app.models.course_section import CourseSection
 from app.models.lesson import Lesson
 from app.models.user import User, UserRole
 from app.services import subtitle_service, transcript_service, youtube_service
@@ -38,6 +40,7 @@ class AnalyzeRequest(BaseModel):
 class ImportVideoRequest(BaseModel):
     course_id: int = Field(..., gt=0)
     video_id: str = Field(..., min_length=11, max_length=11)
+    section_id: int | None = Field(None, gt=0)
 
 
 def _is_admin(user: User) -> bool:
@@ -161,14 +164,11 @@ async def import_video(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Tạo một Lesson từ một video YouTube. Gọi lần lượt từ UI để có tiến độ."""
-    course = await db.get(Course, payload.course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Khóa học không tồn tại.")
-    if not _is_admin(current_user) and course.instructor_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Bạn không có quyền thêm bài học vào khóa học này.",
-        )
+    course = await require_editor(db, current_user, payload.course_id)
+    if payload.section_id:
+        section = await db.get(CourseSection, payload.section_id)
+        if not section or section.course_id != course.id:
+            raise HTTPException(422, "Chương học không thuộc khóa học đã chọn.")
 
     try:
         video = await youtube_service.fetch_single_video(payload.video_id)
@@ -202,6 +202,7 @@ async def import_video(
 
     lesson = Lesson(
         course_id=payload.course_id,
+        section_id=payload.section_id,
         title=(video["title"] or f"YouTube {payload.video_id}")[:512],
         description=video.get("description") or None,
         video_url=video["url"],

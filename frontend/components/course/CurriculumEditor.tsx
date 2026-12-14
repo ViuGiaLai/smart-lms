@@ -1,5 +1,7 @@
 'use client'
 
+import { ActionFeedback, EditorDialog } from '@/components/ui/workspace-action'
+import { confirmAction } from '@/components/ui/action-dialog'
 import { useState } from 'react'
 import api from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -25,6 +27,7 @@ function move<T>(items: T[], index: number, direction: number): T[] {
 
 export function CurriculumEditor({ courseId, sections, lessons, onChange }: Props) {
   const [title, setTitle] = useState('')
+  const [rename, setRename] = useState('')
   const [editing, setEditing] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -59,29 +62,45 @@ export function CurriculumEditor({ courseId, sections, lessons, onChange }: Prop
   })
 
   return (
-    <section className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
+    <section className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
       <h2 className="text-lg font-semibold">Chương và thứ tự bài học</h2>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+      {editing === null ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
         event.preventDefault()
         if (!title.trim()) return
         void run(async () => {
-          const { data } = editing === null
-            ? await api.post<CourseSection>(`${url}/sections`, { title })
-            : await api.put<CourseSection>(`${url}/sections/${editing}`, { title })
-          onChange(editing === null ? [...sections, data] : sections.map((section) => section.id === editing ? data : section))
+          const { data } = await api.post<CourseSection>(url + '/sections', { title })
+          onChange([...sections, data])
           setTitle('')
           setEditing(null)
         })
       }}>
         <label className="min-w-0 flex-1 text-sm font-medium">
-          {editing === null ? 'Tên chương mới' : 'Đổi tên chương'}
+          Tên chương mới
           <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={180} required className="mt-1 block w-full rounded-md border border-input bg-background px-3 py-2" />
         </label>
-        <Button type="submit" disabled={busy || !title.trim()}>{editing === null ? 'Thêm chương' : 'Lưu tên'}</Button>
-        {editing !== null && <Button type="button" variant="ghost" onClick={() => { setEditing(null); setTitle('') }}>Hủy</Button>}
-      </form>
-      {error && <ErrorState message={error} />}
-      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+        <Button type="submit" disabled={busy || !title.trim()}>Thêm chương</Button>
+      </form> : <EditorDialog title="Đổi tên chương" busy={busy} close={() => setEditing(null)}>
+        <form className="space-y-4" onSubmit={event => {
+          event.preventDefault()
+          if (!rename.trim() || busy) return
+          void run(async () => {
+            const { data } = await api.put<CourseSection>(url + '/sections/' + editing, { title: rename.trim() })
+            onChange(sections.map(section => section.id === editing ? data : section))
+            setEditing(null)
+          })
+        }}>
+          <label className="block font-medium">Tên chương
+            <input className="mt-1 block w-full rounded-md border px-3 py-2" required maxLength={180} value={rename} onChange={event => setRename(event.target.value)} />
+          </label>
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <div className="flex gap-2">
+            <Button disabled={busy || !rename.trim()}>Lưu tên</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setEditing(null)}>Hủy</Button>
+          </div>
+        </form>
+      </EditorDialog>}
+      {editing === null && error && <ActionFeedback error message={error} />}
+      {notice && <ActionFeedback message={notice} />}
       {groups.map((group, groupIndex) => (
         <div key={group.id ?? 'unassigned'} className="rounded-lg border border-border p-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -94,9 +113,9 @@ export function CurriculumEditor({ courseId, sections, lessons, onChange }: Prop
                   {direction < 0 ? '↑' : '↓'}
                 </Button>
               ))}
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setEditing(group.id); setTitle(group.title) }}>Đổi tên</Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
-                if (!window.confirm(`Bỏ chương “${group.title}”? Các bài học sẽ chuyển về nhóm chưa xếp chương.`)) return
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setError(''); setEditing(group.id); setRename(group.title) }}>Đổi tên</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={async () => {
+                if (!await confirmAction(`Bỏ chương “${group.title}”? Các bài học sẽ chuyển về nhóm chưa xếp chương.`)) return
                 void run(async () => {
                   await api.delete(`${url}/sections/${group.id}`)
                   const remaining = placements.filter((item) => item.sectionId !== group.id)

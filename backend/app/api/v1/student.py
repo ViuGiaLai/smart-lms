@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 
@@ -11,7 +11,7 @@ from app.models.progress import Progress
 from app.models.user import User, UserRole
 from app.models.quiz import Quiz, QuizQuestion, QuizSubmission
 from app.core.security import get_current_active_user
-from app.services.enrollment_service import enrolled_course_ids
+from app.services.enrollment_service import assignment_scope, enrolled_course_ids
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
 
@@ -77,6 +77,18 @@ async def get_student_dashboard(
     completed_lessons_by_course: dict[int, int] = {}
     total_completed_lessons = 0
     total_in_progress_lessons = 0
+    from app.models.learning_event import LearningEvent
+    timeline = (LearningEvent.created_at, LearningEvent.id)
+    pulses = select(
+        LearningEvent.event_type.label("kind"), LearningEvent.lesson_id.label("lesson"),
+        func.lag(LearningEvent.lesson_id).over(order_by=timeline).label("previous_lesson"),
+        func.extract("epoch", LearningEvent.created_at - func.lag(LearningEvent.created_at).over(
+            order_by=timeline)).label("seconds"),
+    ).where(LearningEvent.user_id == current_user.id, LearningEvent.course_id.in_(course_ids),
+            LearningEvent.event_type.in_(("study_start", "study_pulse"))).subquery()
+    study_seconds = await db.scalar(select(func.sum(pulses.c.seconds)).where(
+        pulses.c.kind == "study_pulse", pulses.c.lesson == pulses.c.previous_lesson,
+        pulses.c.seconds.between(0, 45)))
     total_watch_time = 0
     activity_dates: set[date] = set()
     started_courses = set()
@@ -131,10 +143,49 @@ async def get_student_dashboard(
             "totalCompletedLessons": total_completed_lessons,
             "totalInProgressLessons": total_in_progress_lessons,
             "totalWatchTime": total_watch_time,
+            "studySeconds": int(study_seconds or 0),
             "currentStreak": compute_streak(activity_dates, datetime.now(learning_timezone).date()),
             "longestStreak": compute_longest_streak(activity_dates),
         },
     }
+@router.get("/assignments")
+async def student_assignments(
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.assignment import Assignment, AssignmentSubmission
+    from app.models.enrollment import Enrollment
+
+    if current_user.role != UserRole.student:
+        raise HTTPException(403, "Chỉ học viên có danh sách bài tập cá nhân.")
+    latest_attempt = select(func.max(AssignmentSubmission.attempt)).where(
+        AssignmentSubmission.assignment_id == Assignment.id, AssignmentSubmission.student_id == current_user.id,
+    ).correlate(Assignment).scalar_subquery()
+    rows = (await db.execute(
+        select(Assignment, Course.title, AssignmentSubmission)
+        .join(Course, Course.id == Assignment.course_id)
+        .join(Enrollment, Enrollment.course_id == Course.id)
+        .outerjoin(AssignmentSubmission, (AssignmentSubmission.assignment_id == Assignment.id)
+                   & (AssignmentSubmission.student_id == current_user.id)
+                   & (AssignmentSubmission.attempt == latest_attempt))
+        .where(Enrollment.user_id == current_user.id, Course.status == CourseStatus.published,
+               assignment_scope(current_user.id))
+        .order_by(Assignment.due_at.asc().nulls_last(), Assignment.id).offset(offset).limit(21)
+    )).all()
+    now = datetime.now(timezone.utc)
+    data = []
+    for item, course, submission in rows[:20]:
+        if submission:
+            state = "graded" if submission.graded_at else "submitted"
+        else:
+            state = "overdue" if item.due_at and item.due_at <= now else "open"
+        data.append({"id": item.id, "title": item.title, "courseTitle": course, "dueAt": item.due_at,
+                     "status": state, "score": submission.score if submission else None, "maxScore": item.max_score,
+                     "href": f"/courses/{item.course_id}?assignment={item.id}#assignments"})
+    return {"data": data, "nextOffset": offset + 20 if len(rows) > 20 else None}
+
+
 @router.get("/upcoming-assignments")
 async def upcoming_assignments(current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
     from app.models.assignment import Assignment, AssignmentSubmission
@@ -151,7 +202,7 @@ async def upcoming_assignments(current_user: User = Depends(get_current_active_u
         .join(Course, Course.id == Assignment.course_id)
         .join(Enrollment, Enrollment.course_id == Course.id)
         .where(Enrollment.user_id == current_user.id, Course.status == CourseStatus.published,
-               Assignment.due_at >= datetime.now(timezone.utc), ~submitted)
+               assignment_scope(current_user.id), Assignment.due_at >= datetime.now(timezone.utc), ~submitted)
         .order_by(Assignment.due_at, Assignment.id).limit(8)
     )).all()
     return {"data": [
@@ -410,7 +461,7 @@ async def get_student_mastery_overview(
 
     course_ids = await enrolled_course_ids(db, current_user.id)
     if not course_ids:
-        return {"success": True, "data": {"courses": [], "overallMastery": 0.0}}
+        return {"success": True, "data": {"courses": [], "overallMastery": None}}
 
     # Lấy thông tin các khóa học
     c_res = await db.execute(select(Course).where(Course.id.in_(course_ids)))
@@ -428,59 +479,33 @@ async def get_student_mastery_overview(
     for m in existing_mastery:
         mastery_by_course.setdefault(m.course_id, []).append(m)
 
-    # Lấy điểm các bài kiểm tra gần nhất
-    q_res = await db.execute(
-        select(QuizSubmission, Quiz)
-        .join(Quiz, Quiz.id == QuizSubmission.quiz_id)
-        .where(
-            QuizSubmission.user_id == current_user.id,
-            Quiz.course_id.in_(course_ids),
-        )
-        .order_by(desc(QuizSubmission.submitted_at))
-    )
-    submissions = q_res.all()
+    assessments = (await db.execute(
+        select(Quiz.course_id, Quiz.title, func.avg(QuizSubmission.score),
+               func.count(QuizSubmission.id), func.max(QuizSubmission.submitted_at))
+        .join(QuizSubmission, QuizSubmission.quiz_id == Quiz.id)
+        .where(QuizSubmission.user_id == current_user.id, Quiz.course_id.in_(course_ids))
+        .group_by(Quiz.course_id, Quiz.id, Quiz.title).order_by(Quiz.id)
+    )).all()
+    quiz_topics = {}
+    for course_id, title, score, attempts, latest in assessments:
+        quiz_topics.setdefault(course_id, []).append({
+            "topicName": title, "masteryScore": round(float(score) * 100, 1),
+            "attemptsCount": attempts, "lastAssessedAt": latest,
+            "strongPoints": [], "weakPoints": [], "recommendedNextStep": None,
+        })
 
     course_results = []
     total_scores = []
-
     for course in courses:
-        # Nếu chưa có topic mastery trong DB, suy diễn thông minh từ quiz submissions & bài học
-        c_masteries = mastery_by_course.get(course.id, [])
-        course_subs = [s for s, q in submissions if q.course_id == course.id]
-
-        if not c_masteries:
-            # Tạo các topic phân tích theo bài học của khóa
-            l_res = await db.execute(select(Lesson).where(Lesson.course_id == course.id).order_by(Lesson.order_index))
-            lessons = l_res.scalars().all()
-
-            topics_data = []
-            for idx, lesson in enumerate(lessons, start=1):
-                # Tính điểm mẫu dựa trên bài nộp hoặc tiến độ
-                sub_score = 75.0
-                if course_subs:
-                    sub_score = round(sum(s.score for s in course_subs) / len(course_subs), 1)
-
-                is_strong = sub_score >= 70.0
-                topics_data.append({
-                    "topicName": lesson.title,
-                    "masteryScore": min(100.0, max(20.0, sub_score - (idx * 5) + 10)),
-                    "attemptsCount": max(1, len(course_subs)),
-                    "strongPoints": ["Hiểu rõ định nghĩa và công thức cơ bản"] if is_strong else [],
-                    "weakPoints": ["Cần luyện thêm dạng bài toán có lời văn và biến đổi phức tạp"] if not is_strong else [],
-                    "recommendedNextStep": f"Luyện thêm 3 câu hỏi trắc nghiệm cùng AI Tutor cho {lesson.title}",
-                })
-        else:
-            topics_data = [
-                {
-                    "topicName": m.topic_name,
-                    "masteryScore": m.mastery_score,
-                    "attemptsCount": m.attempts_count,
-                    "strongPoints": m.strong_points or [],
-                    "weakPoints": m.weak_points or [],
-                    "recommendedNextStep": m.recommended_next_step or "Tiếp tục bài học tiếp theo",
-                }
-                for m in c_masteries
-            ]
+        topics_data = [
+            {"topicName": m.topic_name, "masteryScore": m.mastery_score,
+             "attemptsCount": m.attempts_count, "lastAssessedAt": m.updated_at,
+             "strongPoints": m.strong_points or [], "weakPoints": m.weak_points or [],
+             "recommendedNextStep": m.recommended_next_step}
+            for m in mastery_by_course.get(course.id, []) if m.attempts_count > 0
+        ] or quiz_topics.get(course.id, [])
+        if not topics_data:
+            continue
 
         avg_score = (
             round(sum(t["masteryScore"] for t in topics_data) / len(topics_data), 1)
@@ -500,7 +525,7 @@ async def get_student_mastery_overview(
             "needsReviewAreas": [t["topicName"] for t in topics_data if t["masteryScore"] < 75.0],
         })
 
-    overall_avg = round(sum(total_scores) / len(total_scores), 1) if total_scores else 0.0
+    overall_avg = round(sum(total_scores) / len(total_scores), 1) if total_scores else None
 
     return {
         "success": True,

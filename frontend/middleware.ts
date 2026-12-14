@@ -19,14 +19,19 @@ const PUBLIC_EXACT_ROUTES = new Set([
   '/privacy',
   '/forgot-password',
   '/reset-password',
+  '/verify-email',
+  '/help',
 ]);
 
-const ADMIN_ROUTES = ['/admin-dashboard', '/youtube-import'];
+const ADMIN_ROUTES = ['/admin-dashboard', '/admin-catalog'];
 const INSTRUCTOR_ROUTES = [
   '/instructor',
   '/instructor-dashboard',
   '/quiz/bank',
   '/quiz/generate',
+  '/question-bank',
+  '/resource-library',
+  '/youtube-import',
 ];
 
 function homeByRole(role: string | null): string {
@@ -56,7 +61,7 @@ export function middleware(request: NextRequest) {
     path === '/courses' ||
     (/^\/courses\/[^/]+$/.test(path) && path !== '/courses/create');
 
-  const isPublicRoute = PUBLIC_EXACT_ROUTES.has(path) || isCourseCatalog;
+  const isPublicRoute = PUBLIC_EXACT_ROUTES.has(path) || isCourseCatalog || /^\/instructors\/\d+$/.test(path);
 
   if (!isPublicRoute && !token) {
     const loginUrl = new URL('/?auth=login', request.url);

@@ -21,7 +21,7 @@ from app.models.lesson_material import LessonMaterial
 from app.models.user import User
 from app.services.enrollment_service import require_course_access
 from app.services.audit_service import record_change
-from app.services.object_storage import delete_object, r2_enabled, resolve_media_url, store_object, store_stream
+from app.services.object_storage import delete_object, r2_enabled, store_object, store_stream
 
 router = APIRouter(prefix="/courses/{course_id}/lessons/{lesson_id}/documents", tags=["Documents"])
 
@@ -245,11 +245,14 @@ def _material_dict(material: LessonMaterial) -> dict:
 
 async def _downloadable_material(material: LessonMaterial) -> dict:
     item = _material_dict(material)
+    from app.api.v1.library import library_url
+
     item["file_url"] = (
-        await resolve_media_url(material.file_url) or "" if material.status == "ready" else ""
+        (await library_url(material.file_url) or "") if material.status == "ready" else ""
     )
     item["can_retry"] = bool(
-        material.status == "failed" and material.kind == "document" and material.storage_key and material.file_url
+        material.status == "failed" and material.kind == "document"
+        and (material.storage_key or material.library_version_id) and material.file_url
     )
     return item
 
@@ -299,7 +302,7 @@ async def retry_lesson_document(
     )).scalar_one_or_none()
     if material is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy học liệu")
-    if material.kind != "document" or not material.storage_key or not material.file_url or material.status != "failed":
+    if material.kind != "document" or not (material.storage_key or material.library_version_id) or not material.file_url or material.status != "failed":
         raise HTTPException(status_code=409, detail="Học liệu này không thể đưa lại vào hàng đợi.")
     material.status = "queued"
     material.error_message = None
@@ -329,7 +332,7 @@ async def delete_lesson_material(
                 raise HTTPException(status_code=502, detail="Không thể xóa tri thức AI của tài liệu")
         except httpx.RequestError as exc:
             raise HTTPException(status_code=503, detail="Không thể kết nối tới AI Service") from exc
-    object_key = material.storage_key or _object_key_from_url(material.file_url)
+    object_key = (material.storage_key or _object_key_from_url(material.file_url)) if material.library_version_id is None else None
     if object_key and material.file_url:
         public_base = settings.R2_PUBLIC_BASE_URL.rstrip("/")
         is_remote = material.file_url.startswith("r2://") or bool(

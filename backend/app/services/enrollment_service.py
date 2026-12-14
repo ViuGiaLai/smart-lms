@@ -72,6 +72,15 @@ async def enrolled_course_ids(db: AsyncSession, user_id: int) -> set[int]:
     return set(result.scalars().all())
 
 
+def assignment_scope(user_id: int):
+    from app.models.assignment import Assignment
+    from app.models.teaching import ClassMembership
+
+    classes = select(ClassMembership.class_id).join(Enrollment, Enrollment.id == ClassMembership.enrollment_id).where(
+        Enrollment.user_id == user_id)
+    return Assignment.class_id.is_(None) | Assignment.class_id.in_(classes)
+
+
 async def student_counts_by_course(db: AsyncSession, course_ids: list[int]) -> dict[int, int]:
     """Số học viên duy nhất theo khóa, đọc từ bảng enrollments."""
     if not course_ids:

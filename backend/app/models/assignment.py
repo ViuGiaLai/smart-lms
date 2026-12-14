@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -11,11 +11,13 @@ class Assignment(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    class_id: Mapped[int | None] = mapped_column(ForeignKey("course_classes.id"), index=True)
     title: Mapped[str] = mapped_column(String(180))
     instructions: Mapped[str] = mapped_column(Text)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     max_attempts: Mapped[int]
     max_score: Mapped[int]
+    rubric: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
 
 
 class AssignmentSubmission(Base):
@@ -33,3 +35,5 @@ class AssignmentSubmission(Base):
     feedback: Mapped[str | None] = mapped_column(Text)
     graded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     graded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft_grade: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    rubric_scores: Mapped[list | None] = mapped_column(JSON(none_as_null=True))

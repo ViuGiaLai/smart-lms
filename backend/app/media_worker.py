@@ -14,6 +14,7 @@ from app.core.database import AsyncSessionLocal, engine
 from app.models.course import Course
 from app.models.lesson import Lesson
 from app.models.lesson_material import LessonMaterial
+from app.models.learning_bank import LibraryVersion
 from app.services.object_storage import read_stored_object
 
 logger = logging.getLogger(__name__)
@@ -22,13 +23,14 @@ logger = logging.getLogger(__name__)
 async def process_next(client: httpx.AsyncClient) -> bool:
     async with AsyncSessionLocal.begin() as db:
         row = (await db.execute(
-            select(LessonMaterial, Course.instructor_id)
+            select(LessonMaterial, Course.instructor_id, LibraryVersion.storage_key)
             .join(Lesson, Lesson.id == LessonMaterial.lesson_id)
             .join(Course, Course.id == Lesson.course_id)
+            .outerjoin(LibraryVersion, LibraryVersion.id == LessonMaterial.library_version_id)
             .where(
                 LessonMaterial.status == "queued",
                 LessonMaterial.kind == "document",
-                LessonMaterial.storage_key.isnot(None),
+                (LessonMaterial.storage_key.isnot(None) | LibraryVersion.storage_key.isnot(None)),
                 LessonMaterial.file_url != "",
             )
             .order_by(LessonMaterial.created_at, LessonMaterial.id)
@@ -40,10 +42,10 @@ async def process_next(client: httpx.AsyncClient) -> bool:
 
         # Keep the claim until commit. A stopped worker releases the lock,
         # leaving the queued row available for the next worker.
-        material, owner_id = row
+        material, owner_id, library_key = row
         try:
             with TemporaryFile() as source:
-                await read_stored_object(material.storage_key, material.file_url.startswith("r2://"), source)
+                await read_stored_object(library_key or material.storage_key, material.file_url.startswith("r2://"), source)
                 source.seek(0)
                 response = await client.post(
                     f"{settings.AI_SERVICE_URL.rstrip('/')}/api/v1/documents/upload",

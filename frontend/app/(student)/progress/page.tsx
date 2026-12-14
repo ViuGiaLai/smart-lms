@@ -78,7 +78,7 @@ export default function StudentProgressPage() {
 
   const totalCourses = stats?.totalEnrolled ?? enrollments.length;
   const totalCompleted = stats?.totalCompleted ?? enrollments.filter((e) => (e.progress || 0) >= 100).length;
-  const totalWatchHours = stats ? (stats.totalWatchTime / 3600).toFixed(1) : '0';
+  const totalWatchHours = stats ? (stats.studySeconds / 3600).toFixed(1) : '0';
   const currentStreak = stats?.currentStreak ?? 0;
   const averageProgress =
     enrollments.length > 0
@@ -143,15 +143,16 @@ export default function StudentProgressPage() {
 
       {!loading && !error && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid items-start gap-5 xl:grid-cols-[255px_minmax(0,1fr)]">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1 xl:sticky xl:top-20">
             <StatCard icon={BookOpen} label="Khóa đã ghi danh" value={`${totalCourses} khóa`} accent="primary" />
             <StatCard icon={CheckCircle2} label="Khóa hoàn thành" value={`${totalCompleted} khóa`} accent="emerald" />
             <StatCard icon={Flame} label="Chuỗi ngày học" value={`${currentStreak} ngày`} accent="amber" />
-            <StatCard icon={Clock} label="Tổng giờ đã học" value={`${totalWatchHours}h`} accent="violet" />
+            <StatCard icon={Clock} label="Thời gian học đã ghi nhận" value={`${totalWatchHours}h`} accent="violet" />
           </div>
 
           <Card className="rounded-lg">
-            <CardContent className="space-y-6 p-6 sm:p-8">
+            <CardContent className="space-y-6 p-4 sm:p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-5 w-5 text-primary" />
@@ -197,7 +198,7 @@ export default function StudentProgressPage() {
                             <h3 className="truncate text-sm font-semibold text-foreground">
                               {item.course?.title || `Khóa học #${item.courseId}`}
                             </h3>
-                            <p className="mt-1 text-[11px] text-muted-foreground">
+                            <p className="mt-1 text-xs text-muted-foreground">
                               {isCompleted
                                 ? 'Đã hoàn thành toàn bộ bài học của khóa.'
                                 : remaining > 0
@@ -224,11 +225,11 @@ export default function StudentProgressPage() {
                               asChild
                               variant="outline"
                               size="sm"
-                              className="h-7 gap-1 rounded-lg border-clay-200 bg-clay-50 px-2.5 text-xs text-clay-700 hover:bg-clay-100"
+                              className="h-7 gap-1 rounded-lg border-ai-200 dark:border-ai-800 bg-ai-50 dark:bg-ai-950/60 px-2.5 text-xs text-ai-700 dark:text-ai-300 hover:bg-ai-100 dark:hover:bg-ai-950/60"
                               title="Làm đề thi trắc nghiệm ôn tập"
                             >
                               <Link href={`/courses/${item.courseId}/learn?tab=quiz`}>
-                                <Award className="h-3 w-3 text-clay-600" />
+                                <Award className="h-3 w-3 text-ai-600 dark:text-ai-300" />
                                 Thi trắc nghiệm
                               </Link>
                             </Button>
@@ -251,29 +252,31 @@ export default function StudentProgressPage() {
               )}
             </CardContent>
           </Card>
+          </div>
 
           {/* ── Báo Cáo Năng Lực Thực Tế & Chủ Đề Cần Cải Thiện (AI Topic Mastery) ── */}
+          {masteryData?.courses.length === 0 && <p className="text-sm text-muted-foreground">Chưa có kết quả đánh giá để phân tích năng lực.</p>}
           {masteryData && masteryData.courses && masteryData.courses.length > 0 && (
-            <Card className="rounded-lg border-brand-200 bg-white">
-              <CardContent className="space-y-6 p-6 sm:p-8">
+            <Card className="rounded-lg border-brand-200 dark:border-brand-800 bg-card">
+              <CardContent className="space-y-6 p-4 sm:p-5">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white shadow-xs">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
                       <Sparkles className="h-4 w-4" />
                     </div>
                     <div>
-                      <h2 className="text-lg font-bold text-stone-900">
-                        Đánh giá Năng lực Thực tế (Topic Mastery)
+                      <h2 className="text-lg font-bold text-foreground">
+                        Kết quả theo chủ đề và bài kiểm tra
                       </h2>
-                      <p className="text-xs text-stone-500">
-                        Phân tích mức độ hiểu bản chất theo từng chủ đề dựa trên kết quả kiểm tra và tương tác cùng Gia sư AI.
+                      <p className="text-xs text-muted-foreground">
+                        Mỗi khóa lấy trung bình các chủ đề đã đánh giá hoặc các bài kiểm tra đã làm.
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-stone-600">Độ vững kiến thức:</span>
+                    <span className="text-xs font-semibold text-secondary-foreground">Độ vững kiến thức:</span>
                     <Badge
-                      variant={masteryData.overallMastery >= 75 ? 'success' : 'warning'}
+                      variant={(masteryData.overallMastery ?? 0) >= 75 ? 'success' : 'warning'}
                       className="px-2.5 py-0.5 text-xs font-bold"
                     >
                       {masteryData.overallMastery}%
@@ -285,13 +288,13 @@ export default function StudentProgressPage() {
                   {masteryData.courses.map((c: CourseMasteryItem) => (
                     <div
                       key={c.courseId}
-                      className="rounded-lg border border-stone-200 bg-stone-50/50 p-4 space-y-3"
+                      className="rounded-lg border border-border bg-background/50 p-4 space-y-3"
                     >
                       <div className="flex items-center justify-between">
-                        <h3 className="font-bold text-sm text-stone-900 truncate max-w-[240px]">
+                        <h3 className="font-bold text-sm text-foreground truncate max-w-[240px]">
                           {c.courseTitle}
                         </h3>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {c.gradeLabel || c.category || 'Tổng hợp'}
                         </Badge>
                       </div>
@@ -302,20 +305,20 @@ export default function StudentProgressPage() {
                           {c.topics.map((t: TopicMasteryItem, idx: number) => (
                             <div key={idx} className="space-y-1">
                               <div className="flex justify-between text-xs">
-                                <span className="font-medium text-stone-700">{t.topicName}</span>
+                                <span className="font-medium text-secondary-foreground">{t.topicName} · {t.attemptsCount} lượt đánh giá{t.lastAssessedAt && ' · ' + new Date(t.lastAssessedAt).toLocaleDateString('vi-VN')}</span>
                                 <span
                                   className={`font-semibold ${
                                     t.masteryScore >= 75
-                                      ? 'text-emerald-600'
+                                      ? 'text-emerald-600 dark:text-emerald-300'
                                       : t.masteryScore >= 50
-                                      ? 'text-amber-600'
+                                      ? 'text-amber-600 dark:text-amber-300'
                                       : 'text-red-500'
                                   }`}
                                 >
                                   {t.masteryScore}%
                                 </span>
                               </div>
-                              <div className="h-1.5 w-full rounded-full bg-stone-200 overflow-hidden">
+                              <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
                                     t.masteryScore >= 75
@@ -334,8 +337,8 @@ export default function StudentProgressPage() {
 
                       {/* Điểm mạnh */}
                       {c.strongAreas && c.strongAreas.length > 0 && (
-                        <div className="rounded border border-emerald-100 bg-emerald-50/70 p-2 text-xs text-emerald-800 flex items-start gap-1.5">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <div className="rounded border border-emerald-100 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/60 p-2 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
                           <div>
                             <span className="font-bold">Đã vững vàng: </span>
                             <span>{c.strongAreas.join(', ')}</span>
@@ -345,8 +348,8 @@ export default function StudentProgressPage() {
 
                       {/* Điểm cần ôn thêm */}
                       {c.needsReviewAreas && c.needsReviewAreas.length > 0 && (
-                        <div className="rounded border border-amber-200 bg-amber-50/70 p-2 text-xs text-amber-900 flex items-start gap-1.5">
-                          <Compass className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="rounded border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/60 p-2 text-xs text-amber-900 dark:text-amber-300 flex items-start gap-1.5">
+                          <Compass className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
                           <div>
                             <span className="font-bold">Chủ đề cần luyện thêm: </span>
                             <span>{c.needsReviewAreas.join(', ')}</span>

@@ -14,6 +14,9 @@ from app.core.security import get_current_active_user, require_instructor
 from app.models.course import Course, CourseStatus
 from app.models.learning_event import LearningEvent
 from app.models.lesson import Lesson
+from app.models.lesson_material import LessonMaterial
+from app.models.progress import Progress
+from app.models.quiz import Quiz
 from app.models.user import User
 from app.schemas.course import LessonCreate, LessonUpdate, LessonResponse
 from app.services.ai_quota import enforce_ai_quota
@@ -97,6 +100,7 @@ async def create_lesson(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
     lesson = Lesson(course_id=course_id, **payload.model_dump())
+    lesson.youtube_video_id = _youtube_video_id(lesson.video_url)
     db.add(lesson)
     await db.flush()
     await db.refresh(lesson)
@@ -119,7 +123,8 @@ async def update_lesson(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
     lesson = await _get_lesson_or_404(lesson_id, course_id, db)
-    previous_video_id = lesson.youtube_video_id
+    previous_video_id = lesson.youtube_video_id or _youtube_video_id(lesson.video_url)
+    previous_transcript = lesson.transcript
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(lesson, field, value)
 
@@ -136,9 +141,9 @@ async def update_lesson(
             lesson.subtitle_srt = None
             lesson.subtitle_checksum = None
             lesson.subtitle_error = None
-            # Transcript của video cũ không bao giờ được dùng lẫn sang video mới.
-            # Người quản lý có thể lưu transcript mới sau khi đổi video.
-            lesson.transcript = None
+            # Preserve a replacement written in the same edit, never reuse old subtitles.
+            if "transcript" not in payload.model_fields_set or lesson.transcript == previous_transcript:
+                lesson.transcript = None
     await db.flush()
     await db.refresh(lesson)
     await db.commit()
@@ -159,6 +164,9 @@ async def delete_lesson(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
     lesson = await _get_lesson_or_404(lesson_id, course_id, db)
+    for resource in (Progress, Quiz, LessonMaterial):
+        if await db.scalar(select(resource.id).where(resource.lesson_id == lesson.id).limit(1)):
+            raise HTTPException(409, "Bài học đã có tiến độ, đề kiểm tra hoặc học liệu. Hãy giữ bài học để bảo toàn dữ liệu.")
     await db.delete(lesson)
     await db.commit()
     await invalidate_course_caches()

@@ -92,7 +92,7 @@ export default function CertificatePage() {
 
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
+      <div className="mx-auto max-w-7xl space-y-6">
         <div className="print:hidden">
           <PageHeader
             title="Chứng chỉ hoàn thành khóa học"
@@ -197,7 +197,7 @@ export default function CertificatePage() {
                     </Button>
                   )}
                   {!data.hasQuizzes && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Khóa học này chưa có đề kiểm tra nên chỉ cần hoàn thành bài giảng.
                     </p>
                   )}
@@ -208,7 +208,7 @@ export default function CertificatePage() {
         )}
 
         {!loading && !error && data && data.isEligible && (
-          <>
+            <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_230px] print:block">
             <div
               id="certificate-print-root"
               className="relative overflow-hidden rounded-lg border-2 border-primary/25 bg-card p-6 sm:p-10"
@@ -221,13 +221,13 @@ export default function CertificatePage() {
                   <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
                     <Award className="h-7 w-7" />
                   </span>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-primary">
+                  <p className="text-xs font-bold uppercase tracking-[0.3em] text-primary">
                     SmartTutor LMS · AI Tutoring Platform
                   </p>
                 </div>
 
                 <div className="space-y-2">
-                  <h1 className="text-xl font-bold uppercase tracking-[0.18em] text-foreground sm:text-2xl">
+                  <h1 className="text-xl font-bold uppercase tracking-wide text-foreground sm:text-2xl">
                     Chứng nhận hoàn thành khóa học
                   </h1>
                   <p className="text-xs italic text-muted-foreground">Certificate of Completion</p>
@@ -249,7 +249,7 @@ export default function CertificatePage() {
 
                 <div className="mx-auto grid max-w-xl gap-3 border-t border-primary/15 pt-5 text-left sm:grid-cols-3">
                   <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Ngày cấp
                     </p>
                     <p className="mt-0.5 text-sm font-bold text-foreground">
@@ -257,7 +257,7 @@ export default function CertificatePage() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Bài giảng hoàn thành
                     </p>
                     <p className="mt-0.5 text-sm font-bold text-foreground">
@@ -265,7 +265,7 @@ export default function CertificatePage() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Bài kiểm tra đạt
                     </p>
                     <p className="mt-0.5 text-sm font-bold text-foreground">
@@ -275,7 +275,7 @@ export default function CertificatePage() {
                 </div>
 
                 <div className="flex flex-col items-center gap-1 border-t border-primary/15 pt-5">
-                  <p className="text-[11px] font-semibold text-foreground">
+                  <p className="text-xs font-semibold text-foreground">
                     Cấp tự động bởi hệ thống SmartTutor LMS
                   </p>
                   {data.certificateCode && (
@@ -283,15 +283,15 @@ export default function CertificatePage() {
                       Mã xác thực chứng chỉ: {data.certificateCode}
                     </p>
                   )}
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Học viên: {data.studentEmail}
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-              <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 xl:flex-col xl:items-start print:hidden">
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 text-primary" />
                 Dùng “In / Lưu PDF” để tải chứng chỉ về máy hoặc nộp kèm hồ sơ.
               </p>
@@ -308,7 +308,7 @@ export default function CertificatePage() {
                 </Button>
               </div>
             </div>
-          </>
+            </div>
         )}
       </div>
     </main>

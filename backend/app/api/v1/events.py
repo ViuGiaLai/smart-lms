@@ -24,6 +24,8 @@ ALLOWED_EVENT_TYPES = {
     "login",
     "course_view",
     "lesson_view",
+    "study_start",
+    "study_pulse",
     "video_play",
     "video_pause",
     "video_complete",

@@ -51,14 +51,24 @@ async def store_stream(key: str, stream: BinaryIO, content_type: str | None) -> 
         await asyncio.to_thread(put)
         return f"r2://{key}"
 
-    target = Path(settings.MEDIA_ROOT).resolve() / key
+    target = storage_path(key)
     def copy() -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("wb") as destination:
             shutil.copyfileobj(stream, destination, length=1024 * 1024)
 
     await asyncio.to_thread(copy)
-    return f"{settings.API_PUBLIC_URL.rstrip('/')}/media/{key}"
+    return f"private://{key}" if key.startswith("library/") else f"{settings.API_PUBLIC_URL.rstrip('/')}/media/{key}"
+
+
+def storage_path(key: str) -> Path:
+    root = Path(settings.MEDIA_ROOT).resolve()
+    if key.startswith("library/"):
+        root = root.with_name(root.name + "-private")
+    target = (root / key).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError("Invalid media storage key")
+    return target
 
 
 async def resolve_media_url(url: str | None) -> str | None:
@@ -78,7 +88,7 @@ async def read_stored_object(key: str, is_remote: bool, destination: BinaryIO) -
         return
 
     def copy() -> None:
-        with (Path(settings.MEDIA_ROOT).resolve() / key).open("rb") as source:
+        with storage_path(key).open("rb") as source:
             shutil.copyfileobj(source, destination, length=1024 * 1024)
 
     await asyncio.to_thread(copy)
@@ -110,9 +120,6 @@ async def delete_object(key: str, *, is_remote: bool) -> None:
     if is_remote:
         await asyncio.to_thread(_client().delete_object, Bucket=settings.R2_BUCKET, Key=key)
         return
-    root = Path(settings.MEDIA_ROOT).resolve()
-    target = (root / key).resolve()
-    if not target.is_relative_to(root):
-        raise ValueError("Invalid media storage key")
+    target = storage_path(key)
     if target.is_file():
         await asyncio.to_thread(target.unlink)

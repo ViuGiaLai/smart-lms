@@ -1,5 +1,6 @@
 'use client';
 
+import { showNotice } from '@/components/ui/action-dialog'
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { instructorApi } from '@/lib/api';
@@ -315,10 +316,10 @@ export default function AIQuizGeneratePage() {
         setSavedSuccess(true);
       } else {
         const errJson = await res.json().catch(() => null);
-        alert(errJson?.detail || 'Lưu bộ đề vào khóa học thất bại.');
+        await showNotice(errJson?.detail || 'Lưu bộ đề vào khóa học thất bại.');
       }
     } catch (err: any) {
-      alert('Lỗi kết nối khi lưu bộ đề: ' + (err.message || 'Thử lại sau'));
+      await showNotice('Lỗi kết nối khi lưu bộ đề: ' + (err.message || 'Thử lại sau'));
     }
   };
 
@@ -341,14 +342,15 @@ export default function AIQuizGeneratePage() {
             </Button>
           </div>
 
-          <Badge variant="info" className="w-fit gap-1 px-2.5 py-1 text-[11px] font-bold">
+          <Badge variant="info" className="w-fit gap-1 px-2.5 py-1 text-xs font-bold">
             <Cpu className="h-3.5 w-3.5" /> Google Gemini + Pydantic Schema
           </Badge>
         </div>
 
         {/* ── Form Section ── */}
+        <div className={generatedQuiz ? "grid items-start gap-5 2xl:grid-cols-2" : "mx-auto max-w-4xl"}>
         <Card className="rounded-lg">
-          <CardContent className="space-y-6 p-6 sm:p-8">
+          <CardContent className="space-y-6 p-4 sm:p-5">
             <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -356,7 +358,7 @@ export default function AIQuizGeneratePage() {
                 </div>
                 <div>
                   <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-                    AI Quiz Generator (Tự động sinh đề trắc nghiệm)
+                    Tạo đề trắc nghiệm bằng AI
                   </h1>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Phân tích tài liệu bài giảng, trích xuất thông tin trọng tâm và sinh bộ câu hỏi 4 lựa chọn chuẩn hóa
@@ -398,33 +400,33 @@ export default function AIQuizGeneratePage() {
                       buttonVariants({ variant: 'outline' }),
                       'h-auto block px-3 py-3 text-left text-xs leading-tight',
                       courseId === c.id
-                        ? 'border-emerald-500 bg-emerald-500/10 text-emerald-900 hover:bg-emerald-500/20'
+                        ? 'border-emerald-500 bg-emerald-500/10 text-emerald-900 dark:text-emerald-300 hover:bg-emerald-500/20'
                         : 'text-muted-foreground'
                     )}
                   >
                     <p className="truncate font-bold">{c.title}</p>
-                    <p className="mt-1 line-clamp-1 text-[11px] font-normal">{c.description}</p>
+                    <p className="mt-1 line-clamp-1 text-xs font-normal">{c.description}</p>
                   </button>
                 ))}
               </div>
             </div>
 
             {/* Tải tài liệu bài giảng → AI bóc tách & nhúng pgvector */}
-            <div className="rounded-lg border border-dashed border-brand-200 bg-brand-50/50 p-4">
+            <div className="rounded-lg border border-dashed border-brand-200 dark:border-brand-800 bg-brand-50/50 dark:bg-brand-950/60 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-brand-100 bg-white text-brand-600 shadow-sm">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-brand-100 dark:border-brand-800 bg-card text-brand-600 dark:text-brand-300 shadow-sm">
                     <FileUp className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-foreground">
                       Tải tài liệu bài giảng (PDF / DOCX / PPTX)
                     </p>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                      AI bóc tách văn bản, nhúng vào <code className="text-brand-700">pgvector</code> của bài học
+                    <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                      AI bóc tách văn bản, nhúng vào <code className="text-brand-700 dark:text-brand-300">pgvector</code> của bài học
                       và điền sẵn nội dung bên dưới để sinh đề bám sát tài liệu thật.
                     </p>
-                    <p className="mt-1 text-[11px] font-medium text-amber-700">
+                    <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
                       Lưu ý: tài liệu mới sẽ thay thế toàn bộ tri thức AI hiện có của bài học này.
                     </p>
                   </div>
@@ -467,7 +469,7 @@ export default function AIQuizGeneratePage() {
                         setUploadInfo(null);
                         setUploadState('idle');
                       }}
-                      className="rounded-lg p-1.5 text-stone-400 transition hover:bg-white hover:text-stone-600"
+                      className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-card hover:text-secondary-foreground"
                       aria-label="Bỏ thông tin tệp vừa tải"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -477,8 +479,8 @@ export default function AIQuizGeneratePage() {
               </div>
 
               {uploadInfo && (
-                <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800">
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
                   <span className="min-w-0 break-all">
                     <FileText className="mr-1 inline h-3 w-3 align-text-bottom" />
                     <strong>{uploadInfo.filename}</strong> · {uploadInfo.pages} trang ·{' '}
@@ -488,14 +490,14 @@ export default function AIQuizGeneratePage() {
               )}
 
               {uploadError && (
-                <div className="mt-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{uploadError}</span>
                 </div>
               )}
 
               {!lessonId && (
-                <p className="mt-2 text-[11px] font-medium text-amber-700">
+                <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
                   Chọn “Bài học liên kết” ở bên dưới để bật tải tài liệu (tài liệu luôn thuộc một bài học cụ thể).
                 </p>
               )}
@@ -507,7 +509,7 @@ export default function AIQuizGeneratePage() {
                   <label className="text-xs font-bold text-foreground">
                     Nội dung tài liệu / Slide bài giảng / Phụ đề video cần sinh đề:
                   </label>
-                  <span className="text-[11px] text-muted-foreground">{content.length} ký tự</span>
+                  <span className="text-xs text-muted-foreground">{content.length} ký tự</span>
                 </div>
                 <Textarea
                   rows={5}
@@ -600,7 +602,7 @@ export default function AIQuizGeneratePage() {
                       </option>
                     ))}
                   </select>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
+                  <p className="mt-1 text-xs text-muted-foreground">
                     {lessonId
                       ? 'Đề sẽ gắn đúng bài học này (quizzes.lesson_id) và hiện ở tab “Quiz ôn tập” khi học viên mở bài.'
                       : 'Chưa gắn bài học: đề vẫn lưu vào khóa nhưng học viên sẽ không thấy trong tab “Quiz ôn tập”.'}
@@ -634,13 +636,13 @@ export default function AIQuizGeneratePage() {
 
         {/* ── Generated Quiz Result Section ── */}
         {generatedQuiz && (
-          <Card className="space-y-6 rounded-lg shadow-md">
-            <CardContent className="space-y-6 p-6 sm:p-8">
+          <Card className="min-w-0 space-y-6 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100dvh-6rem)] 2xl:overflow-auto rounded-lg shadow-md">
+            <CardContent className="space-y-6 p-4 sm:p-5">
               {/* Header Result */}
               <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
                 <div>
                   <div className="mb-1 flex items-center gap-2">
-                    <Badge variant="success" className="text-[11px] font-bold">
+                    <Badge variant="success" className="text-xs font-bold">
                       Đã hoàn thành sinh đề
                     </Badge>
                     <span className="text-xs text-muted-foreground">• {generatedQuiz.total_questions} câu hỏi</span>
@@ -653,7 +655,7 @@ export default function AIQuizGeneratePage() {
                   <Button variant="outline" size="sm" onClick={handleCopy}>
                     {copied ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" /> Đã sao chép!
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" /> Đã sao chép!
                       </>
                     ) : (
                       <>
@@ -684,10 +686,10 @@ export default function AIQuizGeneratePage() {
                       <CheckCircle2 className="h-4 w-4" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-emerald-900">
+                      <h4 className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
                         Đã lưu thành công bộ đề vào Ngân hàng đề thi!
                       </h4>
-                      <p className="text-[11px] text-emerald-700">
+                      <p className="text-xs text-emerald-700 dark:text-emerald-300">
                         Bộ đề trắc nghiệm này đã sẵn sàng cho học viên làm bài và kiểm tra.
                       </p>
                     </div>
@@ -701,8 +703,8 @@ export default function AIQuizGeneratePage() {
                       </Link>
                     </Button>
                     {savedQuizId && (
-                      <Button asChild variant="outline" size="sm" className="text-emerald-700">
-                        <Link href={`/quiz/${savedQuizId}?courseId=${courseId}`} target="_blank">
+                      <Button asChild variant="outline" size="sm" className="text-emerald-700 dark:text-emerald-300">
+                        <Link href={'/quiz/bank?try=' + savedQuizId} target="_blank">
                           <ExternalLink className="h-3.5 w-3.5" />
                           <span>Làm thử đề</span>
                         </Link>
@@ -730,7 +732,7 @@ export default function AIQuizGeneratePage() {
                       </div>
 
                       {q.difficulty && (
-                        <Badge variant="secondary" className="shrink-0 rounded-md text-[11px] font-semibold">
+                        <Badge variant="secondary" className="shrink-0 rounded-md text-xs font-semibold">
                           {q.difficulty}
                         </Badge>
                       )}
@@ -745,13 +747,13 @@ export default function AIQuizGeneratePage() {
                             key={opt.key}
                             className={`flex items-center justify-between rounded-lg border p-3 text-xs transition ${
                               isCorrect
-                                ? 'border-emerald-500/40 bg-emerald-500/10 font-semibold text-emerald-900'
+                                ? 'border-emerald-500/40 bg-emerald-500/10 font-semibold text-emerald-900 dark:text-emerald-300'
                                 : 'border-border bg-card text-foreground/80'
                             }`}
                           >
                             <div className="flex items-center gap-2">
                               <span
-                                className={`flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-bold ${
+                                className={`flex h-5 w-5 items-center justify-center rounded-md text-xs font-bold ${
                                   isCorrect
                                     ? 'bg-emerald-600 text-white'
                                     : 'bg-muted text-foreground/70'
@@ -765,7 +767,7 @@ export default function AIQuizGeneratePage() {
                             {isCorrect && (
                               <Badge
                                 variant="success"
-                                className="rounded px-1.5 py-0.5 text-[10px] font-bold uppercase"
+                                className="rounded px-1.5 py-0.5 text-xs font-bold uppercase"
                               >
                                 Đáp án đúng
                               </Badge>
@@ -777,7 +779,7 @@ export default function AIQuizGeneratePage() {
 
                     {/* Explanation */}
                     <div className="space-y-1 rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-                      <span className="flex items-center gap-1 text-[11px] font-bold text-primary">
+                      <span className="flex items-center gap-1 text-xs font-bold text-primary">
                         <CheckCircle2 className="h-3.5 w-3.5 text-primary" />
                         Giải thích sư phạm chi tiết:
                       </span>
@@ -789,6 +791,7 @@ export default function AIQuizGeneratePage() {
             </CardContent>
           </Card>
         )}
+        </div>
       </main>
     </div>
   );

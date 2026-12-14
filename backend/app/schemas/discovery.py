@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 DiscoveryStatusLiteral = Literal["pending", "approved", "rejected", "converted"]
 
@@ -46,7 +47,61 @@ class DiscoveryJobResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+ShortTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+
+
+class SuggestedResource(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    @field_validator("video_url", "resources_url", "url", "thumbnail", check_fields=False, mode="before")
+    @classmethod
+    def usable_link(cls, value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        try:
+            parts = urlsplit(value)
+            if parts.scheme in {"http", "https"} and parts.hostname and not parts.username and len(value) <= 1024:
+                return value
+        except ValueError:
+            pass
+        return None
+
+
+class SuggestedLesson(SuggestedResource):
+    title: ShortTitle
+    description: str | None = None
+    video_url: str | None = None
+    resources_url: str | None = None
+
+
+class SuggestedReference(SuggestedResource):
+    title: ShortTitle
+    description: str | None = None
+    url: str | None = None
+    provider: str | None = Field(None, max_length=255)
+
+
+class DiscoveryBlueprint(SuggestedResource):
+    course_title: ShortTitle | None = None
+    description: str | None = None
+    summary: str | None = None
+    thumbnail: str | None = Field(None, max_length=512)
+    domain: str | None = Field(None, max_length=255)
+    category_slug: str | None = None
+    level_code: str | None = None
+    grade_label: str | None = Field(None, max_length=100)
+    level_label: str | None = Field(None, max_length=50)
+    proficiency_level: str | None = Field(None, max_length=50)
+    target_audience: str | None = Field(None, max_length=255)
+    language: str | None = Field(None, max_length=20)
+    outcomes: list[str] = Field(default_factory=list)
+    prerequisites: list[str] = Field(default_factory=list)
+    lessons: list[SuggestedLesson] = Field(min_length=1)
+    references: list[SuggestedReference] = Field(default_factory=list)
+
+
 class ConvertDiscoveryToCourseRequest(BaseModel):
-    title: str | None = None
-    price: float | None = 0.0
+    title: ShortTitle | None = None
+    price: float = Field(0, ge=0, le=9999999999.99, allow_inf_nan=False)
     auto_publish: bool = False

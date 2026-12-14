@@ -32,6 +32,7 @@ import structlog
 from sqlalchemy import text
 
 from core.database import AsyncSessionLocal
+from core.config import settings
 from document_processor.embedder import get_embedder
 from pipelines.rag_pipeline import RAGPipeline
 from vector_store.pgvector_store import PgVectorStore
@@ -120,7 +121,7 @@ async def lesson_titles(lesson_ids: set[int]) -> dict[int, str]:
     return {int(row.id): row.title for row in rows}
 
 
-async def evaluate(dataset_path: Path, top_k: int, retrieval_only: bool) -> dict[str, Any]:
+async def evaluate(dataset_path: Path, top_k: int, retrieval_only: bool, compare_direct: bool = False) -> dict[str, Any]:
     rows = read_dataset(dataset_path)
     if not rows:
         raise SystemExit("Bộ dữ liệu rỗng.")
@@ -232,6 +233,25 @@ async def evaluate(dataset_path: Path, top_k: int, retrieval_only: bool) -> dict
             # đưa toàn văn vào bảng Markdown để báo cáo gọn.
             "answer": answer,
         }
+        if compare_direct and pipeline is not None:
+            direct_start = time.perf_counter()
+            try:
+                direct = await asyncio.wait_for(asyncio.to_thread(
+                    pipeline.model.generate_content,
+                    "Trả lời ngắn gọn bằng tiếng Việt. Nếu không đủ căn cứ, hãy nêu rõ.\n\n" + question,
+                ), timeout=60)
+                direct_answer = direct.text or ""
+                normalized_direct = normalize(direct_answer)
+                usage = getattr(direct, "usage_metadata", None)
+                detail["direct"] = {
+                    "answer": direct_answer,
+                    "coverage": sum(normalize(kw) in normalized_direct for kw in keywords) / len(keywords) if keywords else 0,
+                    "refusal": any(normalize(marker) in normalized_direct for marker in REFUSAL_MARKERS),
+                    "tokens": getattr(usage, "total_token_count", None),
+                }
+            except Exception as exc:
+                detail["direct"] = {"error": type(exc).__name__}
+            detail["direct"]["latency_ms"] = (time.perf_counter() - direct_start) * 1000
         details.append(detail)
 
         status = "HIT" if hit else ("MISS" if scope == "in_scope" else "--")
@@ -330,6 +350,25 @@ def render_markdown(result: dict[str, Any], top_k: int) -> str:
             )
         )
     lines.append("")
+    comparisons = [row for row in result["details"] if "direct" in row]
+    if comparisons:
+        lines.extend([
+            "### Đối chứng cùng mô hình, bỏ qua truy xuất",
+            "",
+            f"Mô hình {settings.GEMINI_MODEL}. Embedding {settings.EMBEDDING_PROVIDER}. "
+            f"Kích thước chunk cấu hình {settings.CHUNK_SIZE}, overlap {settings.CHUNK_OVERLAP}.",
+            "",
+            "| # | RAG khớp từ khóa | Đối chứng khớp từ khóa | RAG (ms) | Đối chứng (ms) | Đối chứng token |",
+            "|---|---:|---:|---:|---:|---:|",
+        ])
+        for row in comparisons:
+            direct = row["direct"]
+            coverage = direct.get("coverage")
+            label = direct.get("error") if coverage is None else f"{coverage:.0%}"
+            token_count = direct.get("tokens")
+            lines.append(f"| {row['index']} | {row['answer_coverage']:.0%} | {label} | "
+                         f"{row['answer_ms']:.0f} | {direct['latency_ms']:.0f} | {token_count if token_count is not None else '—'} |")
+        lines.append("")
     lines.append(
         "> Lưu ý: *Faithfulness proxy* chỉ đo mức trùng token với nguồn đã truy xuất, "
         "không thay thế đánh giá của con người. Cần chấm thủ công mẫu câu trả lời "
@@ -346,10 +385,13 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, default=Path("eval_dataset_template.csv"))
     parser.add_argument("--top-k", type=int, default=4)
     parser.add_argument("--retrieval-only", action="store_true", help="Chỉ đo truy xuất, không gọi mô hình")
+    parser.add_argument("--compare-direct", action="store_true", help="Chạy thêm cùng mô hình với câu hỏi và không có học liệu")
     parser.add_argument("--out", type=Path, default=None, help="Ghi báo cáo Markdown")
     args = parser.parse_args()
 
-    result = asyncio.run(evaluate(args.dataset, args.top_k, args.retrieval_only))
+    if args.compare_direct and (args.retrieval_only or args.out is None):
+        parser.error("--compare-direct cần --out và không dùng được với --retrieval-only")
+    result = asyncio.run(evaluate(args.dataset, args.top_k, args.retrieval_only, args.compare_direct))
     if args.out:
         with args.out.open("a", encoding="utf-8") as handle:
             handle.write(render_markdown(result, args.top_k))

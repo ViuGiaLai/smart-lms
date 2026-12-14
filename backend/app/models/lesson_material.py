@@ -22,6 +22,7 @@ class LessonMaterial(Base):
         Integer, ForeignKey("lessons.id", ondelete="CASCADE"), nullable=False, index=True
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False)  # document | video
+    library_version_id: Mapped[int | None] = mapped_column(ForeignKey("library_versions.id"), index=True)
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     file_url: Mapped[str] = mapped_column(String(1024), nullable=False)
     storage_key: Mapped[str | None] = mapped_column(String(1024), nullable=True, unique=True)

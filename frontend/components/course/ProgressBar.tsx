@@ -28,12 +28,12 @@ export function ProgressBar({
   return (
     <div className={`w-full space-y-1.5 ${className}`}>
       {(label || showLabel) && (
-        <div className="flex justify-between text-xs text-stone-600 font-medium">
+        <div className="flex justify-between text-xs text-secondary-foreground font-medium">
           <span>{label || 'Tiến độ'}</span>
           <span>{safeProgress}%</span>
         </div>
       )}
-      <div className={`w-full ${heightClass} bg-stone-100 rounded-full overflow-hidden border border-stone-200/60`}>
+      <div className={`w-full ${heightClass} bg-muted rounded-full overflow-hidden border border-border/60`}>
         <div
           className="h-full rounded-full bg-brand-600 transition-all duration-300 ease-out"
           style={{ width: `${safeProgress}%` }}

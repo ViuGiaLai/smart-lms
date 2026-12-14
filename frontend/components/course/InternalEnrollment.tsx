@@ -11,7 +11,7 @@ export function InternalEnrollment({ courseId }: { courseId: string }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-6">
+    <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5">
       <h2 className="text-lg font-semibold">Ghi danh sinh viên nội bộ</h2>
       <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
         event.preventDefault()

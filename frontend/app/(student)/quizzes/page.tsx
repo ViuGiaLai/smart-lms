@@ -1,5 +1,6 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -131,7 +132,7 @@ export default function QuizzesPage() {
 
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="mx-auto max-w-[1440px] space-y-4">
         <PageHeader
           title="Bài kiểm tra"
           description="Toàn bộ đề trắc nghiệm thuộc các khóa học bạn đã ghi danh, kèm điểm cao nhất bạn từng đạt cho mỗi đề."
@@ -182,25 +183,26 @@ export default function QuizzesPage() {
 
         {!loading && !error && quizzes.length > 0 && (
           <>
-            <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between">
+      <FilterWorkspace filters={<>
+            <div className="flex flex-wrap items-center gap-3">
               <div className="relative w-full sm:max-w-sm">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Tìm đề theo tên hoặc khóa học..."
-                  className="h-9 pl-9 text-xs"
+                  className="h-10 pl-9 text-sm"
                   aria-label="Tìm kiếm bài kiểm tra"
                 />
               </div>
 
               {courses.length > 1 && (
-                <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                  <span className="sr-only">Lọc theo khóa học</span>
+                <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+                  <span className="block">Lọc theo khóa học</span>
                   <select
                     value={courseFilter}
                     onChange={(event) => setCourseFilter(event.target.value)}
-                    className="max-w-[240px] cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value="all">Tất cả khóa học</option>
                     {courses.map((course) => (
@@ -212,6 +214,7 @@ export default function QuizzesPage() {
                 </label>
               )}
             </div>
+      </>}>
 
             {visibleQuizzes.length === 0 ? (
               <EmptyState
@@ -260,7 +263,7 @@ export default function QuizzesPage() {
                               Chưa đạt
                             </Badge>
                           ) : (
-                            <Award className="h-5 w-5 shrink-0 text-clay-500" />
+                            <Award className="h-5 w-5 shrink-0 text-ai-500" />
                           )}
                         </div>
 
@@ -296,8 +299,8 @@ export default function QuizzesPage() {
                         <div className="mt-auto flex items-center justify-between gap-3 pt-2">
                           <p
                             className={cn(
-                              'text-[11px] font-semibold',
-                              attempt?.passed ? 'text-emerald-600' : 'text-muted-foreground',
+                              'text-xs font-semibold',
+                              attempt?.passed ? 'text-emerald-600 dark:text-emerald-300' : 'text-muted-foreground',
                             )}
                           >
                             {attempt
@@ -326,6 +329,7 @@ export default function QuizzesPage() {
                 })}
               </div>
             )}
+      </FilterWorkspace>
           </>
         )}
       </div>

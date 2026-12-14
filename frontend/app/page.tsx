@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, ArrowUpRight, BookOpen, Search } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpen, Search, Sparkles, GraduationCap, Users, Library, PlayCircle } from 'lucide-react';
 import { Navbar } from '@/components/layout/Navbar';
 import { categoriesApi, coursesApi, educationLevelsApi, publicApi } from '@/lib/api';
 
@@ -56,6 +56,7 @@ interface EducationLevelItem {
 export default function HomePage() {
   const router = useRouter();
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [failed, setFailed] = useState(false);
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [domains, setDomains] = useState<CategoryNode[]>([]);
   const [levels, setLevels] = useState<EducationLevelItem[]>([]);
@@ -78,6 +79,7 @@ export default function HomePage() {
           educationLevelsApi.getAll(),
         ]);
         if (!isMounted) return;
+        setFailed(coursesRes.status === 'rejected');
         if (coursesRes.status === 'fulfilled' && coursesRes.value.data?.data) {
           setCourses(coursesRes.value.data.data);
         }
@@ -136,147 +138,93 @@ export default function HomePage() {
     <div className="min-h-screen bg-background font-sans text-foreground">
       <Navbar />
 
-      {/* ── Mở đầu ── */}
-      <section className="border-b border-border">
-        <div className="mx-auto grid max-w-6xl gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:py-24">
+      <section className="hero-surface border-b">
+        <div className="mx-auto grid max-w-7xl items-center gap-5 px-5 py-12 sm:px-8 lg:grid-cols-[1.12fr_1fr] lg:py-16">
           <div>
-            <p className="kicker">Hệ thống quản lý học tập có trợ lý AI</p>
-            <h1 className="mt-5 text-[38px] leading-[1.08] text-foreground sm:text-[52px] lg:text-[58px]">
-              Bài giảng có người dẫn đường,
-              <br />
-              <span className="italic text-brand-700">sinh viên không đi một mình.</span>
+            <Link href="#about" className="inline-flex items-center gap-2 rounded-full border border-ai-200 dark:border-ai-800 bg-ai-50 dark:bg-ai-950/60 px-3 py-1.5 text-xs font-semibold text-ai-700 dark:text-ai-300">
+              <Sparkles className="h-4 w-4" /> Gia sư AI theo từng bài học
+            </Link>
+            <h1 className="mt-5 text-[36px] font-bold leading-[1.18] tracking-tight sm:text-[48px] lg:text-[54px]">
+              Học trực tuyến<br /><span className="text-primary">theo cách của bạn</span>
             </h1>
-            <p className="mt-6 max-w-xl text-[15px] leading-relaxed text-muted-foreground">
-              Một không gian để học theo lộ trình, xem lại học liệu và luyện tập sau mỗi bài. Trợ lý AI
-              được thiết kế để bám sát tài liệu của học phần, giúp bạn tìm lại nội dung và tự kiểm tra mức độ hiểu bài.
+            <p className="mt-5 max-w-lg text-base leading-7 text-secondary-foreground">
+              Khám phá khóa học, luyện tập cùng gia sư AI và theo dõi tiến độ của bạn trên SmartTutor LMS.
             </p>
 
             <form
               onSubmit={handleSearchSubmit}
-              className="mt-8 flex max-w-xl items-stretch border border-border bg-card focus-within:border-brand-600"
+              className="mt-7 flex max-w-xl items-center rounded-xl border bg-card p-1 shadow-lg shadow-brand-900/5 focus-within:ring-2 focus-within:ring-ring"
               role="search"
             >
-              <Search className="ml-3.5 mt-3 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              <Search className="ml-3 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
-                placeholder="Tìm học phần: Toán cao cấp, Python AI, Tiếng Anh chuyên ngành, Kế toán…"
+                placeholder="Bạn muốn học gì?"
                 aria-label="Tìm kiếm khóa học"
                 className="w-full bg-transparent px-3 py-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
               <button
                 type="submit"
-                className="m-1 flex shrink-0 items-center gap-2 bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+                className="h-11 rounded-lg flex shrink-0 items-center gap-2 bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
               >
-                Tìm
+                Tìm kiếm
                 <ArrowRight className="h-4 w-4" aria-hidden />
               </button>
             </form>
 
-            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-muted-foreground">
-              <span className="uppercase tracking-[0.12em]">Gợi ý</span>
+            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
+              <span className="font-semibold">Gợi ý</span>
               {['Toán cao cấp', 'Tiếng Anh chuyên ngành', 'Lập trình Python', 'Cơ sở dữ liệu'].map((tag) => (
                 <button
                   key={tag}
                   type="button"
                   onClick={() => router.push(`/courses?search=${encodeURIComponent(tag)}`)}
-                  className="border-b border-border pb-0.5 transition-colors hover:border-foreground hover:text-foreground"
+                  className="text-accent-foreground hover:underline"
                 >
                   {tag}
                 </button>
               ))}
             </div>
 
-            <div className="mt-10 flex flex-wrap items-center gap-4">
-              <Link
-                href="/courses"
-                className="inline-flex items-center gap-2 bg-primary px-5 py-3 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-              >
-                Xem danh mục khóa học
-                <ArrowUpRight className="h-4 w-4" aria-hidden />
-              </Link>
-              <Link
-                href="/?auth=register"
-                className="inline-flex items-center gap-2 border-b border-foreground/30 pb-1 text-[13px] font-semibold text-foreground transition-colors hover:border-foreground"
-              >
-                Tạo tài khoản học viên
-              </Link>
-            </div>
-
-            <div className="mt-10 grid max-w-xl grid-cols-3 gap-px border border-border bg-border">
-              {[
-                ['01', 'Học theo bài', 'Video, tài liệu và bài luyện tập trong một nơi'],
-                ['02', 'Có nguồn tham chiếu', 'Câu trả lời AI hướng về học liệu của bài'],
-                ['03', 'Theo dõi được', 'Tiến độ và kết quả được lưu theo tài khoản'],
-              ].map(([number, title, description]) => (
-                <div key={number} className="bg-background px-3 py-3.5 sm:px-4">
-                  <p className="text-[10px] font-semibold tracking-[0.16em] text-brand-700">{number}</p>
-                  <p className="mt-1 text-xs font-semibold text-foreground">{title}</p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{description}</p>
-                </div>
-              ))}
-            </div>
+            <Link href="/courses" className="mt-7 inline-flex items-center gap-2 font-semibold text-accent-foreground hover:underline">
+              Khám phá tất cả khóa học <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
-
-          {/* Ảnh bìa thật của khóa học, đặt như một trang bìa giáo trình. */}
-          <div className="relative">
-            <div className="cover-frame relative aspect-[4/5] w-full">
-              <Image
-                src={courses[0]?.thumbnail || FALLBACK_COVER}
-                alt={courses[0]?.title ? `Bìa khóa học ${courses[0].title}` : 'Không gian học tập'}
-                fill
-                priority
-                sizes="(max-width: 1024px) 100vw, 45vw"
-                className="object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-brand-950/85 via-brand-950/10 to-transparent" />
-              <div className="absolute inset-x-0 bottom-0 p-6 text-brand-50">
-                <p className="text-[10px] uppercase tracking-[0.2em] text-brand-200">Khóa học tiêu biểu</p>
-                <p className="mt-2 font-serif text-xl leading-snug">
-                  {courses[0]?.title || 'Lập trình Python nâng cao & ứng dụng AI'}
-                </p>
-                <p className="mt-2 text-[12px] text-brand-200/90">
-                  {courses[0]?.instructor?.fullName || 'Khoa Công nghệ Thông tin'} ·{' '}
-                  {courses[0]?.totalLessons ?? '—'} bài giảng
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-              Khám phá nội dung tiêu biểu hoặc tìm nhanh học phần phù hợp với mục tiêu của bạn.
-            </p>
-          </div>
+          <Image src="/learning.svg" alt="" width={550} height={420} priority className="mx-auto hidden w-full max-w-[520px] lg:block" />
         </div>
       </section>
 
       {/* ── Số liệu nền tảng ── */}
-      <section className="border-b border-border bg-card">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 divide-x divide-border px-5 sm:px-8 md:grid-cols-4">
+      {platformStats && <section className="border-b border-border bg-card">
+        <div className="mx-auto grid max-w-7xl grid-cols-2 divide-x divide-border px-5 sm:px-8 md:grid-cols-4">
           {stats.map((item, index) => (
             <div
               key={item.label}
-              className={`px-4 py-8 first:pl-0 ${index === 2 ? 'md:border-l-0' : ''}`}
+              className={`relative px-4 py-6 first:pl-0 ${index === 2 ? 'md:border-l-0' : ''}`}
             >
-              <p className="font-serif text-3xl text-foreground sm:text-4xl">
+              {React.createElement([Users, Library, PlayCircle, GraduationCap][index], {className: "mb-2 h-5 w-5 text-primary lg:absolute lg:right-6 lg:top-9"})}
+              <p className="font-bold text-2xl text-foreground sm:text-3xl">
                 {item.value !== undefined ? item.value.toLocaleString('vi-VN') : '—'}
               </p>
-              <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground">{item.label}</p>
+              <p className="mt-1.5 text-xs leading-snug text-muted-foreground">{item.label}</p>
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {/* ── Khóa học nổi bật ── */}
       <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+        <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
             <div>
               <p className="kicker">Danh mục đào tạo</p>
-              <h2 className="mt-2 font-serif text-3xl text-foreground">Khóa học nổi bật</h2>
+              <h2 className="mt-2 font-bold text-3xl text-foreground">Khóa học nổi bật</h2>
             </div>
             <Link
               href="/courses"
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground transition-colors hover:text-brand-700"
+              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground transition-colors hover:text-brand-700 dark:hover:text-brand-300"
             >
               Toàn bộ danh mục
               <ArrowRight className="h-4 w-4" aria-hidden />
@@ -287,12 +235,14 @@ export default function HomePage() {
             <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
               {[1, 2, 3].map((n) => (
                 <div key={n} className="animate-pulse">
-                  <div className="aspect-[16/10] border border-border bg-muted" />
+                  <div className="aspect-video border border-border bg-muted" />
                   <div className="mt-3 h-4 w-3/4 bg-muted" />
                   <div className="mt-2 h-3 w-1/2 bg-muted" />
                 </div>
               ))}
             </div>
+          ) : failed ? (
+            <div role="alert" className="mt-6 rounded-xl border bg-card p-6">Không tải được danh sách khóa học. <button className="font-semibold text-primary" onClick={() => location.reload()}>Thử lại</button></div>
           ) : courses.length === 0 ? (
             <div className="mt-8 border border-dashed border-border px-6 py-12 text-center">
               <BookOpen className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden />
@@ -301,10 +251,10 @@ export default function HomePage() {
               </p>
             </div>
           ) : (
-            <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 md:grid-cols-3">
+            <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-3">
               {featuredCourses.map((course) => (
-                <Link key={course.id} href={`/courses/${course.id}`} className="group block">
-                  <div className="cover-frame relative aspect-[16/10]">
+                <Link key={course.id} href={`/courses/${course.id}`} className="group block rounded-2xl border bg-card p-4 shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg">
+                  <div className="cover-frame relative aspect-video">
                     <Image
                       src={course.thumbnail || FALLBACK_COVER}
                       alt={course.title}
@@ -313,7 +263,7 @@ export default function HomePage() {
                       className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                     />
                   </div>
-                  <div className="mt-3.5 flex items-center gap-2 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                  <div className="mt-3.5 flex items-center gap-2 text-xs uppercase tracking-[0.12em] text-muted-foreground">
                     <span>
                       {course.categoryName ||
                         (typeof course.category === 'string' ? course.category : course.category?.name) ||
@@ -322,13 +272,13 @@ export default function HomePage() {
                     <span aria-hidden>·</span>
                     <span>{levelLabel[course.level || ''] || 'Mọi trình độ'}</span>
                   </div>
-                  <h3 className="mt-1.5 text-[15px] font-semibold leading-snug text-foreground group-hover:text-brand-700">
+                  <h3 className="mt-1.5 text-[15px] font-semibold leading-snug text-foreground group-hover:text-brand-700 dark:group-hover:text-brand-300">
                     {course.title}
                   </h3>
-                  <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
-                    {course.shortDescription || course.description || 'Giáo trình số kèm bài luyện tập và trợ lý học tập theo bài giảng.'}
-                  </p>
-                  <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[12px] text-muted-foreground">
+                  {(course.shortDescription || course.description) && <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
+                    {course.shortDescription || course.description}
+                  </p>}
+                  <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-xs text-muted-foreground">
                     <span>{course.totalLessons ?? 0} bài giảng</span>
                     <span className="font-medium text-foreground">{formatPrice(course.price)}</span>
                   </div>
@@ -343,43 +293,42 @@ export default function HomePage() {
       {/* ── Lĩnh vực & cấp độ đào tạo — đọc trực tiếp cây danh mục động ── */}
       {domains.length > 0 && (
         <section id="domains" className="border-b border-border bg-card">
-          <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+          <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
               <div>
-                <p className="kicker">Danh mục động</p>
-                <h2 className="mt-2 font-serif text-3xl text-foreground">Lĩnh vực & cấp độ đào tạo</h2>
+                <p className="kicker">Khám phá theo chủ đề</p>
+                <h2 className="mt-2 font-bold text-3xl text-foreground">Lĩnh vực & cấp độ đào tạo</h2>
                 <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-                  Quản trị viên tự tạo lĩnh vực, môn học và cấp độ ngay trên giao diện — mở thêm ngành
-                  mới không cần sửa mã nguồn.
+                  Chọn lĩnh vực hoặc cấp độ phù hợp để lọc danh sách khóa học.
                 </p>
               </div>
               <Link
                 href="/courses"
-                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground transition-colors hover:text-brand-700"
+                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground transition-colors hover:text-brand-700 dark:hover:text-brand-300"
               >
                 Xem toàn bộ khóa học
                 <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>
             </div>
 
-            <div className="mt-8 grid gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {domains.map((domain) => {
                 const subjectCount = domain.children?.length ?? 0;
                 return (
                   <Link
                     key={domain.id}
                     href={`/courses?category_id=${domain.id}`}
-                    className="group bg-background px-5 py-6 transition-colors hover:bg-card"
+                    className="group rounded-xl border bg-background px-5 py-5 transition-colors hover:bg-accent"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <h3 className="text-[15px] font-semibold text-foreground group-hover:text-brand-700">
+                      <h3 className="text-[15px] font-semibold text-foreground group-hover:text-brand-700 dark:group-hover:text-brand-300">
                         {domain.name}
                       </h3>
-                      <span className="shrink-0 border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                      <span className="shrink-0 border border-border px-2 py-0.5 text-xs text-muted-foreground">
                         {subjectCount > 0 ? `${subjectCount} môn` : 'Đang mở'}
                       </span>
                     </div>
-                    <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                       {domain.description ||
                         domain.children?.slice(0, 4).map((child) => child.name).join(' · ') ||
                         'Chương trình đào tạo đang được cập nhật.'}
@@ -391,14 +340,14 @@ export default function HomePage() {
 
             {levels.length > 0 && (
               <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-border pt-5">
-                <span className="mr-1 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
+                <span className="mr-1 text-xs uppercase tracking-[0.12em] text-muted-foreground">
                   Cấp độ
                 </span>
                 {levels.map((level) => (
                   <Link
                     key={level.id}
                     href={`/courses?education_level_id=${level.id}`}
-                    className="border border-border px-3 py-1 text-[12px] text-foreground/80 transition-colors hover:border-brand-600 hover:text-brand-700"
+                    className="border border-border px-3 py-1 text-xs text-foreground/80 transition-colors hover:border-brand-600 hover:text-brand-700 dark:hover:text-brand-300"
                   >
                     {level.name}
                   </Link>
@@ -409,126 +358,28 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* ── Cách hệ thống vận hành ── */}
-      <section id="features" className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-          <p className="kicker">Thiết kế sư phạm</p>
-          <h2 className="mt-2 max-w-2xl font-serif text-3xl leading-snug text-foreground">
-            Ba lớp hỗ trợ, một mục tiêu: người học hiểu bài và kiểm chứng được điều mình vừa học.
-          </h2>
-
-          <div className="mt-10 grid gap-px border border-border bg-border md:grid-cols-3">
+      <section id="about" className="hero-surface">
+        <div id="features" className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
+          <h2 className="text-2xl font-bold sm:text-3xl">Học cùng SmartTutor</h2>
+          <div className="mt-7 grid gap-5 md:grid-cols-3">
             {[
-              {
-                number: '01',
-                title: 'Giáo trình số có cấu trúc',
-                body: 'Bài giảng, video và học liệu được xếp theo lộ trình. Mỗi bài có mục tiêu, thời lượng và tài liệu đính kèm để tra cứu lại.',
-              },
-              {
-                number: '02',
-                title: 'Trợ lý giới hạn theo bài giảng',
-                body: 'Câu trả lời chỉ lấy từ tài liệu của bài đang học, kèm số trang hoặc mốc thời gian để người học đối chiếu với nguồn gốc.',
-              },
-              {
-                number: '03',
-                title: 'Luyện tập và phản hồi',
-                body: 'Đề trắc nghiệm bám thang Bloom, chấm điểm tự động và ghi nhận tiến độ theo từng chương; giảng viên theo dõi phần cần bổ trợ.',
-              },
-            ].map((item) => (
-              <div key={item.number} className="bg-card px-6 py-8">
-                <p className="font-serif text-2xl text-brand-700">{item.number}</p>
-                <h3 className="mt-4 text-[15px] font-semibold text-foreground">{item.title}</h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{item.body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── So sánh với LMS truyền thống ── */}
-      <section className="border-b border-border bg-card">
-        <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
-          <div className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr]">
-            <div>
-              <p className="kicker">Điểm khác biệt</p>
-              <h2 className="mt-2 font-serif text-3xl leading-snug text-foreground">
-                Không thêm một lớp phủ mới, chỉ sửa những chỗ giáo trình số còn thiếu.
-              </h2>
-              <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
-                Hệ thống đối chiếu hai hướng: người học cần lời giải thích đúng ngữ cảnh, giảng viên
-                cần dữ liệu để biết phần nào chưa ổn. Cả hai đều dựa trên cùng một nguồn tài liệu.
-              </p>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-left text-[13px]">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="w-1/3 py-3 pr-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                      Tiêu chí
-                    </th>
-                    <th className="py-3 pr-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                      LMS thông thường
-                    </th>
-                    <th className="py-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-700">
-                      SmartTutor LMS
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[
-                    ['Hỏi đáp khi học', 'Diễn đàn, chờ giảng viên trả lời', 'Trả lời ngay, giới hạn trong bài giảng'],
-                    ['Nguồn câu trả lời', 'Không xác định', 'Trích dẫn slide, video, tài liệu gốc'],
-                    ['Soạn đề kiểm tra', 'Nhập tay từng câu', 'Sinh nháp theo Bloom, giảng viên duyệt lại'],
-                    ['Theo dõi tiến độ', 'Điểm cuối kỳ', 'Tiến độ theo bài, cảnh báo học viên chậm'],
-                  ].map(([criterion, traditional, smart]) => (
-                    <tr key={criterion} className="border-b border-border/70 last:border-0">
-                      <td className="py-3.5 pr-4 font-medium text-foreground">{criterion}</td>
-                      <td className="py-3.5 pr-4 text-muted-foreground">{traditional}</td>
-                      <td className="py-3.5 text-foreground">{smart}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Lời mời ── */}
-      <section className="bg-brand-950 text-brand-50">
-        <div className="mx-auto grid max-w-6xl gap-8 px-5 py-16 sm:px-8 lg:grid-cols-[1.2fr_0.8fr] lg:items-end">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand-300">
-              Bắt đầu từ khóa học đầu tiên
-            </p>
-            <h2 className="mt-3 max-w-2xl font-serif text-[32px] leading-tight sm:text-[40px]">
-              Đăng ký học viên, vào lớp và để trợ lý học tập theo bạn suốt học phần.
-            </h2>
-          </div>
-          <div className="flex flex-wrap gap-3 lg:justify-end">
-            <Link
-              href="/?auth=register"
-              className="inline-flex items-center gap-2 bg-brand-50 px-5 py-3 text-[13px] font-semibold text-brand-950 transition-colors hover:bg-white"
-            >
-              Tạo tài khoản
-              <ArrowRight className="h-4 w-4" aria-hidden />
-            </Link>
-            <Link
-              href="/?auth=login"
-              className="inline-flex items-center gap-2 border border-brand-700 px-5 py-3 text-[13px] font-semibold text-brand-50 transition-colors hover:border-brand-400"
-            >
-              Đã có tài khoản
-            </Link>
+              { Icon: BookOpen, title: 'Học theo chương', body: 'Xem video, đọc tài liệu và tiếp tục từ bài học gần nhất.' },
+              { Icon: Sparkles, title: 'Hỏi gia sư AI', body: 'Đặt câu hỏi ngay trong bài học và đối chiếu câu trả lời với nguồn được trích dẫn.' },
+              { Icon: GraduationCap, title: 'Theo dõi kết quả', body: 'Làm bài tập, xem điểm và đọc nhận xét từ giảng viên.' },
+            ].map(({Icon, title, body}) => <article key={title} className="rounded-2xl border bg-card p-6">
+              <Icon className={Icon === Sparkles ? 'text-ai-600 dark:text-ai-300' : 'text-primary'} />
+              <h3 className="mt-4 text-lg font-semibold">{title}</h3>
+              <p className="mt-2 leading-6 text-muted-foreground">{body}</p>
+            </article>)}
           </div>
         </div>
       </section>
 
       {/* ── Chân trang ── */}
       <footer className="border-t border-border bg-background">
-        <div className="mx-auto grid max-w-6xl gap-8 px-5 py-10 text-[12px] sm:px-8 md:grid-cols-[1.4fr_1fr_1fr]">
+        <div className="mx-auto grid max-w-7xl gap-8 px-5 py-10 text-xs sm:px-8 md:grid-cols-[1.4fr_1fr_1fr]">
           <div>
-            <p className="font-serif text-lg text-foreground">SmartTutor LMS</p>
+            <p className="font-bold text-lg text-foreground">SmartTutor LMS</p>
             <p className="mt-2 max-w-sm leading-relaxed text-muted-foreground">
               Nền tảng học tập số tích hợp trợ lý theo ngữ cảnh bài giảng, phục vụ học tập, luyện tập và theo dõi tiến độ.
             </p>
@@ -547,12 +398,13 @@ export default function HomePage() {
               <Link href="/?auth=login" className="block text-foreground/80 hover:text-foreground">Đăng nhập</Link>
               <Link href="/?auth=register" className="block text-foreground/80 hover:text-foreground">Đăng ký</Link>
               <Link href="/forgot-password" className="block text-foreground/80 hover:text-foreground">Quên mật khẩu</Link>
+              <Link href="/help" className="block text-foreground/80 hover:text-foreground">Trợ giúp</Link>
               <Link href="/terms" className="block text-foreground/80 hover:text-foreground">Điều khoản</Link>
               <Link href="/privacy" className="block text-foreground/80 hover:text-foreground">Quyền riêng tư</Link>
             </div>
           </div>
         </div>
-        <div className="border-t border-border px-5 py-4 text-center text-[11px] text-muted-foreground sm:px-8">
+        <div className="border-t border-border px-5 py-4 text-center text-xs text-muted-foreground sm:px-8">
           © 2026 SmartTutor LMS · Nguyễn Thanh Phước, Phan Thanh Huy, Rmah Viu
         </div>
       </footer>

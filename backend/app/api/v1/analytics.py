@@ -89,7 +89,7 @@ async def course_analytics(
     completed_rows = (
         await db.execute(
             select(Progress.user_id, func.count(Progress.id))
-            .where(Progress.lesson_id.in_(lesson_ids), Progress.is_completed.is_(True))
+            .where(Progress.lesson_id.in_(lesson_ids), Progress.user_id.in_(enrolled_user_ids), Progress.is_completed.is_(True))
             .group_by(Progress.user_id)
         )
     ).all() if lesson_ids else []
@@ -216,7 +216,7 @@ async def course_analytics(
     completion_rows = (
         await db.execute(
             select(Progress.lesson_id, func.count(Progress.id))
-            .where(Progress.lesson_id.in_(lesson_ids), Progress.is_completed.is_(True))
+            .where(Progress.lesson_id.in_(lesson_ids), Progress.user_id.in_(enrolled_user_ids), Progress.is_completed.is_(True))
             .group_by(Progress.lesson_id)
         )
     ).all() if lesson_ids else []

@@ -17,6 +17,12 @@ from app.core.database import engine, Base
 import app.models  # ensure models are registered in Base.metadata
 from app.api.v1 import (
     auth,
+    academic,
+    avatars,
+    classes,
+    question_bank,
+    calendar,
+    library,
     courses,
     lessons,
     quiz as quiz_router,
@@ -39,6 +45,8 @@ from app.api.v1 import (
     checkout,
     curriculum,
     assignments,
+    gradebook,
+    support,
     notifications,
 )
 
@@ -48,9 +56,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Khởi tạo cấu trúc bảng nếu chưa tồn tại (Bảo mật: Không tự ý seed dữ liệu khi khởi động)."""
     async with engine.begin() as conn:
         try:
-            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            # Isolate the optional extension so a missing package cannot abort schema creation.
+            async with conn.begin_nested():
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         except Exception:
-            pass
+            logging.getLogger(__name__).warning("Không thể kích hoạt pgvector trên PostgreSQL.")
         await conn.run_sync(Base.metadata.create_all)
         # Tác vụ nền xử lý học liệu chỉ sống trong tiến trình backend. Nếu tiến
         # trình bị dừng giữa chừng, bản ghi sẽ kẹt ở queued/processing mãi và
@@ -126,6 +136,12 @@ async def add_security_headers(request: Request, call_next):
 prefix = settings.API_V1_PREFIX
 
 app.include_router(auth.router,            prefix=prefix, tags=["Auth"])
+app.include_router(academic.router, prefix=prefix, tags=["Academic catalog and profiles"])
+app.include_router(avatars.router, prefix=prefix, tags=["Avatars"])
+app.include_router(classes.router, prefix=prefix)
+app.include_router(question_bank.router, prefix=prefix)
+app.include_router(calendar.router, prefix=prefix)
+app.include_router(library.router, prefix=prefix)
 app.include_router(public.router,          prefix=prefix, tags=["Public"])
 app.include_router(courses.router,         prefix=prefix, tags=["Courses"])
 app.include_router(lessons.router,         prefix=prefix, tags=["Lessons"])
@@ -150,6 +166,8 @@ app.include_router(analytics.router,        prefix=prefix, tags=["Analytics"])
 app.include_router(checkout.router, prefix=prefix)
 app.include_router(curriculum.router, prefix=prefix)
 app.include_router(assignments.router, prefix=prefix)
+app.include_router(gradebook.router, prefix=prefix)
+app.include_router(support.router, prefix=prefix)
 app.include_router(notifications.router, prefix=prefix)
 
 

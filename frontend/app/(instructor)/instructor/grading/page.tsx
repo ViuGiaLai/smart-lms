@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
@@ -218,7 +219,7 @@ export default function InstructorGradingPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Xóa kết quả chấm này? Hành động không thể hoàn tác.')) return;
+    if (!await confirmAction('Xóa kết quả chấm này? Hành động không thể hoàn tác.')) return;
     try {
       await instructorApi.deleteGrading(id);
       setHistory((prev) => prev.filter((row) => row.id !== id));
@@ -233,7 +234,7 @@ export default function InstructorGradingPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-6 pb-16 font-sans sm:px-6 lg:px-6">
       <PageHeader
         badges={[
           { label: 'Chấm bài tự luận', variant: 'info' },
@@ -339,7 +340,7 @@ export default function InstructorGradingPage() {
                   rows={7}
                   maxLength={20000}
                 />
-                <span className="block text-right text-[11px] font-normal text-muted-foreground">
+                <span className="block text-right text-xs font-normal text-muted-foreground">
                   {studentAnswer.trim().length}/20000 ký tự
                 </span>
               </label>
@@ -384,7 +385,7 @@ export default function InstructorGradingPage() {
                         maxLength={1000}
                       />
                     </div>
-                    <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+                    <label className="space-y-1 text-xs font-medium text-muted-foreground">
                       Điểm tối đa
                       <Input
                         type="number"
@@ -440,7 +441,7 @@ export default function InstructorGradingPage() {
           </div>
         </form>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-5 lg:sticky lg:top-20 lg:self-start">
           {result ? (
             <Card className="border-primary/20">
               <CardContent className="space-y-4 p-5 sm:p-6">
@@ -475,7 +476,7 @@ export default function InstructorGradingPage() {
                           <div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
                         </div>
                         {score.comment && (
-                          <p className="text-[11px] leading-relaxed text-muted-foreground">{score.comment}</p>
+                          <p className="text-xs leading-relaxed text-muted-foreground">{score.comment}</p>
                         )}
                       </div>
                     );
@@ -490,20 +491,20 @@ export default function InstructorGradingPage() {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                    <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                       <CheckCircle2 className="h-3.5 w-3.5" /> Điểm mạnh
                     </p>
-                    <ul className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">
+                    <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
                       {(result.strengths.length > 0 ? result.strengths : ['Chưa có nhận xét']).map((item, idx) => (
                         <li key={idx}>• {item}</li>
                       ))}
                     </ul>
                   </div>
                   <div>
-                    <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-amber-700">
+                    <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
                       <Sparkles className="h-3.5 w-3.5" /> Cần cải thiện
                     </p>
-                    <ul className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">
+                    <ul className="space-y-1 text-xs leading-relaxed text-muted-foreground">
                       {(result.improvements.length > 0 ? result.improvements : ['Chưa có nhận xét']).map((item, idx) => (
                         <li key={idx}>• {item}</li>
                       ))}
@@ -545,7 +546,7 @@ export default function InstructorGradingPage() {
                         className="min-w-0 flex-1 text-left"
                       >
                         <p className="truncate text-xs font-semibold text-foreground">{row.studentName}</p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        <p className="mt-0.5 text-xs text-muted-foreground">
                           {row.totalScore}/{row.maxTotalScore} điểm · {row.gradeLevel} · {formatDate(row.createdAt)}
                         </p>
                       </button>

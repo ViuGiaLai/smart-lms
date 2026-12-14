@@ -31,7 +31,7 @@ import {
 import VideoPlayer from '@/components/course/VideoPlayer';
 import ProgressBar from '@/components/course/ProgressBar';
 import ChatBox from '@/components/ai-tutor/ChatBox';
-import { coursesApi, quizApi } from '@/lib/api';
+import { coursesApi } from '@/lib/api';
 import { trackLearningEvent } from '@/lib/analytics';
 
 interface LessonItem {
@@ -142,15 +142,9 @@ export default function LearnPage() {
   const [summaryError, setSummaryError] = useState('');
   const [flippedCards, setFlippedCards] = useState<Record<number, boolean>>({});
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [isChatOpen, setIsChatOpen] = useState(true);
+  const [isChatOpen, setIsChatOpen] = useState(false);
   const [mobilePlaylistOpen, setMobilePlaylistOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
-  const [inTabAnswers, setInTabAnswers] = useState<Record<number, string>>({});
-  const [inTabSubmitted, setInTabSubmitted] = useState(false);
-  const [inTabSubmitting, setInTabSubmitting] = useState(false);
-  const [inTabResults, setInTabResults] = useState<
-    Record<number, { correct_answer: string; is_correct: boolean; explanation: string }>
-  >({});
   const [courseQuizzes, setCourseQuizzes] = useState<any[]>([]);
   const [lessonMaterials, setLessonMaterials] = useState<LessonMaterialItem[]>([]);
   const [materialsLoading, setMaterialsLoading] = useState(false);
@@ -175,7 +169,7 @@ export default function LearnPage() {
     // Phòng học yêu cầu đăng nhập: khách chỉ xem được catalog, không xem bài giảng.
     if (!localStorage.getItem('accessToken')) {
       const current = `${window.location.pathname}${window.location.search}`;
-      router.replace(`/login?next=${encodeURIComponent(current)}`);
+      router.replace(`/?auth=login&next=${encodeURIComponent(current)}`);
       return;
     }
     try {
@@ -252,9 +246,7 @@ export default function LearnPage() {
           } else {
             setLessons([]);
           }
-          if (c.quizzes && c.quizzes.length > 0) {
-            setCourseQuizzes(c.quizzes);
-          }
+          setCourseQuizzes(c.quizzes ?? []);
         }
 
         // Tải tiến độ thực tế đã lưu trong PostgreSQL.
@@ -314,6 +306,34 @@ export default function LearnPage() {
     });
   }, [resolvedCourseId, currentLesson?.id, isStaff]);
 
+  const measuredLessonId = currentLesson?.id;
+  useEffect(() => {
+    if (isStaff || !resolvedCourseId || !measuredLessonId) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const track = (event_type: 'study_start' | 'study_pulse') =>
+      trackLearningEvent({ event_type, course_id: resolvedCourseId, lesson_id: measuredLessonId });
+    const update = () => {
+      const active = document.visibilityState === 'visible' && document.hasFocus();
+      if (active && timer === undefined) {
+        track('study_start');
+        timer = setInterval(() => track('study_pulse'), 15000);
+      } else if (!active && timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    update();
+    window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [isStaff, resolvedCourseId, measuredLessonId]);
+
   const currentIndex = lessons.findIndex((l) => String(l.id) === String(activeLessonId));
   const hasNextLesson = currentIndex >= 0 && currentIndex < lessons.length - 1;
   const nextLessonId = hasNextLesson ? lessons[currentIndex + 1].id : null;
@@ -357,33 +377,12 @@ export default function LearnPage() {
   const showResourceFallback =
     Boolean(resourceUrl) && !lessonMaterials.some((item) => item.file_url === resourceUrl);
 
-  /**
-   * Chọn đề ôn tập ĐÚNG bài học đang mở (đặc tả: quizzes.lesson_id).
-   * 1. Ưu tiên đề có lesson_id trùng bài hiện tại.
-   * 2. Dữ liệu cũ chưa gắn lesson_id: so khớp số bài trong tiêu đề ("Bài N").
-   * 3. Không có đề của bài này thì để trống — KHÔNG mượn đề của bài khác.
-   */
-  const activeQuizItem = useMemo(() => {
-    const lessonId = String(currentLesson?.id ?? '');
-    const byLessonId = courseQuizzes.find(
-      (q: any) => q.lesson_id != null && String(q.lesson_id) === lessonId,
-    );
-    if (byLessonId) return byLessonId;
-
-    const order = Number(
-      currentLesson?.order ?? currentLesson?.order_index ?? (currentIndex >= 0 ? currentIndex + 1 : 0),
-    );
-    if (!Number.isFinite(order) || order <= 0) return null;
-
-    const byTitle = courseQuizzes.find((q: any) => {
-      const matched = /bài\s*(\d+)/i.exec(q.title || '');
-      return matched ? Number(matched[1]) === order : false;
-    });
-    return byTitle ?? null;
-  }, [courseQuizzes, currentLesson, currentIndex]);
-
-  const targetQuizId = activeQuizItem?.id ?? null;
   const quizCourseId = resolvedCourseId || courseId;
+  const lessonQuizzes = courseQuizzes.filter(q => q.lesson_id != null && String(q.lesson_id) === String(currentLesson?.id));
+  const courseTests = courseQuizzes.filter(q => q.lesson_id == null);
+  const availableTests = [...lessonQuizzes, ...courseTests];
+  const quizLink = (id: string | number) => isStaff ? '/quiz/bank?preview=' + id : '/quiz/' + id + '?courseId=' + quizCourseId;
+  const targetQuizId = availableTests.length === 1 ? availableTests[0].id : null;
 
   // Tiến độ khóa học = số bài đã hoàn thành / tổng số bài (không dùng % video).
   const completedInCourse = useMemo(
@@ -409,13 +408,13 @@ export default function LearnPage() {
   // Lưu tiến độ xem video của từng bài (progress.percent_complete) — tối đa 1 lần/15 giây.
   const lastProgressSyncRef = useRef(0);
   const persistLessonProgress = useCallback(
-    (percent: number) => {
+    (percent: number, position: number) => {
       if (isStaff || !currentLesson) return;
       const now = Date.now();
       if (now - lastProgressSyncRef.current < 15000) return;
       lastProgressSyncRef.current = now;
       coursesApi
-        .saveLessonProgress(currentLesson.id, Math.max(0, Math.min(100, Math.round(percent))))
+        .saveLessonProgress(currentLesson.id, Math.max(0, Math.min(99, Math.round(percent))), position)
         .catch((err) => console.warn('Không lưu được tiến độ xem bài học:', err));
     },
     [currentLesson, isStaff],
@@ -450,9 +449,7 @@ export default function LearnPage() {
   const handleLessonChange = (lessonId: string | number) => {
     setSeekRequest(null);
     setActiveLessonId(String(lessonId));
-    setInTabAnswers({});
-    setInTabSubmitted(false);
-    setInTabResults({});
+
     setLessonProgress(0);
     lastProgressSyncRef.current = 0;
     setCompleteState('idle');
@@ -508,10 +505,10 @@ export default function LearnPage() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col h-screen bg-stone-950 text-stone-100 items-center justify-center font-sans">
+      <div className="flex flex-col h-screen bg-slate-950 text-slate-100 items-center justify-center font-sans">
         <div className="flex flex-col items-center gap-3">
           <div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-semibold text-stone-400">Đang nạp bài giảng từ cơ sở dữ liệu...</p>
+          <p className="text-xs font-semibold text-slate-400">Đang nạp bài giảng từ cơ sở dữ liệu...</p>
         </div>
       </div>
     );
@@ -519,8 +516,8 @@ export default function LearnPage() {
 
   if (lessons.length === 0) {
     return (
-      <div className="flex flex-col h-screen bg-stone-950 text-stone-100 items-center justify-center font-sans p-6 text-center">
-        <div className="max-w-md bg-stone-900 border border-stone-800 rounded-lg p-8 space-y-4 shadow-xl">
+      <div className="flex flex-col h-screen bg-slate-950 text-slate-100 items-center justify-center font-sans p-6 text-center">
+        <div className="max-w-md bg-slate-900 border border-slate-800 rounded-lg p-8 space-y-4 shadow-xl">
           <div className="w-14 h-14 rounded-lg bg-brand-500/10 text-brand-400 border border-brand-500/20 flex items-center justify-center mx-auto">
             <BookOpen className="w-7 h-7" />
           </div>
@@ -530,7 +527,7 @@ export default function LearnPage() {
                 ? 'Bạn chưa ghi danh khóa học này'
                 : 'Khóa học đang được cập nhật'}
             </h2>
-            <p className="text-xs text-stone-400 leading-relaxed">
+            <p className="text-xs text-slate-400 leading-relaxed">
               {accessError === 'not-enrolled'
                 ? `Khóa học "${courseTitle}" chưa có trong danh sách ghi danh của bạn. Hãy đăng ký học để xem bài giảng, tài liệu và dùng trợ lý AI.`
                 : accessError === 'unknown'
@@ -549,7 +546,7 @@ export default function LearnPage() {
             </button>
             <button
               onClick={() => router.push(`/courses/${courseId}`)}
-              className="px-4 py-2.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-semibold transition"
+              className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
             >
               Xem giới thiệu khóa
             </button>
@@ -560,9 +557,9 @@ export default function LearnPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-stone-950 text-stone-100 overflow-hidden font-sans">
+    <div className="flex flex-col h-screen bg-slate-950 text-slate-100 overflow-hidden font-sans">
       {/* ── Top Bar ── */}
-      <header className="h-14 bg-stone-900 border-b border-stone-800 px-3 sm:px-4 flex items-center justify-between shrink-0 z-30 shadow-md">
+      <header className="h-16 bg-slate-900 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between shrink-0 z-30 shadow-md">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             onClick={() => {
@@ -572,18 +569,18 @@ export default function LearnPage() {
                 router.push(`/courses/${courseId}`);
               }
             }}
-            className="flex items-center gap-1.5 text-xs font-semibold text-stone-400 hover:text-white bg-stone-800/80 hover:bg-stone-800 px-2.5 sm:px-3 py-1.5 rounded-lg transition shrink-0"
+            className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white bg-slate-800/80 hover:bg-slate-800 px-2.5 sm:px-3 py-1.5 rounded-lg transition shrink-0"
             title="Quay lại trang trước đó"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Quay lại</span>
           </button>
-          <div className="h-4 w-px bg-stone-800 hidden sm:block shrink-0" />
+          <div className="h-4 w-px bg-slate-800 hidden sm:block shrink-0" />
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-brand-500/20 text-brand-300 border border-brand-500/30 hidden md:inline-block shrink-0">
-              Focus Player
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-brand-500/20 text-brand-300 border border-brand-500/30 hidden md:inline-block shrink-0">
+              {currentLesson.video_url || currentLesson.videoUrl ? 'Video' : 'Bài đọc'}
             </span>
-            <h2 className="text-xs sm:text-sm font-semibold text-stone-200 truncate max-w-[150px] sm:max-w-[260px] md:max-w-md">
+            <h2 className="text-xs sm:text-sm font-semibold text-slate-200 truncate max-w-[150px] sm:max-w-[260px] md:max-w-md">
               {currentLesson.title}
             </h2>
           </div>
@@ -593,7 +590,7 @@ export default function LearnPage() {
           {isStaff && (
             <Link
               href={`/courses/${courseId}/manage`}
-              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-stone-300 hover:text-white bg-stone-800/90 hover:bg-stone-800 px-3 py-1.5 rounded-lg border border-stone-700 transition"
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800/90 hover:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700 transition"
               title="Quản lý học liệu của khóa học này"
             >
               <Edit3 className="w-3.5 h-3.5 text-brand-400" />
@@ -602,13 +599,13 @@ export default function LearnPage() {
           )}
 
           <div className="w-28 sm:w-40 hidden md:block">
-            <ProgressBar progress={courseProgress} label="Tiến độ khóa" className="text-stone-300 text-[11px]" />
+            <ProgressBar progress={courseProgress} label="Tiến độ khóa" className="text-slate-300 text-xs [&>div]:text-slate-200" />
           </div>
 
           {/* Nút mở danh sách bài trên Mobile */}
           <button
             onClick={() => setMobilePlaylistOpen(true)}
-            className="lg:hidden flex items-center gap-1 text-xs font-semibold bg-stone-800 hover:bg-stone-700 text-stone-200 px-2.5 py-1.5 rounded-lg border border-stone-700 transition"
+            className="lg:hidden flex items-center gap-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 transition"
             title="Danh sách bài học"
           >
             <ListOrdered className="w-3.5 h-3.5 text-brand-400" />
@@ -617,12 +614,12 @@ export default function LearnPage() {
 
           {targetQuizId != null && (
             <Link
-              href={`/quiz/${targetQuizId}?courseId=${quizCourseId}`}
+              href={quizLink(targetQuizId)}
               className="flex items-center gap-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 sm:px-3.5 py-1.5 rounded-lg shadow-sm transition shadow-emerald-900/30"
             >
               <HelpCircle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Trắc nghiệm</span>
-              <span className="sm:hidden text-[11px]">Quiz</span>
+              <span className="sm:hidden text-xs">Quiz</span>
             </Link>
           )}
 
@@ -638,7 +635,7 @@ export default function LearnPage() {
             className={`p-1.5 sm:px-3 sm:py-1.5 rounded-lg border transition text-xs flex items-center gap-1.5 ${
               (isChatOpen || mobileChatOpen)
                 ? 'bg-brand-600 border-brand-500 text-white shadow-sm'
-                : 'bg-stone-800 border-stone-700 text-stone-300 hover:text-white'
+                : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
             title="Bật/tắt Trợ lý Gia sư AI"
             aria-label="Gia sư AI"
@@ -654,27 +651,28 @@ export default function LearnPage() {
       <div className="flex flex-1 overflow-hidden relative">
         {/* ── Cột 1: Danh sách bài học Desktop (Curriculum Playlist) ── */}
         <aside
+          aria-hidden={!isSidebarOpen}
           className={`${
-            isSidebarOpen ? 'w-72 xl:w-80' : 'w-0'
-          } hidden lg:flex shrink-0 bg-stone-900/95 border-r border-stone-800 flex-col transition-all duration-300 overflow-hidden z-20`}
+            isSidebarOpen ? 'w-80 xl:w-[350px]' : 'invisible w-0'
+          } order-last hidden lg:flex shrink-0 bg-slate-900/95 border-l border-slate-800 flex-col transition-all duration-300 overflow-hidden z-20`}
         >
-          <div className="p-3.5 border-b border-stone-800 flex items-center justify-between bg-stone-900">
+          <div className="p-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-900">
             <div className="flex items-center gap-2">
               <ListOrdered className="w-4 h-4 text-brand-400" />
-              <span className="text-xs font-bold text-stone-200 uppercase tracking-wider">
+              <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">
                 Giáo trình ({lessons.length} bài)
               </span>
             </div>
             <button
               onClick={() => setIsSidebarOpen(false)}
-              className="text-stone-500 hover:text-stone-300 p-1 rounded-md"
+              className="text-slate-500 hover:text-slate-300 p-1 rounded-md"
               title="Thu gọn danh sách"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2 space-y-1.5 divide-y divide-stone-800/40">
+          <div className="flex-1 overflow-y-auto p-2 space-y-1.5 divide-y divide-slate-800/40">
             {lessons.map((lesson, idx) => {
               const isActive = String(lesson.id) === String(activeLessonId);
               const isCompleted = completedLessonIds.includes(String(lesson.id));
@@ -682,14 +680,14 @@ export default function LearnPage() {
               return (
                 <div key={lesson.id}>
                 {Object.keys(sectionNames).length > 0 && (idx === 0 || lessons[idx - 1].section_id !== lesson.section_id) && (
-                  <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-stone-300">{sectionNames[String(lesson.section_id)] ?? 'Bài học khác'}</h3>
+                  <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-slate-300">{sectionNames[String(lesson.section_id)] ?? 'Bài học khác'}</h3>
                 )}
                 <button
                   onClick={() => handleLessonChange(lesson.id)}
                   className={`w-full text-left p-3 rounded-lg transition flex items-start gap-3 group pt-2.5 ${
                     isActive
                       ? 'bg-brand-600/15 border border-brand-500/40 text-white'
-                      : 'hover:bg-stone-800/60 text-stone-300'
+                      : 'hover:bg-slate-800/60 text-slate-300'
                   }`}
                 >
                   <div className="mt-0.5 shrink-0">
@@ -697,10 +695,10 @@ export default function LearnPage() {
                       <CheckCircle className="w-4 h-4 text-emerald-400" />
                     ) : (
                       <div
-                        className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] font-bold ${
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center text-xs font-bold ${
                           isActive
                             ? 'border-brand-400 text-brand-300 bg-brand-500/20'
-                            : 'border-stone-600 text-stone-500 group-hover:border-stone-400'
+                            : 'border-slate-600 text-slate-500 group-hover:border-slate-400'
                         }`}
                       >
                         {idx + 1}
@@ -711,12 +709,12 @@ export default function LearnPage() {
                   <div className="flex-1 min-w-0">
                     <p
                       className={`text-xs font-semibold leading-snug line-clamp-2 ${
-                        isActive ? 'text-brand-200' : 'text-stone-300 group-hover:text-white'
+                        isActive ? 'text-brand-200' : 'text-slate-300 group-hover:text-white'
                       }`}
                     >
                       {lesson.title}
                     </p>
-                    <div className="flex items-center gap-2 mt-1 text-[11px] text-stone-500">
+                    <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
                         {formatLessonDuration(lesson)}
@@ -738,10 +736,10 @@ export default function LearnPage() {
         {!isSidebarOpen && (
           <button
             onClick={() => setIsSidebarOpen(true)}
-            className="hidden lg:flex absolute left-2 top-3 z-30 bg-stone-800/90 hover:bg-stone-700 text-stone-300 p-2 rounded-lg shadow-lg border border-stone-700 transition"
+            className="hidden lg:flex absolute right-2 top-3 z-30 bg-slate-800/90 hover:bg-slate-700 text-slate-300 p-2 rounded-lg shadow-lg border border-slate-700 transition"
             title="Mở danh sách bài học"
           >
-            <ChevronRight className="w-4 h-4" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
         )}
 
@@ -754,24 +752,24 @@ export default function LearnPage() {
               onClick={() => setMobilePlaylistOpen(false)}
             />
             {/* Drawer Panel */}
-            <div className="relative w-80 max-w-[85vw] bg-stone-900 border-r border-stone-800 flex flex-col z-10 shadow-2xl h-full animate-in slide-in-from-left duration-200">
-              <div className="p-4 border-b border-stone-800 flex items-center justify-between bg-stone-900">
+            <div className="relative w-80 max-w-[85vw] bg-slate-900 border-r border-slate-800 flex flex-col z-10 shadow-2xl h-full animate-in slide-in-from-left duration-200">
+              <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-900">
                 <div className="flex items-center gap-2">
                   <ListOrdered className="w-4 h-4 text-brand-400" />
-                  <span className="text-xs font-bold text-stone-200 uppercase tracking-wider">
+                  <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">
                     Giáo trình ({lessons.length} bài)
                   </span>
                 </div>
                 <button
                   onClick={() => setMobilePlaylistOpen(false)}
                   aria-label="Đóng danh sách bài học"
-                  className="text-stone-400 hover:text-white p-1 rounded-lg hover:bg-stone-800 transition"
+                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-2 space-y-1.5 divide-y divide-stone-800/40">
+              <div className="flex-1 overflow-y-auto p-2 space-y-1.5 divide-y divide-slate-800/40">
                 {lessons.map((lesson, idx) => {
                   const isActive = String(lesson.id) === String(activeLessonId);
                   const isCompleted = completedLessonIds.includes(String(lesson.id));
@@ -779,14 +777,14 @@ export default function LearnPage() {
                   return (
                     <div key={lesson.id}>
                     {Object.keys(sectionNames).length > 0 && (idx === 0 || lessons[idx - 1].section_id !== lesson.section_id) && (
-                      <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-stone-300">{sectionNames[String(lesson.section_id)] ?? 'Bài học khác'}</h3>
+                      <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-slate-300">{sectionNames[String(lesson.section_id)] ?? 'Bài học khác'}</h3>
                     )}
                     <button
                       onClick={() => handleLessonChange(lesson.id)}
                       className={`w-full text-left p-3 rounded-lg transition flex items-start gap-3 pt-2.5 ${
                         isActive
                           ? 'bg-brand-600/20 border border-brand-500/40 text-white'
-                          : 'hover:bg-stone-800/60 text-stone-300'
+                          : 'hover:bg-slate-800/60 text-slate-300'
                       }`}
                     >
                       <div className="mt-0.5 shrink-0">
@@ -794,10 +792,10 @@ export default function LearnPage() {
                           <CheckCircle className="w-4 h-4 text-emerald-400" />
                         ) : (
                           <div
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center text-[10px] font-bold ${
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center text-xs font-bold ${
                               isActive
                                 ? 'border-brand-400 text-brand-300 bg-brand-500/20'
-                                : 'border-stone-600 text-stone-500'
+                                : 'border-slate-600 text-slate-500'
                             }`}
                           >
                             {idx + 1}
@@ -808,12 +806,12 @@ export default function LearnPage() {
                       <div className="flex-1 min-w-0">
                         <p
                           className={`text-xs font-semibold leading-snug line-clamp-2 ${
-                            isActive ? 'text-brand-200' : 'text-stone-300'
+                            isActive ? 'text-brand-200' : 'text-slate-300'
                           }`}
                         >
                           {lesson.title}
                         </p>
-                        <div className="flex items-center gap-2 mt-1 text-[11px] text-stone-500">
+                        <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3" />
                             {formatLessonDuration(lesson)}
@@ -830,10 +828,10 @@ export default function LearnPage() {
         )}
 
         {/* ── Cột 2: Video Player & Chi tiết bài học ── */}
-        <main className="flex-1 flex flex-col overflow-y-auto bg-stone-950 p-3 sm:p-4 lg:p-5 space-y-3 sm:space-y-4 min-w-0">
+        <main className="flex-1 flex flex-col overflow-y-auto bg-slate-950 p-3 sm:p-4 lg:p-5 space-y-3 sm:space-y-4 min-w-0">
           <div className="max-w-5xl mx-auto w-full space-y-3 sm:space-y-4">
             {/* Trình phát Video hỗ trợ YouTube Embed & MP4 */}
-            <div className="space-y-2">
+            {(currentLesson.video_url || currentLesson.videoUrl) && <div className="space-y-2">
               <VideoPlayer
                 key={`player-${currentLesson.id}-${startSeconds}`}
                 videoUrl={currentLesson.video_url || currentLesson.videoUrl}
@@ -848,20 +846,13 @@ export default function LearnPage() {
                     lesson_id: currentLesson.id,
                   });
                 }}
-                onProgress={(p) => {
+                onProgress={(p, position) => {
                   setLessonProgress((prev) => (p > prev ? p : prev));
-                  persistLessonProgress(p);
+                  persistLessonProgress(p, position);
                 }}
                 onEnded={() => {
                   if (isStaff) return;
                   setLessonProgress(100);
-                  if (!completedLessonIds.includes(String(currentLesson.id))) {
-                    setCompletedLessonIds((prev) =>
-                      prev.includes(String(currentLesson.id)) ? prev : [...prev, String(currentLesson.id)],
-                    );
-                    setInTabAnswers({});
-                    setInTabSubmitted(false);
-                  }
                   const dur = typeof currentLesson.duration === 'number' ? currentLesson.duration : 0;
                   if (!resolvedCourseId) return;
                   trackLearningEvent({
@@ -870,18 +861,16 @@ export default function LearnPage() {
                     lesson_id: currentLesson.id,
                     duration_seconds: dur,
                   });
-                  coursesApi.markLessonComplete(resolvedCourseId, String(currentLesson.id), dur).catch((err) => {
-                    console.warn('Lỗi ghi nhận tiến độ vào PostgreSQL:', err);
-                  });
+                  void handleManualComplete();
                 }}
               />
 
               {/* Tiến độ xem riêng của bài đang mở (progress.percent_complete) */}
               {!isStaff && (currentLesson.video_url || currentLesson.videoUrl) && (
-                <div className="flex items-center gap-2.5 px-1 text-[11px] text-stone-400">
+                <div className="flex items-center gap-2.5 px-1 text-xs text-slate-400">
                   <span className="shrink-0 font-medium">Đã xem bài này</span>
                   <div
-                    className="h-1 flex-1 overflow-hidden rounded-full bg-stone-800"
+                    className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800"
                     role="progressbar"
                     aria-label="Tiến độ xem bài học hiện tại"
                     aria-valuenow={lessonProgress}
@@ -895,25 +884,25 @@ export default function LearnPage() {
                       style={{ width: `${Math.max(lessonProgress, isCurrentCompleted ? 100 : 0)}%` }}
                     />
                   </div>
-                  <span className="w-9 shrink-0 text-right font-semibold text-stone-300">
+                  <span className="w-9 shrink-0 text-right font-semibold text-slate-300">
                     {Math.max(lessonProgress, isCurrentCompleted ? 100 : 0)}%
                   </span>
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* Thông tin bài học & Thanh điều hướng Tab */}
-            <div className="bg-stone-900/90 rounded-lg border border-stone-800 shadow-xl overflow-hidden">
-              <div className="px-3 sm:px-4 py-2.5 border-b border-stone-800 flex flex-wrap items-center justify-between gap-2 bg-stone-900/60">
+            <div className="bg-slate-900/90 rounded-lg border border-slate-800 shadow-xl overflow-hidden">
+              <div className="px-3 sm:px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-900/60">
                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand-500/10 text-brand-400 border border-brand-500/20 shrink-0">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-brand-500/10 text-brand-400 border border-brand-500/20 shrink-0">
                     Bài {currentLesson.order_index || currentLesson.order || (currentIndex + 1)}
                   </span>
-                  <span className="text-xs text-stone-400 truncate max-w-[200px] sm:max-w-xs">• {courseTitle}</span>
+                  <span className="text-xs text-slate-400 truncate max-w-[200px] sm:max-w-xs">• {courseTitle}</span>
 
                   {!isStaff && (
                     isCurrentCompleted ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-xs font-bold shrink-0">
                         <CheckCircle className="w-3.5 h-3.5" />
                         <span>Đã hoàn thành</span>
                       </span>
@@ -922,7 +911,7 @@ export default function LearnPage() {
                         onClick={handleManualComplete}
                         disabled={completeState === 'saving'}
                         aria-busy={completeState === 'saving'}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-[11px] font-bold transition shadow-xs shrink-0"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold transition shadow-sm shrink-0"
                       >
                         <CheckCircle className="w-3.5 h-3.5" />
                         <span>
@@ -939,7 +928,7 @@ export default function LearnPage() {
                   {completeState === 'error' && (
                     <span
                       role="alert"
-                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-bold text-rose-300 shrink-0"
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-xs font-bold text-rose-300 shrink-0"
                     >
                       Không lưu được tiến độ — kiểm tra kết nối rồi thử lại
                     </span>
@@ -948,7 +937,7 @@ export default function LearnPage() {
                   {hasNextLesson && (
                     <button
                       onClick={() => nextLessonId && handleLessonChange(nextLessonId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-[11px] font-bold transition shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition shrink-0"
                     >
                       <span>Bài kế tiếp</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -960,7 +949,7 @@ export default function LearnPage() {
                 <div
                   role="tablist"
                   aria-label="Nội dung bài học"
-                  className="flex items-center gap-1 bg-stone-950 p-1 rounded-lg border border-stone-800 text-xs overflow-x-auto max-w-full"
+                  className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs overflow-x-auto max-w-full"
                 >
                   <button
                     role="tab"
@@ -969,7 +958,7 @@ export default function LearnPage() {
                     className={`px-3 py-1.5 rounded-lg font-semibold transition shrink-0 ${
                       activeTab === 'overview'
                         ? 'bg-brand-600 text-white shadow-sm'
-                        : 'text-stone-400 hover:text-stone-200'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Nội dung & Transcript
@@ -981,7 +970,7 @@ export default function LearnPage() {
                     className={`px-3 py-1.5 rounded-lg font-semibold transition shrink-0 ${
                       activeTab === 'materials'
                         ? 'bg-brand-600 text-white shadow-sm'
-                        : 'text-stone-400 hover:text-stone-200'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Tài liệu Slide
@@ -993,7 +982,7 @@ export default function LearnPage() {
                     className={`px-3 py-1.5 rounded-lg font-semibold transition shrink-0 ${
                       activeTab === 'quiz'
                         ? 'bg-brand-600 text-white shadow-sm'
-                        : 'text-stone-400 hover:text-stone-200'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Quiz ôn tập
@@ -1028,7 +1017,7 @@ export default function LearnPage() {
                       <h1 className="text-base sm:text-lg font-bold text-white leading-snug">
                         {currentLesson.title}
                       </h1>
-                      <span className="shrink-0 text-[11px] text-stone-500">
+                      <span className="shrink-0 text-xs text-slate-500">
                         {transcriptLines.length > 0
                           ? `${transcriptLines.length} đoạn nội dung`
                           : 'Chưa có transcript'}
@@ -1036,7 +1025,7 @@ export default function LearnPage() {
                     </div>
                     <div>
                       <p
-                        className={`text-xs sm:text-[13px] text-stone-300 leading-relaxed ${
+                        className={`text-xs sm:text-[13px] text-slate-300 leading-relaxed ${
                           showFullDescription ? '' : 'line-clamp-3'
                         }`}
                       >
@@ -1047,7 +1036,7 @@ export default function LearnPage() {
                         <button
                           type="button"
                           onClick={() => setShowFullDescription((prev) => !prev)}
-                          className="mt-1 text-[11px] font-semibold text-brand-400 hover:text-brand-300"
+                          className="mt-1 text-xs font-semibold text-brand-400 hover:text-brand-300"
                         >
                           {showFullDescription ? 'Thu gọn mô tả' : 'Đọc thêm mô tả'}
                         </button>
@@ -1055,10 +1044,10 @@ export default function LearnPage() {
                     </div>
 
                     {/* Nội dung bài giảng: hộp cuộn giới hạn chiều cao để trang gọn */}
-                    <div className="rounded-lg bg-stone-950/90 border border-stone-800">
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-stone-800">
-                        <span className={`flex items-center gap-1.5 text-[11px] font-semibold ${
-                          hasIngestedYoutubeTranscript ? 'text-emerald-400' : 'text-stone-400'
+                    <div className="rounded-lg bg-slate-950/90 border border-slate-800">
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800">
+                        <span className={`flex items-center gap-1.5 text-xs font-semibold ${
+                          hasIngestedYoutubeTranscript ? 'text-emerald-400' : 'text-slate-400'
                         }`}>
                           <FileCheck className="w-3.5 h-3.5 shrink-0" />
                           {hasIngestedYoutubeTranscript
@@ -1070,7 +1059,7 @@ export default function LearnPage() {
                             type="button"
                             onClick={() => setShowFullTranscript((prev) => !prev)}
                             aria-expanded={showFullTranscript}
-                            className="shrink-0 text-[11px] font-bold text-brand-400 hover:text-brand-300"
+                            className="shrink-0 text-xs font-bold text-brand-400 hover:text-brand-300"
                           >
                             {showFullTranscript ? 'Thu gọn' : 'Mở rộng'}
                           </button>
@@ -1078,7 +1067,7 @@ export default function LearnPage() {
                       </div>
 
                       {transcriptLines.length === 0 ? (
-                        <p className="px-3 py-3 text-xs text-stone-400 italic">
+                        <p className="px-3 py-3 text-xs text-slate-400 italic">
                           Chưa có nội dung bài giảng cho bài học này.
                         </p>
                       ) : (
@@ -1096,9 +1085,9 @@ export default function LearnPage() {
                             const textContent = match ? match[3] : line;
 
                             return (
-                              <p key={idx} className="text-[11.5px] leading-relaxed text-stone-300">
+                              <p key={idx} className="text-sm leading-relaxed text-slate-300">
                                 {timeStamp && (
-                                  <span className="mr-1.5 font-mono text-[10px] font-bold text-brand-400">
+                                  <span className="mr-1.5 font-mono text-xs font-bold text-brand-400">
                                     {timeStamp}
                                   </span>
                                 )}
@@ -1115,11 +1104,11 @@ export default function LearnPage() {
                 {activeTab === 'materials' && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-[11px] font-bold text-stone-400 uppercase tracking-wider">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                         Học liệu &amp; Slide bài giảng đính kèm
                       </h3>
                       {materialsLoading && (
-                        <span className="text-[11px] text-stone-500">Đang tải...</span>
+                        <span className="text-xs text-slate-500">Đang tải...</span>
                       )}
                     </div>
 
@@ -1130,7 +1119,7 @@ export default function LearnPage() {
                       return (
                         <div
                           key={material.id}
-                          className="p-2.5 rounded-lg bg-stone-950 border border-stone-800 flex items-center justify-between gap-3 hover:border-brand-500/40 transition group"
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 hover:border-brand-500/40 transition group"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-8 h-8 rounded-lg bg-brand-500/10 text-brand-400 flex items-center justify-center shrink-0">
@@ -1143,7 +1132,7 @@ export default function LearnPage() {
                               >
                                 {material.title}
                               </p>
-                              <p className="text-[11px] text-stone-500 truncate">
+                              <p className="text-xs text-slate-500 truncate">
                                 {meta ? `${meta} · Tài liệu đính kèm của bài giảng` : 'Tài liệu đính kèm của bài giảng'}
                               </p>
                             </div>
@@ -1174,7 +1163,7 @@ export default function LearnPage() {
                     })}
 
                     {showResourceFallback ? (
-                      <div className="p-2.5 rounded-lg bg-stone-950 border border-stone-800 flex items-center justify-between gap-3 hover:border-brand-500/40 transition group">
+                      <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3 hover:border-brand-500/40 transition group">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="w-8 h-8 rounded-lg bg-brand-500/10 text-brand-400 flex items-center justify-center shrink-0">
                             <FileText className="w-4 h-4" />
@@ -1186,7 +1175,7 @@ export default function LearnPage() {
                             >
                               {sourceLabel(resourceUrl)}
                             </p>
-                            <p className="text-[11px] text-stone-500 truncate">
+                            <p className="text-xs text-slate-500 truncate">
                               Tài liệu học tập chính thức của bài giảng
                             </p>
                           </div>
@@ -1219,7 +1208,7 @@ export default function LearnPage() {
                     {showResourceFallback && resourceNotice && (
                       <p
                         role="status"
-                        className="text-[11px] leading-relaxed text-brand-300 bg-brand-500/10 border border-brand-500/20 rounded-lg px-3 py-2"
+                        className="text-xs leading-relaxed text-brand-300 bg-brand-500/10 border border-brand-500/20 rounded-lg px-3 py-2"
                       >
                         {resourceNotice}
                       </p>
@@ -1228,7 +1217,7 @@ export default function LearnPage() {
                     {materialsError && (
                       <p
                         role="alert"
-                        className="text-[11px] leading-relaxed text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2"
+                        className="text-xs leading-relaxed text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2"
                       >
                         {materialsError}
                       </p>
@@ -1237,273 +1226,40 @@ export default function LearnPage() {
                     {!materialsLoading &&
                       lessonMaterials.length === 0 &&
                       !showResourceFallback && (
-                        <div className="p-8 rounded-lg bg-stone-900/60 border border-stone-800 text-center space-y-2">
-                          <FileText className="w-8 h-8 text-stone-500 mx-auto" />
-                          <p className="text-sm font-semibold text-stone-300">Chưa có tài liệu đính kèm cho bài học này</p>
-                          <p className="text-xs text-stone-500">Giảng viên có thể tải lên slide bài giảng hoặc file PDF từ trang Quản lý bài học.</p>
+                        <div className="p-8 rounded-lg bg-slate-900/60 border border-slate-800 text-center space-y-2">
+                          <FileText className="w-8 h-8 text-slate-500 mx-auto" />
+                          <p className="text-sm font-semibold text-slate-300">Chưa có tài liệu đính kèm cho bài học này</p>
+                          <p className="text-xs text-slate-500">Giảng viên có thể tải lên slide bài giảng hoặc file PDF từ trang Quản lý bài học.</p>
                         </div>
                       )}
                   </div>
                 )}
 
-                {activeTab === 'quiz' && (() => {
-                  const quizQuestionsList: any[] = activeQuizItem?.questions || [];
-                  const lessonNumber =
-                    currentLesson.order_index || currentLesson.order || (currentIndex + 1);
-                  const quizHref =
-                    targetQuizId != null ? `/quiz/${targetQuizId}?courseId=${quizCourseId}` : null;
-                  const generateHref = `/quiz/generate?courseId=${quizCourseId}&lessonId=${currentLesson.id}`;
-                  const answeredCount = Object.keys(inTabAnswers).length;
-                  const allAnswered =
-                    quizQuestionsList.length > 0 && answeredCount >= quizQuestionsList.length;
-                  const correctCount = quizQuestionsList.reduce((acc: number, q: any, idx: number) => {
-                    const num = idx + 1;
-                    if (inTabResults[num]) {
-                      return acc + (inTabResults[num].is_correct ? 1 : 0);
-                    }
-                    const answer = q.correct_answer ?? q.correct ?? '';
-                    return acc + (answer && inTabAnswers[num] === answer ? 1 : 0);
-                  }, 0);
-
-                  const handleSubmitInTabQuiz = async () => {
-                    if (!activeQuizItem?.id || inTabSubmitting) return;
-                    setInTabSubmitting(true);
-                    try {
-                      const res = await quizApi.submit(activeQuizItem.id, inTabAnswers, 0);
-                      const subData = res.data?.data ?? res.data ?? {};
-                      const mapped: Record<
-                        number,
-                        { correct_answer: string; is_correct: boolean; explanation: string }
-                      > = {};
-                      (subData.results || []).forEach((item: any, idx: number) => {
-                        mapped[idx + 1] = {
-                          correct_answer: item.correct_answer || '',
-                          is_correct: Boolean(item.is_correct),
-                          explanation: item.explanation || 'Chưa có giải thích cho câu hỏi này.',
-                        };
-                      });
-                      setInTabResults(mapped);
-                      setInTabSubmitted(true);
-                    } catch {
-                      setInTabSubmitted(true);
-                    } finally {
-                      setInTabSubmitting(false);
-                    }
-                  };
-
-                  // Đề của bài này chưa có (hoặc chỉ có đề của bài khác) → không mượn đề sai bài.
-                  if (!activeQuizItem || quizQuestionsList.length === 0) {
-                    return (
-                      <div className="p-8 rounded-lg bg-stone-900 border border-stone-800 text-center space-y-3">
-                        <HelpCircle className="w-8 h-8 text-brand-400 mx-auto opacity-70" />
-                        <div className="space-y-1">
-                          <p className="text-sm font-bold text-white">
-                            Bài {lessonNumber} chưa có đề ôn tập
-                          </p>
-                          <p className="text-xs text-stone-400 max-w-lg mx-auto leading-relaxed">
-                            Mỗi đề chỉ hiển thị đúng bài học đang mở (ràng buộc <code className="text-brand-300">lesson_id</code>),
-                            không mượn đề của bài khác để tránh sai kiến thức.
-                          </p>
+                {activeTab === 'quiz' && (
+                  <section className="space-y-3" aria-label="Bài kiểm tra">
+                    {!availableTests.length && <p className="text-sm text-slate-300">Chưa có bài kiểm tra cho bài học này.</p>}
+                    {availableTests.map(quiz => {
+                      const future = quiz.opens_at && Date.parse(quiz.opens_at) > Date.now()
+                      const past = quiz.closes_at && Date.parse(quiz.closes_at) <= Date.now()
+                      const status = past ? 'Đã đóng' : future ? 'Mở lúc ' + new Date(quiz.opens_at).toLocaleString('vi-VN') : ''
+                      return <article key={quiz.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-900 p-4">
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs text-brand-300">{quiz.lesson_id == null ? 'Cả khóa học' : 'Bài học hiện tại'}</p>
+                          <h3 className="font-semibold text-white">{quiz.title}</h3>
+                          <p className="text-xs text-slate-300">{status || quiz.questions.length + ' câu hỏi'}</p>
                         </div>
-                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                          {isStaff && (
-                            <Link
-                              href={generateHref}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-500"
-                            >
-                              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                              Sinh đề cho bài này bằng AI
-                            </Link>
-                          )}
-                          <Link
-                            href="/quizzes"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-4 py-2 text-xs font-bold text-stone-200 transition hover:bg-stone-700"
-                          >
-                            Xem các đề đã giao
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </Link>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="space-y-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-900 bg-brand-950 p-4">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-brand-400 text-xs font-bold uppercase tracking-wider">
-                            <Sparkles className="w-3.5 h-3.5 text-amber-400" /> AI Quiz Generator Bloom Taxonomy
-                          </div>
-                          <h3 className="text-sm sm:text-base font-bold text-white mt-1">
-                            {activeQuizItem.title}
-                          </h3>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-400">
-                            <span className="inline-flex items-center gap-1">
-                              <Layers className="w-3.5 h-3.5" />
-                              Gắn với Bài {lessonNumber}
-                            </span>
-                            <span>•</span>
-                            <span>{quizQuestionsList.length} câu hỏi</span>
-                            {activeQuizItem.time_limit ? (
-                              <>
-                                <span>•</span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="w-3.5 h-3.5" />
-                                  {activeQuizItem.time_limit} phút
-                                </span>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        {quizHref && (
-                          <Link
-                            href={quizHref}
-                            className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-lg shadow-md shadow-emerald-950 transition shrink-0"
-                          >
-                            Phòng thi đầy đủ <ChevronRight className="w-3.5 h-3.5" />
-                          </Link>
-                        )}
-                      </div>
-
-                      {/* Interactive In-Tab Quiz */}
-                      <div className="space-y-4">
-                        {quizQuestionsList.map((q: any, idx: number) => {
-                          const num = idx + 1;
-                          const options = (q.options || []).map((opt: any, optIdx: number) => ({
-                            k: typeof opt === 'object' ? (opt.key || String.fromCharCode(65 + optIdx)) : String.fromCharCode(65 + optIdx),
-                            text: typeof opt === 'object' ? (opt.text || String(opt)) : String(opt),
-                          }));
-                          const serverResult = inTabResults[num];
-                          const correct = serverResult?.correct_answer || q.correct_answer || q.correct || '—';
-                          const explain =
-                            serverResult?.explanation || q.explanation || 'Chưa có giải thích cho câu hỏi này.';
-                          const selectedKey = inTabAnswers[num];
-                          const isCorrect = serverResult ? serverResult.is_correct : selectedKey === correct;
-
-                          return (
-                            <div
-                              key={num}
-                              className={`p-4 rounded-lg bg-stone-900 border transition ${
-                                inTabSubmitted
-                                  ? isCorrect
-                                    ? 'border-emerald-500/50 bg-emerald-950/10'
-                                    : 'border-red-500/50 bg-red-950/10'
-                                  : 'border-stone-800'
-                              }`}
-                            >
-                              <div className="flex items-start gap-2.5 mb-3">
-                                <span className="w-5 h-5 rounded-md bg-brand-500/20 text-brand-300 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                                  {num}
-                                </span>
-                                <p className="text-xs sm:text-sm font-semibold text-white">
-                                  {q.question_text || q.question}
-                                </p>
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-7" role="group" aria-label={`Đáp án câu ${num}`}>
-                                {options.map((opt: any) => {
-                                  const isOptSelected = selectedKey === opt.k;
-                                  return (
-                                    <button
-                                      key={opt.k}
-                                      type="button"
-                                      aria-pressed={isOptSelected}
-                                      onClick={() => {
-                                        if (!inTabSubmitted) {
-                                          setInTabAnswers((prev) => ({ ...prev, [num]: opt.k }));
-                                        }
-                                      }}
-                                      className={`p-2.5 rounded-lg border text-left text-xs transition flex items-center gap-2.5 ${
-                                        isOptSelected
-                                          ? 'bg-brand-600/30 border-brand-500 text-white font-bold'
-                                          : 'bg-stone-950/60 border-stone-800 text-stone-300 hover:border-stone-700'
-                                      }`}
-                                    >
-                                      <span
-                                        className={`w-4 h-4 rounded-full border text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                                          isOptSelected
-                                            ? 'bg-brand-500 border-brand-400 text-white'
-                                            : 'border-stone-600 text-stone-500'
-                                        }`}
-                                      >
-                                        {opt.k}
-                                      </span>
-                                      <span className="truncate">{opt.text}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              {inTabSubmitted && (
-                                <div className="mt-3 ml-7 p-3 rounded-lg bg-stone-950/80 border border-stone-800 text-xs space-y-1">
-                                  <p className="font-bold text-brand-400 flex items-center gap-1.5">
-                                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                                    {isCorrect ? '✅ Đáp án chính xác!' : `❌ Chưa đúng! Đáp án đúng là: ${correct}`}
-                                  </p>
-                                  <p className="text-[11px] text-stone-400 leading-relaxed">
-                                    {explain}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {!inTabSubmitted ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleSubmitInTabQuiz()}
-                              disabled={!allAnswered || inTabSubmitting}
-                              className="px-6 py-2.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shadow-md shadow-brand-950 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              {inTabSubmitting ? 'Đang chấm điểm...' : 'Kiểm tra kết quả & Lời giải AI'}
-                            </button>
-                          ) : (
-                            <>
-                              <span
-                                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold ${
-                                  correctCount === quizQuestionsList.length
-                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
-                                    : 'bg-brand-500/15 text-brand-200 border border-brand-500/40'
-                                }`}
-                              >
-                                <Award className="w-3.5 h-3.5" />
-                                Đúng {correctCount}/{quizQuestionsList.length} câu
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setInTabSubmitted(false);
-                                  setInTabAnswers({});
-                                  setInTabResults({});
-                                }}
-                                className="px-5 py-2 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-bold transition"
-                              >
-                                Làm lại câu hỏi
-                              </button>
-                            </>
-                          )}
-                          <span className="text-[11px] text-stone-500">
-                            Đã trả lời {answeredCount}/{quizQuestionsList.length}
-                          </span>
-                        </div>
-
-                        {quizHref && (
-                          <Link
-                            href={quizHref}
-                            className="text-xs text-brand-400 hover:text-brand-300 font-semibold flex items-center gap-1"
-                          >
-                            Thi trắc nghiệm có chấm điểm & lưu chứng chỉ <ChevronRight className="w-3.5 h-3.5" />
-                          </Link>
-                        )}
-                      </div>
+                        {(isStaff || (!status && quiz.questions.length > 0)) && <Link href={quizLink(quiz.id)}
+                          className="rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-700">
+                          {isStaff ? 'Xem đề' : 'Mở bài kiểm tra'}
+                        </Link>}
+                      </article>
+                    })}
+                    <div className="flex flex-wrap gap-4 text-sm text-brand-300">
+                      {isStaff && <Link href={'/quiz/generate?courseId=' + quizCourseId + '&lessonId=' + currentLesson.id}>Tạo đề cho bài này</Link>}
+                      <Link href={isStaff ? '/quiz/bank' : '/quizzes'}>{isStaff ? 'Ngân hàng đề' : 'Tất cả bài kiểm tra'}</Link>
                     </div>
-                  );
-                })()}
+                  </section>
+                )}
 
                 {activeTab === 'summary' && (() => {
                   const currentLid = String(currentLesson?.id || activeLessonId || '');
@@ -1512,7 +1268,7 @@ export default function LearnPage() {
                   return (
                     <div className="space-y-5">
                       {/* Tiêu đề & Công cụ tóm tắt */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-gradient-to-r from-purple-950/40 via-indigo-950/30 to-stone-900 border border-purple-800/30">
+                      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-gradient-to-r from-purple-950/40 via-indigo-950/30 to-slate-900 border border-purple-800/30">
                         <div className="flex items-center gap-2.5">
                           <div className="w-9 h-9 rounded-lg bg-purple-500/20 text-purple-300 flex items-center justify-center shrink-0">
                             <Sparkles className="w-5 h-5 text-amber-300" />
@@ -1520,11 +1276,11 @@ export default function LearnPage() {
                           <div>
                             <h3 className="text-sm font-bold text-white flex items-center gap-2">
                               Tóm tắt bài học &amp; Flashcards AI
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
                                 Gemini Flash
                               </span>
                             </h3>
-                            <p className="text-[11px] text-stone-400">
+                            <p className="text-xs text-slate-400">
                               Được AI tự động trích xuất từ video transcript và tài liệu của bài học này.
                             </p>
                           </div>
@@ -1571,14 +1327,14 @@ export default function LearnPage() {
 
                       {/* Trạng thái Loading */}
                       {summaryLoading && (
-                        <div className="p-8 rounded-xl bg-stone-900/40 border border-stone-800 text-center space-y-3">
+                        <div className="p-8 rounded-xl bg-slate-900/40 border border-slate-800 text-center space-y-3">
                           <div className="w-10 h-10 mx-auto rounded-full bg-purple-500/10 border border-purple-500/30 flex items-center justify-center">
                             <span className="w-5 h-5 border-2 border-purple-400 border-t-transparent rounded-full animate-spin" />
                           </div>
-                          <p className="text-xs font-semibold text-stone-200">
+                          <p className="text-xs font-semibold text-slate-200">
                             AI đang đọc nội dung bài giảng và trích xuất kiến thức trọng tâm...
                           </p>
-                          <p className="text-[11px] text-stone-500 max-w-md mx-auto">
+                          <p className="text-xs text-slate-500 max-w-md mx-auto">
                             Quá trình này tổng hợp transcript video, slide bài giảng và cấu trúc thành các thẻ flashcard ghi nhớ.
                           </p>
                         </div>
@@ -1586,9 +1342,9 @@ export default function LearnPage() {
 
                       {/* Trạng thái Chưa có dữ liệu & Chưa load */}
                       {!summaryLoading && !currentSummary && !summaryError && (
-                        <div className="p-8 rounded-xl bg-stone-900/40 border border-dashed border-stone-800 text-center space-y-3">
+                        <div className="p-8 rounded-xl bg-slate-900/40 border border-dashed border-slate-800 text-center space-y-3">
                           <BookOpen className="w-9 h-9 text-purple-400/60 mx-auto" />
-                          <p className="text-xs font-semibold text-stone-300">
+                          <p className="text-xs font-semibold text-slate-300">
                             Chưa có bản tóm tắt nào được tạo cho bài học này.
                           </p>
                           <button
@@ -1611,15 +1367,15 @@ export default function LearnPage() {
                               <BookOpen className="w-4 h-4 text-purple-400" />
                               Tóm tắt bài giảng
                             </h4>
-                            <p className="text-xs sm:text-sm text-stone-200 leading-relaxed">
+                            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
                               {currentSummary.summary}
                             </p>
                           </div>
 
                           {/* 2. Các điểm kiến thức cốt lõi */}
                           {currentSummary.key_points && currentSummary.key_points.length > 0 && (
-                            <div className="p-4 rounded-xl bg-stone-900/60 border border-stone-800 space-y-3">
-                              <h4 className="text-xs font-bold text-stone-300 uppercase tracking-wider flex items-center gap-2">
+                            <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+                              <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                                 <CheckCircle className="w-4 h-4 text-emerald-400" />
                                 Điểm kiến thức cốt lõi ({currentSummary.key_points.length})
                               </h4>
@@ -1627,12 +1383,12 @@ export default function LearnPage() {
                                 {currentSummary.key_points.map((point, idx) => (
                                   <div
                                     key={idx}
-                                    className="p-2.5 rounded-lg bg-stone-950/80 border border-stone-800/80 flex items-start gap-2.5"
+                                    className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800/80 flex items-start gap-2.5"
                                   >
-                                    <span className="w-5 h-5 rounded-md bg-emerald-500/10 text-emerald-400 text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                                    <span className="w-5 h-5 rounded-md bg-emerald-500/10 text-emerald-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                                       {idx + 1}
                                     </span>
-                                    <p className="text-xs text-stone-300 leading-relaxed">
+                                    <p className="text-xs text-slate-300 leading-relaxed">
                                       {point}
                                     </p>
                                   </div>
@@ -1645,11 +1401,11 @@ export default function LearnPage() {
                           {currentSummary.flashcards && currentSummary.flashcards.length > 0 && (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between">
-                                <h4 className="text-xs font-bold text-stone-300 uppercase tracking-wider flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                                   <GraduationCap className="w-4 h-4 text-amber-400" />
                                   Flashcards ôn tập nhanh ({currentSummary.flashcards.length})
                                 </h4>
-                                <span className="text-[11px] text-stone-500">
+                                <span className="text-xs text-slate-500">
                                   Bấm vào thẻ để lật xem đáp án
                                 </span>
                               </div>
@@ -1669,16 +1425,16 @@ export default function LearnPage() {
                                       className={`cursor-pointer p-4 rounded-xl border transition-all duration-200 select-none flex flex-col justify-between min-h-[140px] ${
                                         isFlipped
                                           ? 'bg-emerald-950/20 border-emerald-500/40 shadow-sm'
-                                          : 'bg-stone-900/80 border-stone-800 hover:border-purple-500/50 hover:bg-stone-900'
+                                          : 'bg-slate-900/80 border-slate-800 hover:border-purple-500/50 hover:bg-slate-900'
                                       }`}
                                     >
                                       <div>
                                         <div className="flex items-center justify-between gap-2 mb-2">
-                                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-stone-800 text-stone-400">
+                                          <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-800 text-slate-400">
                                             {fc.topic || `Thẻ #${idx + 1}`}
                                           </span>
                                           <span
-                                            className={`text-[10px] font-semibold ${
+                                            className={`text-xs font-semibold ${
                                               isFlipped ? 'text-emerald-400' : 'text-purple-400'
                                             }`}
                                           >
@@ -1691,9 +1447,9 @@ export default function LearnPage() {
                                         </p>
                                       </div>
 
-                                      <div className="pt-3 mt-3 border-t border-stone-800/60 flex items-center justify-between text-[11px] text-stone-500">
+                                      <div className="pt-3 mt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-500">
                                         <span>{isFlipped ? '✅ Lời giải chi tiết' : '❓ Tự trả lời trước'}</span>
-                                        <span className="text-purple-400 text-[10px] font-bold">
+                                        <span className="text-purple-400 text-xs font-bold">
                                           {isFlipped ? 'Xem lại câu hỏi ↺' : 'Lật xem giải đáp ➔'}
                                         </span>
                                       </div>
@@ -1706,15 +1462,15 @@ export default function LearnPage() {
 
                           {/* 4. Từ khóa trọng tâm */}
                           {currentSummary.keywords && currentSummary.keywords.length > 0 && (
-                            <div className="p-3.5 rounded-xl bg-stone-900/40 border border-stone-800 space-y-2">
-                              <h4 className="text-[11px] font-bold text-stone-400 uppercase tracking-wider">
+                            <div className="p-3.5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-2">
+                              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                                 Từ khóa trọng tâm bài học
                               </h4>
                               <div className="flex flex-wrap gap-1.5">
                                 {currentSummary.keywords.map((kw, idx) => (
                                   <span
                                     key={idx}
-                                    className="px-2.5 py-1 rounded-lg bg-stone-800/90 hover:bg-purple-900/30 text-stone-300 hover:text-purple-200 border border-stone-700/60 text-xs font-medium transition cursor-default"
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800/90 hover:bg-purple-900/30 text-slate-300 hover:text-purple-200 border border-slate-700/60 text-xs font-medium transition cursor-default"
                                   >
                                     #{kw}
                                   </span>
@@ -1736,29 +1492,15 @@ export default function LearnPage() {
         <aside
           id="lesson-ai-tutor"
           aria-label="Gia sư AI"
-          className={`fixed inset-x-0 bottom-0 z-50 h-[100dvh] min-h-0 w-full shrink-0 flex-col bg-white lg:static lg:z-20 lg:h-full lg:w-80 lg:border-l lg:border-stone-800 xl:w-96 ${mobileChatOpen ? 'flex' : 'hidden'} ${isChatOpen ? 'lg:flex' : 'lg:hidden'}`}
+          className={`fixed inset-x-0 bottom-0 z-50 h-[100dvh] min-h-0 w-full shrink-0 flex-col bg-card lg:static lg:order-first lg:z-20 lg:h-full lg:w-80 lg:border-r lg:border-border xl:w-[360px] ${mobileChatOpen ? 'flex' : 'hidden'} ${isChatOpen ? 'lg:flex' : 'lg:hidden'}`}
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-border bg-card px-4 py-2 text-foreground">
-            <span className="text-sm font-semibold">Gia sư AI</span>
-            <button
-              type="button"
-              title="Đóng gia sư AI"
-              aria-label="Đóng gia sư AI"
-              onClick={() => {
-                if (window.matchMedia('(min-width: 1024px)').matches) setIsChatOpen(false);
-                else setMobileChatOpen(false);
-              }}
-              className="rounded-md p-2 hover:bg-muted"
-            >
-              <X className="h-4 w-4" aria-hidden />
-            </button>
-          </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <ChatBox
               key={currentLesson.id}
               lessonId={String(currentLesson.id)}
               courseId={resolvedCourseId || courseId}
               lessonTitle={currentLesson.title}
+              onClose={() => { setIsChatOpen(false); setMobileChatOpen(false) }}
               onSeek={(seconds) => setSeekRequest({ seconds, token: Date.now() })}
               initialPrompt={askedQuestion || undefined}
             />

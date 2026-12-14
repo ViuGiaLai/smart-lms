@@ -73,6 +73,7 @@ export interface DiscoveryJobItem {
 }
 
 export interface TopicMasteryItem {
+  lastAssessedAt?: string
   topicName: string
   masteryScore: number
   attemptsCount: number
@@ -93,7 +94,7 @@ export interface CourseMasteryItem {
 }
 
 export interface StudentTopicMasteryOverview {
-  overallMastery: number
+  overallMastery: number | null
   courses: CourseMasteryItem[]
 }
 
@@ -387,6 +388,7 @@ export interface StudentDashboardStats {
   totalEnrolled: number
   totalCompleted: number
   totalInProgress: number
+  studySeconds: number
   totalWatchTime: number // seconds
   currentStreak: number
   longestStreak: number

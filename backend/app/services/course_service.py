@@ -205,7 +205,6 @@ class CourseService:
         CourseService._check_ownership(course, user)
         data = payload.model_dump(exclude_unset=True)
         old_price = course.price
-        old_status = course.status
         if "is_internal" in data and data["is_internal"] is None:
             raise HTTPException(422, "Phạm vi khóa học không hợp lệ.")
         if data.get("is_internal", course.is_internal) and data.get("price", course.price) != 0:
@@ -215,6 +214,9 @@ class CourseService:
                 raise HTTPException(status_code=409, detail="Hãy rút yêu cầu duyệt trước khi chỉnh sửa khóa học.")
         if data.get("status") == "in_review" or (settings.REQUIRE_COURSE_REVIEW and data.get("status") == "published"):
             raise HTTPException(status_code=409, detail="Hãy chuyển trạng thái qua thao tác gửi duyệt hoặc xuất bản.")
+        if "status" in data and data["status"] is None:
+            raise HTTPException(422, "Trạng thái khóa học không hợp lệ.")
+        requested_status = data.pop("status", None)
         requested_slug = data.pop("slug", None)
         if "category_id" in data or "education_level_id" in data:
             await CourseService._validate_catalog(
@@ -226,17 +228,12 @@ class CourseService:
             setattr(course, field, value)
         if course.price != old_price:
             record_change(db, user.id, "course.price", "course", course.id, previous=str(old_price), current=str(course.price))
-        if course.status != old_status and course.status is not None:
-            record_change(db, user.id, "course.status", "course", course.id, previous=str(old_status.value), current=str(course.status))
-        # Chỉ chạy checklist khi request đang chuyển sang published. Khóa học
-        # cũ đã public vẫn phải sửa được metadata để có thể đưa về chuẩn dần.
-        if data.get("status") == CourseStatus.published or data.get("status") == CourseStatus.published.value:
-            CourseService._ensure_publishable(course)
-            await CourseService._validate_catalog(db, course.category_id, course.education_level_id)
         if requested_slug is not None:
             course.slug = await CourseService._unique_slug(
                 db, requested_slug or payload.title or course.title, exclude_id=course.id
             )
+        if requested_status is not None:
+            return await CourseService.change_status(db, course.id, CourseStatus(requested_status), user)
         await db.flush()
         return await CourseService._get_or_404(db, course_id)
 

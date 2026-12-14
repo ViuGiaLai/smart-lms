@@ -237,7 +237,9 @@ export default function InstructorAnalyticsPage() {
 
         {!error && courseId && data && (
           <>
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-5 xl:grid-cols-2">
+            <section className="grid gap-4 sm:grid-cols-2 rounded-xl border bg-muted/50 p-4">
+              <h2 className="text-base font-semibold sm:col-span-2">Hoạt động học tập</h2>
               <StatCard
                 icon={Users}
                 label="Học viên ghi danh"
@@ -267,7 +269,8 @@ export default function InstructorAnalyticsPage() {
               />
             </section>
 
-            <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <section className="grid gap-4 sm:grid-cols-2 rounded-xl border bg-muted/50 p-4">
+              <h2 className="text-base font-semibold sm:col-span-2">Kiểm tra và đánh giá</h2>
               <StatCard
                 icon={BarChart3}
                 label="Lượt nộp trắc nghiệm"
@@ -296,6 +299,7 @@ export default function InstructorAnalyticsPage() {
                 loading={loadingAnalytics}
               />
             </section>
+            </div>
 
             <section className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
               <Card>
@@ -306,7 +310,7 @@ export default function InstructorAnalyticsPage() {
                   <div className="space-y-2">
                     {data.dailyActivity.map((point) => (
                       <div key={point.date} className="flex items-center gap-3">
-                        <span className="w-12 shrink-0 text-[11px] text-muted-foreground">
+                        <span className="w-12 shrink-0 text-xs text-muted-foreground">
                           {formatDay(point.date)}
                         </span>
                         <div className="h-3 flex-1 overflow-hidden rounded bg-muted">
@@ -315,7 +319,7 @@ export default function InstructorAnalyticsPage() {
                             style={{ width: `${(point.events / maxDailyEvents) * 100}%` }}
                           />
                         </div>
-                        <span className="w-24 shrink-0 text-right text-[11px] text-muted-foreground">
+                        <span className="w-24 shrink-0 text-right text-xs text-muted-foreground">
                           {point.events} lượt · {point.learners} HV
                         </span>
                       </div>
@@ -356,7 +360,7 @@ export default function InstructorAnalyticsPage() {
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[560px] text-left text-xs">
                       <thead>
-                        <tr className="border-b border-border text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
                           <th className="py-2 pr-3 font-medium">Bài học</th>
                           <th className="py-2 pr-3 text-right font-medium">Lượt mở</th>
                           <th className="py-2 pr-3 text-right font-medium">Học liệu</th>
@@ -381,7 +385,7 @@ export default function InstructorAnalyticsPage() {
               </CardContent>
             </Card>
 
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               Số liệu chỉ tính sự kiện đã ghi nhận từ khi bật theo dõi. Dữ liệu cũ trước đó
               không được suy diễn ngược để tránh báo cáo sai.
             </p>

@@ -1,6 +1,17 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { clearAuthCookie, setAuthCookie } from './auth-cookie'
 
+function returnToLogin() {
+  localStorage.removeItem('accessToken')
+  localStorage.removeItem('refreshToken')
+  localStorage.removeItem('currentUser')
+  clearAuthCookie()
+  window.dispatchEvent(new Event('auth-change'))
+  const { pathname, search, hash } = window.location
+  if (new URLSearchParams(search).has('auth')) return
+  window.location.replace(`/?auth=login&next=${encodeURIComponent(pathname + search + hash)}`)
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
 // Main API instance
@@ -98,13 +109,15 @@ api.interceptors.response.use(
     const isAuthEndpoint =
       originalRequest?.url?.includes('/auth/login') ||
       originalRequest?.url?.includes('/auth/register') ||
+      originalRequest?.url?.includes('/auth/demo') ||
       originalRequest?.url?.includes('/auth/refresh')
 
     if (isAuthEndpoint) {
       return Promise.reject(error)
     }
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && typeof window !== 'undefined' &&
+      (localStorage.getItem('accessToken') || localStorage.getItem('refreshToken'))) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject })
@@ -124,14 +137,7 @@ api.interceptors.response.use(
       if (!refreshToken) {
         isRefreshing = false
         // Chỉ điều hướng về trang đăng nhập nếu người dùng đang ở trang khác
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('accessToken')
-          localStorage.removeItem('refreshToken')
-          clearAuthCookie()
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/?auth=login'
-          }
-        }
+        returnToLogin()
         return Promise.reject(error)
       }
 
@@ -144,19 +150,13 @@ api.interceptors.response.use(
         const accessToken = resData.accessToken || resData.access_token
         localStorage.setItem('accessToken', accessToken)
         setAuthCookie(accessToken)
-        api.defaults.headers.common.Authorization = `Bearer ${accessToken}`
         processQueue(null, accessToken)
 
         originalRequest.headers.Authorization = `Bearer ${accessToken}`
         return api(originalRequest)
       } catch (refreshError) {
         processQueue(refreshError as Error, null)
-        localStorage.removeItem('accessToken')
-        localStorage.removeItem('refreshToken')
-        clearAuthCookie()
-        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-          window.location.href = '/?auth=login'
-        }
+        returnToLogin()
         return Promise.reject(refreshError)
       } finally {
         isRefreshing = false
@@ -281,8 +281,8 @@ export const instructorApi = {
   publishCourse: (courseId: string) =>
     api.post(`/api/v1/instructor/courses/${courseId}/publish`),
 
-  getCourses: () =>
-    api.get('/api/v1/instructor/courses'),
+  getCourses: (params?: { q?: string; state?: string; category_id?: string; education_level_id?: string; order?: string; offset?: number; limit?: number }) =>
+    api.get('/api/v1/instructor/courses', { params }),
 
   getDashboardStats: () =>
     api.get('/api/v1/instructor/dashboard'),
@@ -420,9 +420,10 @@ export const youtubeApi = {
   analyze: (url: string) =>
     api.post('/api/v1/youtube/analyze', { url }),
 
-  importVideo: (courseId: string | number, videoId: string) =>
+  importVideo: (courseId: string | number, videoId: string, sectionId?: number) =>
     api.post('/api/v1/youtube/import', {
       course_id: Number(courseId),
+      section_id: sectionId,
       video_id: videoId,
     }),
 
@@ -459,14 +460,14 @@ export const adminApi = {
   getAnalyticsOverview: () =>
     api.get('/api/v1/admin/analytics/overview'),
 
-  getUsers: (params?: { role?: string; search?: string }) =>
+  getUsers: (params?: { role?: string; search?: string; offset?: number; limit?: number }) =>
     api.get('/api/v1/admin/users', { params }),
 
-  toggleUserStatus: (userId: string | number) =>
-    api.patch(`/api/v1/admin/users/${userId}/status`),
+  setUserStatus: (userId: string | number, active: boolean, reason: string) =>
+    api.patch(`/api/v1/admin/users/${userId}/status`, { active, reason }),
 
-  changeUserRole: (userId: string | number, newRole: string) =>
-    api.patch(`/api/v1/admin/users/${userId}/role`, null, { params: { new_role: newRole } }),
+  changeUserRole: (userId: string | number, newRole: string, reason: string) =>
+    api.patch(`/api/v1/admin/users/${userId}/role`, { reason }, { params: { new_role: newRole } }),
 
   getCourses: () =>
     api.get('/api/v1/admin/courses'),

@@ -12,8 +12,8 @@ export function UserAvatar({ user, className }: { user: AuthUser; className?: st
   const initials = (user.fullName || user.name || 'Tài khoản').trim().split(/\s+/).slice(-2).map((word) => word[0]).join('').toUpperCase()
   return (
     <Avatar className={className}>
-      <AvatarImage src={user.avatarUrl || undefined} alt="" referrerPolicy="no-referrer" />
-      <AvatarFallback>{initials}</AvatarFallback>
+      <AvatarImage src={user.avatarUrl || undefined} alt="" referrerPolicy="no-referrer" className="object-cover" />
+      <AvatarFallback className="bg-secondary font-semibold text-secondary-foreground">{initials}</AvatarFallback>
     </Avatar>
   )
 }
@@ -34,7 +34,7 @@ export function AccountActions() {
       <Link href="/account/notifications" className="relative rounded-lg p-2 hover:bg-muted"
         title="Thông báo" aria-label={unread ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'}>
         <Bell className="h-5 w-5" aria-hidden />
-        {unread > 0 && <span aria-hidden className="absolute -right-1 top-0 rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">{unread > 99 ? '99+' : unread}</span>}
+        {unread > 0 && <span aria-hidden className="absolute -right-1 top-0 rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">{unread > 99 ? '99+' : unread}</span>}
       </Link>
       <details className="relative" onKeyDown={(event) => {
         if (event.key === 'Escape' && event.currentTarget.open) {

@@ -92,19 +92,19 @@ export default function StudentDashboardPage() {
       icon: Award,
       label: 'Đã hoàn thành',
       value: stats?.totalCompleted ?? 0,
-      color: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
+      color: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border-emerald-500/20',
     },
     {
       icon: Clock,
-      label: 'Vị trí xem đã lưu',
-      value: stats ? formatWatchTime(stats.totalWatchTime) : '0 phút',
-      color: 'bg-clay-500/10 text-clay-600 border-clay-500/20',
+      label: 'Thời gian học',
+      value: stats ? formatWatchTime(stats.studySeconds) : '0 phút',
+      color: 'bg-ai-500/10 text-ai-600 dark:text-ai-300 border-ai-500/20',
     },
     {
       icon: Flame,
       label: 'Chuỗi ngày học',
       value: stats?.currentStreak ?? 0,
-      color: 'bg-amber-500/10 text-amber-600 border-amber-500/20',
+      color: 'bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/20',
     },
   ];
 
@@ -112,6 +112,7 @@ export default function StudentDashboardPage() {
   const activeEnrollment = enrollments.filter((item) => item.learningStatus === 'in_progress')
     .sort((a, b) => Date.parse(b.lastAccessedAt ?? '') - Date.parse(a.lastAccessedAt ?? ''))[0];
   const notStarted = enrollments.filter((item) => item.learningStatus === 'not_started');
+  const tutorCourse = activeEnrollment ?? notStarted[0] ?? enrollments[0];
   const overallProgress =
     enrollments.length > 0
       ? Math.round(enrollments.reduce((acc, curr) => acc + (curr.progress || 0), 0) / enrollments.length)
@@ -123,22 +124,22 @@ export default function StudentDashboardPage() {
 
   return (
     <div className="pb-32 font-sans md:pb-16">
-      <main className="mx-auto max-w-7xl space-y-5 px-3.5 pt-4 sm:space-y-8 sm:px-6 sm:pt-8 lg:px-8">
+      <main className="mx-auto max-w-7xl space-y-4 px-3.5 pt-4 sm:space-y-8 sm:px-6 sm:pt-8 lg:px-6">
         {/* ── 1. Header Cá Nhân Hóa (Mobile-First Greeting Bar) ── */}
-        <Card className="flex flex-col justify-between gap-3.5 p-4 sm:flex-row sm:items-center sm:p-6">
+        <Card className="hero-surface flex flex-col justify-between gap-3.5 p-4 sm:flex-row sm:items-center sm:p-6">
           <div className="flex items-center gap-3">
             {currentUser && <UserAvatar user={currentUser} className="h-11 w-11 shrink-0 sm:h-14 sm:w-14" />}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-base font-bold tracking-tight text-foreground sm:text-2xl">
+                <h1 className="break-words text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                   Xin chào, {userName}
                 </h1>
-                <Badge variant="info" className="hidden text-[11px] sm:inline-block">
+                <Badge variant="info" className="hidden text-xs sm:inline-block">
                   Học viên SmartTutor LMS
                 </Badge>
               </div>
-              <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground sm:text-xs">
-                Chào mừng bạn quay lại. Tiếp tục bài học hôm nay cùng Gia sư AI thông minh 24/7!
+              <p className="mt-1 text-sm leading-snug text-muted-foreground">
+                Theo dõi tiến độ và chọn bài học tiếp theo của bạn.
               </p>
             </div>
           </div>
@@ -147,7 +148,7 @@ export default function StudentDashboardPage() {
           <div className="flex items-center justify-between gap-2.5 border-t border-border pt-2 sm:justify-end sm:border-t-0 sm:pt-0">
             <Badge
               variant="warning"
-              className="gap-1.5 rounded-md border border-clay-200 bg-clay-50 px-3 py-1.5 text-xs font-medium text-clay-800"
+              className="gap-1.5 rounded-md border border-ai-200 dark:border-ai-800 bg-ai-50 dark:bg-ai-950/60 px-3 py-1.5 text-xs font-medium text-ai-800 dark:text-ai-300"
             >
               <Flame className="h-4 w-4 animate-pulse fill-amber-500 text-amber-500" />
               <span>
@@ -167,13 +168,13 @@ export default function StudentDashboardPage() {
 
         {/* ── 2. Chỉ Số Học Tập Tinh Gọn (Space-Efficient Stats) ── */}
         {/* Trên Mobile: Thiết kế 4 cột gọn gàng không chiếm diện tích cuộn */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-4">
+        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 sm:gap-4">
           {statCards.map((card) => {
             const Icon = card.icon;
             const valueIsLoading = statsLoading || (!stats && card.label === 'Đang theo học');
             return (
-              <Card key={card.label} className="flex items-center gap-3 p-3 sm:block sm:p-4">
-                <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:mb-2.5 sm:h-10 sm:w-10 ${card.color}`}>
+              <Card key={card.label} className="flex items-center gap-3 p-3 sm:p-5">
+                <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border sm:h-11 sm:w-11 ${card.color}`}>
                   <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
                 </div>
                 <div className="min-w-0">
@@ -186,7 +187,7 @@ export default function StudentDashboardPage() {
                       card.value
                     )}
                   </div>
-                  <div className="mt-1 truncate text-[10px] font-medium text-muted-foreground sm:text-xs">
+                  <div className="mt-1 truncate text-xs font-medium text-muted-foreground sm:text-xs">
                     {card.label}
                   </div>
                 </div>
@@ -195,6 +196,8 @@ export default function StudentDashboardPage() {
           })}
         </div>
 
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <section className="min-w-0 space-y-5" aria-label="Hoạt động học tập">
         {/* ── 3. KHỐI TIẾP TỤC HỌC CHÍNH (HERO RESUME CARD) ── */}
         {activeEnrollment && (
           <Card className="space-y-4 border-primary/20 p-4 shadow-md shadow-primary/10 sm:p-6">
@@ -205,7 +208,7 @@ export default function StudentDashboardPage() {
                   Bài học đang tiếp diễn
                 </h2>
               </div>
-              <span className="text-[11px] font-semibold text-muted-foreground">
+              <span className="text-xs font-semibold text-muted-foreground">
                 {activeEnrollment.lastAccessedAt
                   ? formatDistanceToNow(new Date(activeEnrollment.lastAccessedAt), {
                       addSuffix: true,
@@ -234,7 +237,7 @@ export default function StudentDashboardPage() {
                 </div>
 
                 <div className="min-w-0 flex-1">
-                  <Badge variant="info" className="mb-1 rounded-md text-[10px] font-bold">
+                  <Badge variant="info" className="mb-1 rounded-md text-xs font-bold">
                     {activeEnrollment.completedLessons
                       ? `Đang học bài ${(activeEnrollment.completedLessons || 0) + 1}`
                       : 'Bắt đầu bài học đầu tiên'}
@@ -242,7 +245,7 @@ export default function StudentDashboardPage() {
                   <h3 className="line-clamp-1 text-xs font-bold leading-snug text-foreground sm:text-base">
                     {activeEnrollment.course.title}
                   </h3>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 text-xs text-muted-foreground">
                     Đã hoàn thành {activeEnrollment.completedLessons ?? 0}/
                     {activeEnrollment.totalLessons ?? 0} bài học
                   </p>
@@ -285,7 +288,7 @@ export default function StudentDashboardPage() {
         {/* ── 3b. Trạng thái chưa ghi danh khóa nào ── */}
         {enrolledError && <ErrorState message="Chưa tải được danh sách khóa học đã ghi danh." actionLabel="Thử lại" onAction={() => void reloadEnrollments()} />}
         {!activeEnrollment && !enrolledLoading && !enrolledError && (
-          <Card className="border-dashed border-border bg-card p-6 sm:p-8">
+          <Card className="hero-surface grid min-h-72 place-items-center border-border bg-card p-4 sm:p-5">
             <div className="flex flex-col items-center gap-3 text-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 text-primary">
                 <Compass className="h-6 w-6" />
@@ -295,12 +298,12 @@ export default function StudentDashboardPage() {
                   {notStarted.length ? `Bạn có ${notStarted.length} khóa học chưa bắt đầu` : enrollments.length ? 'Bạn đã hoàn thành các khóa đã ghi danh' : 'Bạn chưa ghi danh khóa học nào'}
                 </h2>
                 <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-                  {notStarted.length ? 'Chọn một khóa đã ghi danh trong danh sách khóa học của bạn.' : 'Bạn có thể khám phá thêm khóa học trong danh mục.'}
+                  {notStarted.length ? notStarted[0].course.title : 'Bạn có thể khám phá thêm khóa học trong danh mục.'}
                 </p>
               </div>
               <Button asChild size="sm" className="mt-1">
-                <Link href={notStarted.length ? '/my-courses' : '/courses'}>
-                  {notStarted.length ? 'Mở khóa học của tôi' : 'Khám phá khóa học'}
+                <Link href={notStarted.length ? '/courses/' + notStarted[0].courseId + '/learn' : '/courses'}>
+                  {notStarted.length ? 'Bắt đầu học' : 'Khám phá khóa học'}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </Button>
@@ -308,6 +311,9 @@ export default function StudentDashboardPage() {
           </Card>
         )}
 
+
+          </section>
+          <aside className="min-w-0 space-y-4" aria-label="Nhắc việc và trợ giúp">
         <Card id="assignments" className="scroll-mt-20 space-y-3 border border-border bg-card p-4 sm:p-5">
           <h2 className="font-semibold">Hạn nộp bài sắp tới</h2>
           {upcoming.isLoading ? <p role="status" className="text-sm">Đang tải bài tập…</p> :
@@ -318,25 +324,20 @@ export default function StudentDashboardPage() {
               <time dateTime={assignment.dueAt}>{new Date(assignment.dueAt).toLocaleString('vi-VN')}</time>
             </li>)}</ul>}
         </Card>
-        <Card id="ai-tutor" className="scroll-mt-20 space-y-3 border border-brand-900 bg-brand-950 p-4 text-brand-50 sm:p-5">
+        <Card id="ai-tutor" className="scroll-mt-20 space-y-3 border-transparent bg-gradient-to-br from-ai-700 to-indigo-950 p-4 text-brand-50 sm:p-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-white">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white">
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-xs font-bold sm:text-sm">Trợ lý Gia sư ảo AI 24/7</h3>
-                <p className="text-[10px] text-brand-200">
-                  Đồng hành giải đáp kiến thức theo đúng tài liệu slide bài học
+                <h3 className="text-xs font-bold sm:text-sm">Gia sư AI</h3>
+                <p className="text-xs text-ai-100">
+                  {tutorCourse ? 'Hỏi về ' + tutorCourse.course.title : 'Ghi danh một khóa học để hỏi về nội dung bài.'}
                 </p>
               </div>
             </div>
-            <Badge
-              variant="secondary"
-              className="border border-emerald-500/30 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
-            >
-              Sẵn sàng
-            </Badge>
+
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
@@ -359,12 +360,12 @@ export default function StudentDashboardPage() {
                 asChild
                 variant="outline"
                 size="sm"
-                className="border-white/10 bg-white/10 text-[11px] font-medium text-brand-100 hover:bg-white/20 hover:text-white"
+                className="h-auto whitespace-normal text-left border-white/10 bg-white/10 text-xs font-medium text-brand-100 hover:bg-white/20 hover:text-white"
               >
                 <Link
                   href={
-                    activeEnrollment
-                      ? `/courses/${activeEnrollment.courseId}/learn?ask=${encodeURIComponent(chip.ask)}`
+                    tutorCourse
+                      ? `/courses/${tutorCourse.courseId}/learn?ask=${encodeURIComponent(chip.ask)}`
                       : '/courses'
                   }
                 >
@@ -374,25 +375,28 @@ export default function StudentDashboardPage() {
             ))}
           </div>
         </Card>
+          </aside>
+        </div>
 
         {/* ── 4.5. Phân Tích Năng Lực Thực Tế & Điểm Cần Cải Thiện (Master Spec Điểm 2 & XII) ── */}
-        {masteryData && masteryData.courses && masteryData.courses.length > 0 && (
-          <Card className="border-brand-200 bg-linear-to-r from-brand-50/40 via-white to-amber-50/30 p-5 shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-stone-200/60">
+        {masteryData?.courses.length === 0 && <p className="text-sm text-muted-foreground">Chưa có kết quả đánh giá để phân tích năng lực.</p>}
+          {masteryData && masteryData.courses && masteryData.courses.length > 0 && (
+          <Card className="border-brand-200 dark:border-brand-800 bg-gradient-to-r from-brand-50/40 dark:from-brand-950/60 via-card to-amber-50/30 dark:to-amber-950/60 p-5 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-border/60">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white shadow-xs">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
                   <Sparkles className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-stone-900">Phân tích Năng lực Thực tế & Điểm Yếu (AI Mastery)</h3>
-                  <p className="text-[11px] text-stone-500">
-                    Không chỉ đo % thời lượng xem video; AI phát hiện kiến thức nào bạn đã vững và dạng bài nào cần ôn thêm.
+                  <h3 className="text-sm font-bold text-foreground">Kết quả theo chủ đề và bài kiểm tra</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Tổng hợp từ những lần đánh giá đã ghi nhận.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-stone-600">Độ thành thạo chung:</span>
-                <Badge variant={masteryData.overallMastery >= 75 ? 'success' : 'warning'} className="text-xs font-bold px-2.5 py-0.5">
+                <span className="text-xs font-semibold text-secondary-foreground">Độ thành thạo chung:</span>
+                <Badge variant={(masteryData.overallMastery ?? 0) >= 75 ? 'success' : 'warning'} className="text-xs font-bold px-2.5 py-0.5">
                   {masteryData.overallMastery}%
                 </Badge>
               </div>
@@ -400,16 +404,16 @@ export default function StudentDashboardPage() {
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               {masteryData.courses.slice(0, 2).map((c: any) => (
-                <div key={c.courseId} className="bg-white rounded-lg p-3.5 border border-stone-200 space-y-2 text-xs">
+                <div key={c.courseId} className="bg-card rounded-lg p-3.5 border border-border space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-stone-900 truncate max-w-[220px]">{c.courseTitle}</span>
-                    <Badge variant="outline" className="text-[10px]">{c.gradeLabel || c.category}</Badge>
+                    <span className="font-bold text-foreground truncate max-w-[220px]">{c.courseTitle}</span>
+                    <Badge variant="outline" className="text-xs">{c.gradeLabel || c.category}</Badge>
                   </div>
 
                   {/* Điểm mạnh */}
                   {c.strongAreas && c.strongAreas.length > 0 && (
-                    <div className="text-[11px] text-emerald-800 bg-emerald-50/60 p-2 rounded border border-emerald-100 flex items-start gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/60 p-2 rounded border border-emerald-100 dark:border-emerald-800 flex items-start gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
                       <div>
                         <span className="font-bold">Đã nắm vững: </span>
                         <span>{c.strongAreas.slice(0, 2).join(', ')}</span>
@@ -419,18 +423,18 @@ export default function StudentDashboardPage() {
 
                   {/* Điểm cần lưu ý / gợi ý */}
                   {c.needsReviewAreas && c.needsReviewAreas.length > 0 ? (
-                    <div className="text-[11px] text-amber-900 bg-amber-50/60 p-2 rounded border border-amber-200 flex items-start gap-1.5">
-                      <Compass className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-900 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/60 p-2 rounded border border-amber-200 dark:border-amber-800 flex items-start gap-1.5">
+                      <Compass className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
                       <div>
                         <span className="font-bold">Cần củng cố: </span>
                         <span>{c.needsReviewAreas[0]}</span>
-                        <p className="mt-0.5 text-[10px] text-amber-700">
+                        <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
                           {c.topics?.find((t: any) => t.topicName === c.needsReviewAreas[0])?.recommendedNextStep || 'Hỏi thêm Gia sư AI để củng cố dạng bài này'}
                         </p>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11px] text-stone-500 bg-stone-50 p-2 rounded">
+                    <div className="text-xs text-muted-foreground bg-background p-2 rounded">
                       Phong độ rất tốt! Hãy tiếp tục duy trì và làm các bài kiểm tra tiếp theo.
                     </div>
                   )}
@@ -487,11 +491,11 @@ export default function StudentDashboardPage() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <Badge variant="secondary" className="rounded-md text-[10px] font-bold">
+                            <Badge variant="secondary" className="rounded-md text-xs font-bold">
                               {enrollment.course.category?.name || 'Công nghệ'}
                             </Badge>
                             {enrollment.progress >= 100 && (
-                              <Badge variant="success" className="rounded-md text-[10px] font-bold">
+                              <Badge variant="success" className="rounded-md text-xs font-bold">
                                 <CheckCircle2 className="h-3 w-3" /> Hoàn thành
                               </Badge>
                             )}
@@ -499,7 +503,7 @@ export default function StudentDashboardPage() {
                           <h4 className="mt-1 truncate text-xs font-bold text-foreground sm:text-sm">
                             {enrollment.course.title}
                           </h4>
-                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          <p className="mt-0.5 text-xs text-muted-foreground">
                             Giảng viên: {enrollment.course.instructor?.fullName || 'Chưa cập nhật'}
                           </p>
                         </div>
@@ -543,7 +547,7 @@ export default function StudentDashboardPage() {
                       <Calendar className="h-4 w-4 text-primary" />
                       <span>Tuần này ({activeDaysCount}/7 ngày)</span>
                     </div>
-                    <Badge variant="warning" className="text-[11px] font-semibold">
+                    <Badge variant="warning" className="text-xs font-semibold">
                       🔥 Đang duy trì {streakVal} ngày
                     </Badge>
                   </div>
@@ -553,14 +557,14 @@ export default function StudentDashboardPage() {
                     {weekDays.map((d, i) => (
                       <div key={i} className="flex flex-col items-center gap-1">
                         <span
-                          className={`text-[10px] font-medium ${d.isToday ? 'font-bold text-primary' : 'text-muted-foreground'}`}
+                          className={`text-xs font-medium ${d.isToday ? 'font-bold text-primary' : 'text-muted-foreground'}`}
                         >
                           {d.day}
                         </span>
                         <div
                           className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold transition ${
                             d.active
-                              ? 'bg-clay-500 text-white'
+                              ? 'bg-ai-500 text-white'
                               : d.isToday
                                 ? 'border-2 border-dashed border-primary/50 bg-primary/5 text-primary'
                                 : 'bg-muted text-muted-foreground'
@@ -571,7 +575,7 @@ export default function StudentDashboardPage() {
                       </div>
                     ))}
                   </div>
-                  <p className="pt-1 text-center text-[10px] text-muted-foreground">
+                  <p className="pt-1 text-center text-xs text-muted-foreground">
                     {activeDaysCount >= 7
                       ? 'Xuất sắc! Bạn đã duy trì chuỗi học tập trọn vẹn cả tuần!'
                       : activeDaysCount === 0
@@ -585,7 +589,7 @@ export default function StudentDashboardPage() {
             {/* Thống kê tỷ lệ hoàn thành */}
             <Card className="space-y-3 p-4 sm:p-5">
               <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-emerald-600" />
+                <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-300" />
                 <h3 className="text-xs font-bold text-foreground sm:text-sm">Tiến độ tổng quan</h3>
               </div>
               <div className="space-y-2.5">

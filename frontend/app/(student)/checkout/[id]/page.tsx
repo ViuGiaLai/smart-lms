@@ -87,10 +87,12 @@ export default function CheckoutPage() {
   }
 
   return (
-    <section className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-8">
+    <section className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-8">
       <Link href={`/courses/${encodeURIComponent(id)}`} className="text-sm font-semibold text-primary hover:underline">← Chi tiết khóa học</Link>
       <PageHeader title="Thanh toán Demo" description="Mô phỏng ghi danh khóa học có học phí. Không phát sinh giao dịch tiền thật và không yêu cầu thông tin ngân hàng." />
       {error && <ErrorState message={error} actionLabel={!order ? 'Tải lại' : undefined} onAction={() => setLoadCount((count) => count + 1)} />}
+      <div className={order ? "grid items-start gap-6 xl:grid-cols-[1.25fr_1fr]" : "mx-auto max-w-2xl"}>
+        <div className="min-w-0 space-y-4">
       {isLoading ? <p role="status">Đang kiểm tra tài khoản…</p> : user?.role !== 'student' ? (
         <ErrorState message="Chỉ tài khoản học viên có thể thanh toán khóa học." />
       ) : !order && !error ? <p role="status">Đang chuẩn bị đơn hàng…</p> : order?.enrolled ? (
@@ -120,6 +122,7 @@ export default function CheckoutPage() {
           </div>
         </div>
       )}
+        </div>
       {order && (
         <section className="space-y-3" aria-labelledby="payment-history">
           <h2 id="payment-history" className="text-lg font-semibold">Lịch sử giao dịch Demo</h2>
@@ -137,6 +140,7 @@ export default function CheckoutPage() {
           )}
         </section>
       )}
+      </div>
     </section>
   )
 }

@@ -68,7 +68,7 @@ export default function StreamingText({
   const cursor = isStreaming ? (
     <span
       className={`ml-1 inline-block h-4 w-2 animate-pulse rounded-sm align-middle ${
-        inverted ? 'bg-primary-foreground' : 'bg-brand-600'
+        inverted ? 'bg-primary-foreground' : 'bg-ai-600'
       }`}
     />
   ) : null;
@@ -77,7 +77,7 @@ export default function StreamingText({
     return (
       <div
         className={`whitespace-pre-wrap leading-relaxed ${
-          inverted ? 'text-primary-foreground' : 'text-stone-800'
+          inverted ? 'text-primary-foreground' : 'text-foreground'
         }`}
       >
         {content}
@@ -87,7 +87,7 @@ export default function StreamingText({
   }
 
   return (
-    <div className="prose prose-sm max-w-none leading-relaxed text-stone-800 prose-headings:mt-3 prose-headings:mb-1.5 prose-headings:font-serif prose-headings:text-stone-900 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-stone-900 prose-code:rounded prose-code:bg-stone-100 prose-code:px-1 prose-code:py-0.5 prose-code:font-mono prose-code:text-[0.85em] prose-code:before:content-none prose-code:after:content-none prose-pre:overflow-x-auto prose-pre:rounded-lg prose-pre:bg-stone-900 prose-pre:p-3 prose-pre:text-[12px] prose-pre:text-stone-100">
+    <div className="prose prose-sm max-w-none leading-relaxed text-foreground prose-headings:mt-3 prose-headings:mb-1.5 prose-headings:font-bold prose-headings:text-foreground prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:font-mono prose-code:text-[0.85em] prose-code:before:content-none prose-code:after:content-none prose-pre:overflow-x-auto prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:p-3 prose-pre:text-xs prose-pre:text-slate-100">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -101,7 +101,7 @@ export default function StreamingText({
                     type="button"
                     onClick={() => onTimestampSeek(seconds)}
                     title="Bấm để tua video tới đoạn giảng viên nhắc tới"
-                    className="mx-0.5 inline-flex items-baseline gap-1 rounded border border-brand-200 bg-brand-50 px-1.5 py-0.5 align-baseline font-mono text-[0.78em] font-semibold text-brand-800 no-underline transition-colors hover:border-brand-400 hover:bg-brand-100"
+                    className="mx-0.5 inline-flex items-baseline gap-1 rounded border border-ai-200 dark:border-ai-800 bg-ai-50 dark:bg-ai-950/60 px-1.5 py-0.5 align-baseline font-mono text-[0.78em] font-semibold text-ai-800 dark:text-ai-300 no-underline transition-colors hover:border-ai-400 hover:bg-ai-100 dark:hover:bg-ai-950/60"
                   >
                     <Clock3 className="h-3 w-3 self-center" aria-hidden />
                     {children}
@@ -114,7 +114,7 @@ export default function StreamingText({
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-brand-700 underline underline-offset-2"
+                className="font-medium text-ai-700 dark:text-ai-300 underline underline-offset-2"
               >
                 {children}
               </a>
@@ -122,16 +122,16 @@ export default function StreamingText({
           },
           table: ({ children }) => (
             <div className="my-2 overflow-x-auto">
-              <table className="w-full border-collapse text-[12px]">{children}</table>
+              <table className="w-full border-collapse text-xs">{children}</table>
             </div>
           ),
           th: ({ children }) => (
-            <th className="border border-stone-200 bg-stone-50 px-2 py-1 text-left font-semibold">
+            <th className="border border-border bg-background px-2 py-1 text-left font-semibold">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border border-stone-200 px-2 py-1 align-top">{children}</td>
+            <td className="border border-border px-2 py-1 align-top">{children}</td>
           ),
         }}
       >

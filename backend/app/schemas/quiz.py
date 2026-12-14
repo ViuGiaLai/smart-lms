@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 
 # ── Question option ───────
@@ -64,18 +64,23 @@ class QuizBase(BaseModel):
     description: str | None = None
     time_limit: int | None = Field(None, ge=0)
     pass_score: float = Field(0.6, ge=0.0, le=1.0)
+    opens_at: AwareDatetime | None = None
+    closes_at: AwareDatetime | None = None
 
 
 class QuizCreate(QuizBase):
     questions: list[QuizQuestionCreate] = []
+    bank_question_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
 class QuizUpdate(BaseModel):
     lesson_id: int | None = None
     title: str | None = Field(None, min_length=1, max_length=512)
     description: str | None = None
-    time_limit: int | None = None
+    time_limit: int | None = Field(None, ge=0)
     pass_score: float | None = Field(None, ge=0.0, le=1.0)
+    opens_at: AwareDatetime | None = None
+    closes_at: AwareDatetime | None = None
 
 
 class QuizResponse(QuizBase):
@@ -99,7 +104,14 @@ class QuizStudentResponse(QuizBase):
 
 
 # ── Submission ──
+class QuizDraftRequest(BaseModel):
+    attempt_token: str = Field(min_length=32, max_length=32)
+    version: int = Field(ge=0)
+    answers: dict[str, str] = Field(max_length=1000)
+
+
 class SubmitQuizRequest(BaseModel):
+    draft_version: int | None = Field(None, ge=0)
     answers: dict[str, str] = Field(default_factory=dict)  # {question_id: selected_key}
     time_spent: int | None = None
     attempt_token: str | None = Field(None, max_length=32)

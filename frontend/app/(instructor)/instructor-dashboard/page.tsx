@@ -1,333 +1,213 @@
-'use client';
+'use client'
 
-import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
-import Image from 'next/image';
-import {
-  PlusCircle,
-  Sparkles,
-  BookOpen,
-  Users,
-  Settings,
-  Eye,
-  TrendingUp,
-  Layers,
-} from 'lucide-react';
-import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
-import { instructorApi } from '@/lib/api';
-import { useAuth } from '@/lib/auth-context';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { PageSkeleton } from '@/components/ui/page-skeleton';
+import { showResults } from '@/components/ui/workspace-action'
+import Link from 'next/link'
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useRoleGuard } from '@/lib/hooks/useRoleGuard'
+import { categoriesApi, educationLevelsApi, instructorApi } from '@/lib/api'
+import { apiMessage, fieldClass } from '@/components/account/AcademicSelect'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
+import { PageSkeleton } from '@/components/ui/page-skeleton'
+import { ErrorState } from '@/components/ui/empty-state'
+
+const statuses = { draft: 'Bản nháp', in_review: 'Chờ duyệt', published: 'Đã xuất bản', archived: 'Đã lưu trữ' }
+const pageSize = 12
+type Status = keyof typeof statuses
+type Course = {
+  id: string
+  title: string
+  category?: { name: string }
+  status: Status
+  totalLessons: number
+  totalStudents: number
+  reviewNote?: string
+}
+type DashboardStats = {
+  totalCourses: number
+  totalStudents: number
+  publishedCourses: number
+  coursesInReview: number
+  pendingGrading: number
+  failedMaterials: number
+  gradingCourses: { id: number; title: string; count: number }[]
+}
+type CatalogNode = { id: number; name: string; children?: CatalogNode[] }
+
+function flattenCategories(nodes: CatalogNode[], prefix = ''): CatalogNode[] {
+  return nodes.flatMap((node) => [{ id: node.id, name: prefix + node.name }, ...flattenCategories(node.children ?? [], `${prefix}— `)])
+}
 
 export default function InstructorDashboardPage() {
-  const { isAuthorized } = useRoleGuard(['instructor', 'admin']);
-  const { user: instructorUser, isLoading: authLoading } = useAuth();
+  const { isAuthorized, user } = useRoleGuard(['instructor', 'admin'])
+  if (!isAuthorized || !user) return <PageSkeleton />
+  return <InstructorWorkspace key={user.id} owner={user.id} />
+}
 
-  const [courses, setCourses] = useState<any[]>([]);
-  const [stats, setStats] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+function InstructorWorkspace({ owner }: { owner: string }) {
+  const [view, setView] = useState<'cards' | 'table'>('cards')
+  const [term, setTerm] = useState('')
+  const [q, setQ] = useState('')
+  const [state, setState] = useState('')
+  const [category, setCategory] = useState('')
+  const [level, setLevel] = useState('')
+  const [order, setOrder] = useState('created')
+  const [offset, setOffset] = useState(0)
+  const stats = useQuery({
+    queryKey: ['instructor-dashboard-stats', owner],
+    queryFn: async () => (await instructorApi.getDashboardStats()).data.data as DashboardStats,
+  })
+  const courses = useQuery({
+    queryKey: ['instructor-dashboard-courses', owner, q, state, category, level, order, offset],
+    queryFn: async () => (await instructorApi.getCourses({
+      q, state: state || undefined, category_id: category || undefined, education_level_id: level || undefined,
+      order, offset, limit: pageSize,
+    })).data as { data: Course[]; nextOffset: number | null },
+  })
+  const categories = useQuery({
+    queryKey: ['instructor-categories'],
+    queryFn: async () => flattenCategories((await categoriesApi.getTree()).data.data?.tree ?? []),
+  })
+  const levels = useQuery({
+    queryKey: ['instructor-levels'],
+    queryFn: async () => ((await educationLevelsApi.getAll()).data.data ?? []) as CatalogNode[],
+  })
 
-  useEffect(() => {
-    if (!isAuthorized || authLoading) return;
-    let isMounted = true;
-    const fetchData = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const [coursesRes, statsRes] = await Promise.allSettled([
-          instructorApi.getCourses(),
-          instructorApi.getDashboardStats(),
-        ]);
-
-        if (isMounted) {
-          if (coursesRes.status === 'fulfilled' && coursesRes.value.data?.data) {
-            const apiCourses = coursesRes.value.data.data.map((c: any) => ({
-              id: String(c.id),
-              title: c.title,
-              category:
-                typeof c.category === 'object' && c.category?.name
-                  ? c.category.name
-                  : typeof c.category === 'string'
-                  ? c.category
-                  : 'Công nghệ phần mềm',
-              studentsCount: c.studentsCount ?? c.totalStudents ?? 0,
-              lessonsCount: c.lessons?.length ?? c.totalLessons ?? 0,
-              status: c.status === 'published' ? 'Đã xuất bản' : 'Bản nháp',
-              thumbnail: c.thumbnail || 'https://res.cloudinary.com/dqe5syxc0/image/upload/f_auto,q_auto,w_1200/smart-lms/courses/python-ai.jpg',
-            }));
-            setCourses(apiCourses);
-          }
-          if (statsRes.status === 'fulfilled' && statsRes.value.data?.data) {
-            setStats(statsRes.value.data.data);
-          }
-          if (coursesRes.status === 'rejected' || statsRes.status === 'rejected') {
-            setError('Không thể tải đầy đủ dữ liệu giảng viên. Vui lòng thử lại.');
-          }
-        }
-      } catch (err) {
-        console.error('Lỗi khi tải dữ liệu bảng điều khiển giảng viên:', err);
-        if (isMounted) setError('Không thể tải dữ liệu bảng giảng viên. Vui lòng thử lại.');
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-    fetchData();
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthorized, authLoading]);
-
-  if (!isAuthorized || authLoading) {
-    return <PageSkeleton />;
-  }
-
-  return (
-    <div className="font-sans">
-      <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
-        {/* Header Section */}
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <Badge variant="info" className="mb-1 text-[11px]">
-              Phân hệ Giảng viên
-            </Badge>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Bảng điều khiển Giảng viên
-              {instructorUser?.fullName || instructorUser?.name
-                ? ` · ${instructorUser.fullName || instructorUser.name}`
-                : ''}
-            </h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Quản lý học liệu, chèn video YouTube, số hóa tài liệu RAG và sử dụng công cụ AI tự động sinh đề thi
-            </p>
+  return <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-5 lg:p-6">
+    <PageHeader title="Tổng quan giảng dạy" description="Theo dõi công việc cần xử lý và quản lý các khóa học phụ trách." />
+    {stats.isPending && <p role="status">Đang tải tổng quan…</p>}
+    {stats.isError && <ErrorState message={apiMessage(stats.error)} actionLabel="Tải lại" onAction={() => void stats.refetch()} />}
+    {stats.data && <div className="grid gap-5 lg:grid-cols-2">
+      <section className="hero-surface rounded-xl border border-border p-4 sm:p-5">
+        <h2 className="mb-4 text-base font-semibold">Tình hình giảng dạy</h2>
+        <dl className="grid gap-2 sm:grid-cols-3">
+          {[
+            ['Khóa học phụ trách', stats.data.totalCourses],
+            ['Khóa học đã xuất bản', stats.data.publishedCourses],
+            ['Học viên đã ghi danh', stats.data.totalStudents],
+          ].map(([label, value]) => <div key={label} className="flex flex-row items-center justify-between rounded-lg bg-card/70 p-3 sm:flex-col-reverse sm:items-start sm:gap-2">
+            <dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-2xl font-bold tabular-nums text-accent-foreground">{value}</dd>
+          </div>)}
+        </dl>
+      </section>
+      <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5">
+        <h2 className="font-semibold">Công việc cần xử lý</h2>
+        <ul className="space-y-2 text-sm">
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <span>Bài tập chờ chấm</span><span className="font-semibold tabular-nums">{stats.data.pendingGrading}</span>
+          </li>
+          {stats.data.gradingCourses.map((course) => <li key={course.id} className="pl-3 text-sm">
+            <Link className="underline underline-offset-2" href={`/courses/${course.id}/manage#assignments`}>{course.title}</Link>
+            <span className="ml-1 text-muted-foreground">({course.count})</span>
+          </li>)}
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <Link href="/instructor/materials" className="underline underline-offset-2">Học liệu xử lý lỗi</Link>
+            <span className="font-semibold tabular-nums">{stats.data.failedMaterials}</span>
+          </li>
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <Link href="#courses" className="underline underline-offset-2" onClick={() => {
+              setState('in_review'); setTerm(''); setQ(''); setCategory(''); setLevel(''); setOffset(0)
+            }}>Khóa học chờ duyệt</Link>
+            <span className="font-semibold tabular-nums">{stats.data.coursesInReview}</span>
+          </li>
+        </ul>
+      </section>
+    </div>}
+    <section tabIndex={-1} id="courses" className="scroll-mt-20 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">Khóa học của tôi</h2>
+        <div className="flex flex-wrap gap-2">
+          <div className="inline-flex rounded-lg bg-muted p-1" role="group" aria-label="Kiểu danh sách khóa học">
+            <button type="button" aria-pressed={view === 'cards'} className="rounded-md px-3 text-xs font-medium aria-pressed:bg-card aria-pressed:shadow-sm" onClick={() => setView('cards')}>Thẻ</button>
+            <button type="button" aria-pressed={view === 'table'} className="rounded-md px-3 text-xs font-medium aria-pressed:bg-card aria-pressed:shadow-sm" onClick={() => setView('table')}>Bảng</button>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button asChild variant="outline" size="default" className="text-primary hover:text-primary">
-              <Link href="/quiz/bank">
-                <Layers className="h-4 w-4" /> Ngân hàng đề thi
-              </Link>
-            </Button>
-
-            <Button asChild variant="success" size="default">
-              <Link href="/quiz/generate">
-                <Sparkles className="h-4 w-4" /> AI Sinh đề trắc nghiệm
-              </Link>
-            </Button>
-
-            <Button asChild variant="default" size="default">
-              <Link href="/courses/create">
-                <PlusCircle className="h-4 w-4" /> Tạo khóa học mới
-              </Link>
-            </Button>
+          <Button asChild size="sm"><Link href="/courses/create">Tạo khóa học</Link></Button>
+          <Button asChild size="sm" variant="purple"><Link href="/courses/create?mode=ai">Tạo bằng AI</Link></Button>
+        </div>
+      </div>
+      <form className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.5fr_repeat(4,minmax(0,1fr))]" onSubmit={(event) => {
+        event.preventDefault(); setQ(term.trim()); setOffset(0)
+      }}>
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1 space-y-1 text-sm font-medium">Tên khóa học
+            <input type="search" className={fieldClass} maxLength={100} value={term} onChange={(event) => {
+              setTerm(event.target.value)
+              if (!event.target.value) { setQ(''); setOffset(0) }
+            }} />
+          </label>
+          <Button variant="outline">Tìm</Button>
+        </div>
+        <label className="space-y-1 text-sm font-medium">Trạng thái
+          <select className={fieldClass} value={state} onChange={(event) => { setState(event.target.value); setOffset(0) }}>
+            <option value="">Tất cả</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-sm font-medium">Lĩnh vực khóa học
+          <select className={fieldClass} value={category} disabled={categories.isPending || categories.isError}
+            onChange={(event) => { setCategory(event.target.value); setOffset(0) }}>
+            <option value="">Tất cả</option>{categories.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-sm font-medium">Cấp đào tạo
+          <select className={fieldClass} value={level} disabled={levels.isPending || levels.isError}
+            onChange={(event) => { setLevel(event.target.value); setOffset(0) }}>
+            <option value="">Tất cả</option>{levels.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-sm font-medium">Sắp xếp
+          <select className={fieldClass} value={order} onChange={(event) => { setOrder(event.target.value); setOffset(0) }}>
+            <option value="created">Mới tạo</option><option value="updated">Mới cập nhật</option><option value="students">Nhiều học viên</option>
+          </select>
+        </label>
+      </form>
+      {(categories.isError || levels.isError) && <ErrorState message="Không tải được một số bộ lọc." actionLabel="Tải lại"
+        onAction={() => { if (categories.isError) void categories.refetch(); if (levels.isError) void levels.refetch() }} />}
+      {courses.isPending && <p role="status">Đang tải khóa học…</p>}
+      {courses.isError && <ErrorState message={apiMessage(courses.error)} actionLabel="Tải lại" onAction={() => void courses.refetch()} />}
+      {courses.data && !courses.data.data.length && <p className="text-sm text-muted-foreground">Chưa có khóa học phù hợp.</p>}
+      {view === 'cards' && <ul className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+        {courses.data?.data.map(course => <li key={course.id} className="flex min-w-0 flex-col gap-3 rounded-xl border p-4 transition hover:border-primary/50 hover:shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">{course.category?.name}</span>
+            <Badge variant={course.status === 'published' ? 'success' : 'secondary'}>{statuses[course.status]}</Badge>
           </div>
-        </div>
-
-        {error && (
-          <Card className="border-destructive/30 bg-destructive/10 shadow-none">
-            <CardContent className="p-4">
-              <p className="text-xs font-semibold text-destructive">{error}</p>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Thống kê hiệu suất giảng dạy & Khảo thí */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <Card>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10 font-bold text-primary">
-                <BookOpen className="h-6 w-6" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Khóa học phụ trách</p>
-                <p className="text-xl font-semibold text-foreground">
-                  {loading ? <Skeleton className="h-6 w-14" /> : stats?.totalCourses ?? courses.length}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-emerald-500/10 font-bold text-emerald-600">
-                <Users className="h-6 w-6" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Tổng sinh viên theo học</p>
-                <p className="text-xl font-semibold text-foreground">
-                  {loading ? (
-                    <Skeleton className="h-6 w-14" />
-                  ) : (
-                    stats?.totalStudents ??
-                    courses.reduce((acc, c) => acc + (c.studentsCount || 0), 0)
-                  )}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="flex h-full flex-row items-center transition-colors hover:border-ring/40">
-            <Link href="/instructor/results" className="flex flex-1 items-center justify-between p-5">
-              <span className="flex items-center gap-4">
-                <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-clay-500/10 font-bold text-clay-600 transition-colors group-hover:bg-primary group-hover:text-white">
-                  <Layers className="h-6 w-6" />
-                </span>
-                <span className="flex flex-col">
-                  <span className="text-xs font-medium text-muted-foreground">Bài nộp học viên</span>
-                  <span className="text-xl font-semibold text-foreground">
-                    {loading ? <Skeleton className="h-6 w-14" /> : `${stats?.totalSubmissions ?? 0} lượt`}
-                  </span>
-                </span>
-              </span>
-              <Layers className="h-4 w-4 text-muted-foreground" />
-            </Link>
-          </Card>
-
-          <Card>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-clay-500/10 font-bold text-clay-600">
-                <Layers className="h-6 w-6" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Tổng số bài học</p>
-                <p className="text-xl font-semibold text-foreground">
-                  {loading ? (
-                    <Skeleton className="h-6 w-14" />
-                  ) : (
-                    `${stats?.totalLessons ?? courses.reduce((acc: number, c: any) => acc + (c.lessonsCount || 0), 0)} bài`
-                  )}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="flex items-center gap-4 p-5">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-amber-500/10 font-bold text-amber-600">
-                <TrendingUp className="h-6 w-6" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Khóa đã xuất bản</p>
-                <p className="text-xl font-semibold text-foreground">
-                  {loading ? (
-                    <Skeleton className="h-6 w-20" />
-                  ) : (
-                    `${stats?.publishedCourses ?? 0}/${stats?.totalCourses ?? courses.length} xuất bản`
-                  )}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Danh sách Khóa học đang quản lý */}
-        <Card id="courses" tabIndex={-1} className="scroll-mt-24 focus:outline-none">
-          <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-4">
-            <div>
-              <CardTitle className="text-base uppercase tracking-wider">
-                Khóa học & Học liệu phụ trách
-              </CardTitle>
-              <CardDescription className="mt-1">
-                Bấm Quản lý để thêm bài học, dán link YouTube và nạp tài liệu cho AI Tutor
-              </CardDescription>
-            </div>
-            <Badge variant="secondary" className="text-[11px] font-bold">
-              {courses.length} khóa học
-            </Badge>
-          </CardHeader>
-
-          <CardContent className="space-y-6">
-            {courses.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-muted/40 py-12 text-center">
-                <BookOpen className="mb-2 h-10 w-10 text-muted-foreground/50" />
-                <p className="text-sm font-bold text-foreground">Chưa có khóa học nào được phân công</p>
-                <p className="mb-4 mt-1 text-xs text-muted-foreground">
-                  Bạn có thể tạo mới khóa học hoặc liên hệ Quản trị viên để phân công chuyên đề.
-                </p>
-                <Button asChild variant="default" size="sm">
-                  <Link href="/courses/create">
-                    <PlusCircle className="h-4 w-4" /> Tạo khóa học đầu tiên
-                  </Link>
-                </Button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {courses.map((c) => (
-                  <Card
-                    key={c.id}
-                    className="group flex flex-col overflow-hidden transition-colors hover:border-ring/40"
-                  >
-                    <div className="relative aspect-video w-full overflow-hidden bg-muted">
-                      <Image
-                        src={c.thumbnail || 'https://res.cloudinary.com/dqe5syxc0/image/upload/f_auto,q_auto,w_1200/smart-lms/courses/python-ai.jpg'}
-                        alt={c.title}
-                        fill
-                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                        className="object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div className="absolute left-2.5 top-2.5">
-                        <Badge variant="secondary" className="text-[10px]">
-                          {typeof c.category === 'object' && c.category ? (c.category as any).name : c.category}
-                        </Badge>
-                      </div>
-                      <div className="absolute right-2.5 top-2.5">
-                        <Badge variant="success" className="text-[10px]">
-                          {c.status}
-                        </Badge>
-                      </div>
-                    </div>
-
-                    <CardContent className="flex flex-1 flex-col justify-between gap-4 p-5">
-                      <div className="space-y-2">
-                        <h3 className="line-clamp-2 text-sm font-bold leading-snug text-foreground">
-                          {c.title}
-                        </h3>
-
-                        <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <Users className="h-3.5 w-3.5" /> {c.studentsCount} học viên
-                          </span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1">
-                            <BookOpen className="h-3.5 w-3.5" /> {c.lessonsCount} bài học
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-                        <Button
-                          asChild
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 text-primary hover:text-primary"
-                        >
-                          <Link href={`/courses/${c.id}/manage`}>
-                            <Settings className="h-3.5 w-3.5" /> Quản lý bài học
-                          </Link>
-                        </Button>
-
-                        <Button
-                          asChild
-                          variant="secondary"
-                          size="icon-sm"
-                          title="Xem trước Focus Player"
-                        >
-                          <Link href={`/courses/${c.id}/learn?preview=true`}>
-                            <Eye className="h-4 w-4" />
-                          </Link>
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </main>
-    </div>
-  );
+          <h3 className="text-base font-semibold"><Link className="hover:text-primary" href={'/courses/'+course.id+'/manage'}>{course.title}</Link></h3>
+          {course.reviewNote && <p className="text-sm text-muted-foreground">Phản hồi kiểm duyệt · {course.reviewNote}</p>}
+          <p className="mt-auto text-sm text-muted-foreground">{course.totalStudents} học viên · {course.totalLessons} bài học</p>
+          <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
+            <Button asChild size="sm" variant="ghost"><Link href={'/courses/'+course.id+'/learn?preview=true'}>Xem trước</Link></Button>
+            <Button asChild size="sm" variant="outline"><Link href={'/courses/'+course.id+'/manage'}>Quản lý</Link></Button>
+          </div>
+        </li>)}
+      </ul>}
+      {view === 'table' && Boolean(courses.data?.data.length) && <div className="overflow-x-auto">
+        <table className="w-full min-w-[39rem] text-left text-sm">
+          <thead className="border-b border-border text-muted-foreground"><tr>
+            <th scope="col" className="p-2">Khóa học</th><th scope="col" className="p-2">Trạng thái</th>
+            <th scope="col" className="p-2">Học viên</th><th scope="col" className="p-2">Bài học</th>
+            <th scope="col" className="p-2 text-right">Thao tác</th>
+          </tr></thead>
+          <tbody className="divide-y divide-border">{courses.data?.data.map((course) => <tr key={course.id}>
+            <td className="p-2"><p className="font-medium">{course.title}</p><p className="text-xs text-muted-foreground">{course.category?.name}</p>
+              {course.reviewNote && <p className="max-w-md break-words text-xs text-muted-foreground">Phản hồi kiểm duyệt · {course.reviewNote}</p>}
+            </td>
+            <td className="p-2"><Badge variant={course.status === 'published' ? 'success' : 'secondary'}>{statuses[course.status]}</Badge></td>
+            <td className="p-2 tabular-nums">{course.totalStudents}</td><td className="p-2 tabular-nums">{course.totalLessons}</td>
+            <td className="p-2"><div className="flex justify-end gap-1">
+              <Button asChild size="sm" variant="ghost"><Link href={`/courses/${course.id}/learn?preview=true`}>Xem trước</Link></Button>
+              <Button asChild size="sm" variant="outline"><Link href={`/courses/${course.id}/manage`}>Quản lý</Link></Button>
+            </div></td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+      {(offset > 0 || courses.data?.nextOffset != null) && <div className="flex gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={!offset || courses.isFetching} onClick={() => { showResults('courses'); setOffset(Math.max(0, offset - pageSize)) }}>Trang trước</Button>
+        <Button type="button" size="sm" variant="outline" disabled={courses.data?.nextOffset == null || courses.isFetching} onClick={() => {
+          if (courses.data?.nextOffset != null) { showResults('courses'); setOffset(courses.data.nextOffset) }
+        }}>Trang sau</Button>
+      </div>}
+    </section>
+  </div>
 }

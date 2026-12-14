@@ -1,5 +1,6 @@
 'use client';
 
+import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -118,7 +119,7 @@ export default function ResultsPage() {
 
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="mx-auto max-w-[1440px] space-y-4">
         <PageHeader
           title="Kết quả học tập"
           description="Điểm số, trạng thái đạt và số câu của từng bài kiểm tra bạn đã nộp. Bấm “Làm lại” để ôn luyện ngay trên chính đề đó."
@@ -180,7 +181,8 @@ export default function ResultsPage() {
               <StatCard icon={CheckCircle2} label="Điểm cao nhất" value={`${summary.best}%`} accent="amber" />
             </div>
 
-            <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between">
+      <FilterWorkspace filters={<>
+            <div className="flex flex-wrap items-center gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
                 {STATUS_FILTERS.map((filter) => (
                   <Button
@@ -197,13 +199,13 @@ export default function ResultsPage() {
               </div>
 
               {courses.length > 1 && (
-                <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
                   <GraduationCap className="h-4 w-4" />
-                  <span className="sr-only">Lọc theo khóa học</span>
+                  <span className="block">Lọc theo khóa học</span>
                   <select
                     value={courseFilter}
                     onChange={(event) => setCourseFilter(event.target.value)}
-                    className="max-w-[240px] cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="w-full cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <option value="all">Tất cả khóa học</option>
                     {courses.map((course) => (
@@ -215,6 +217,7 @@ export default function ResultsPage() {
                 </label>
               )}
             </div>
+      </>}>
 
             {visibleResults.length === 0 ? (
               <EmptyState
@@ -273,15 +276,15 @@ export default function ResultsPage() {
                             <p
                               className={cn(
                                 'text-lg font-bold leading-tight',
-                                result.passed ? 'text-emerald-600' : 'text-destructive',
+                                result.passed ? 'text-emerald-600 dark:text-emerald-300' : 'text-destructive',
                               )}
                             >
                               {percent}%
                             </p>
                             <span
                               className={cn(
-                                'mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold',
-                                result.passed ? 'text-emerald-700' : 'text-destructive',
+                                'mt-0.5 inline-flex items-center gap-1 text-xs font-semibold',
+                                result.passed ? 'text-emerald-700 dark:text-emerald-300' : 'text-destructive',
                               )}
                             >
                               {result.passed ? (
@@ -312,10 +315,11 @@ export default function ResultsPage() {
             )}
 
             {isFiltering && visibleResults.length > 0 && (
-              <p className="text-center text-[11px] text-muted-foreground">
+              <p className="text-center text-xs text-muted-foreground">
                 Đang hiển thị {visibleResults.length}/{results.length} bài làm.
               </p>
             )}
+      </FilterWorkspace>
           </>
         )}
       </div>

@@ -27,7 +27,7 @@ def is_quota_error(e: Exception) -> bool:
     return any(kw in raw for kw in ["429", "quota", "rate_limit", "resource_has_been_exhausted", "retry_delay"])
 
 
-async def groq_generate(prompt: str, system_prompt: str = "") -> str:
+async def groq_generate(prompt: str, system_prompt: str = "", *, json_output: bool = False) -> str:
     """
     Gọi Groq API (non-streaming) để sinh câu trả lời.
 
@@ -53,7 +53,8 @@ async def groq_generate(prompt: str, system_prompt: str = "") -> str:
             model=settings.GROQ_MODEL,
             messages=messages,
             temperature=0.3,
-            max_tokens=2048,
+            max_tokens=8192 if json_output else 2048,
+            **({"response_format": {"type": "json_object"}} if json_output else {}),
         )
         return response.choices[0].message.content or ""
     except Exception as e:

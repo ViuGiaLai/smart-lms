@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useState, useEffect } from 'react';
 import { AssignmentsPanel } from '@/components/course/AssignmentsPanel';
 import Link from 'next/link';
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react';
 import { coursesApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { UserAvatar } from '@/components/layout/AccountActions';
 import type { CourseReviewItem, CourseReviewsPayload } from '@/types';
 
 interface LessonDetail {
@@ -99,7 +101,7 @@ function StarRow({
             className={`${size} ${
               star <= active
                 ? 'fill-amber-400 text-amber-400'
-                : 'fill-transparent text-stone-300'
+                : 'fill-transparent text-slate-300'
             }`}
           />
         </button>
@@ -116,6 +118,8 @@ interface CourseDetail {
   instructor?: {
     id?: string | number;
     fullName?: string;
+    avatarUrl?: string;
+    publicProfile?: boolean;
   };
   duration?: number | string;
   durationText?: string;
@@ -179,7 +183,7 @@ export default function CourseDetailPage() {
     setEnrollError('');
     if (!currentUser) {
       // Khách chưa đăng nhập: đưa tới trang đăng nhập thay vì gọi API và nhận 401.
-      router.push(`/login?next=${encodeURIComponent(`/courses/${courseId}`)}`);
+      router.push(`/courses/${courseId}?auth=login&next=${encodeURIComponent(`/courses/${courseId}`)}`, { scroll: false });
       return;
     }
     if (!isStudent) {
@@ -329,7 +333,7 @@ export default function CourseDetailPage() {
     setReviewFormError('');
     setReviewNotice('');
     if (!currentUser) {
-      router.push('/login');
+      router.push(`/courses/${courseId}?auth=login&next=${encodeURIComponent(`/courses/${courseId}`)}`, { scroll: false });
       return;
     }
     if (reviewRating < 1 || reviewRating > 5) {
@@ -355,7 +359,7 @@ export default function CourseDetailPage() {
 
   const handleDeleteReview = async (review: CourseReviewItem) => {
     if (!course) return;
-    if (typeof window !== 'undefined' && !window.confirm('Xóa đánh giá này?')) return;
+    if (typeof window !== 'undefined' && !await confirmAction('Xóa đánh giá này?')) return;
     setReviewDeleting(true);
     setReviewFormError('');
     setReviewNotice('');
@@ -374,10 +378,10 @@ export default function CourseDetailPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans pb-36 md:pb-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 flex flex-col items-center justify-center">
+      <div className="min-h-screen bg-background font-sans pb-36 md:pb-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-20 flex flex-col items-center justify-center">
           <div className="w-10 h-10 border-4 border-brand-600 border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-semibold text-stone-600">Đang nạp dữ liệu khóa học từ cơ sở dữ liệu...</p>
+          <p className="text-sm font-semibold text-secondary-foreground">Đang tải khóa học…</p>
         </div>
       </div>
     );
@@ -385,9 +389,9 @@ export default function CourseDetailPage() {
 
   if (error || !course) {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans pb-36 md:pb-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center">
-          <p className="text-base font-bold text-stone-800 mb-2">{error || 'Không tìm thấy khóa học'}</p>
+      <div className="min-h-screen bg-background font-sans pb-36 md:pb-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-20 text-center">
+          <p className="text-base font-bold text-foreground mb-2">{error || 'Không tìm thấy khóa học'}</p>
           <Link href="/courses" className="inline-block px-4 py-2 bg-brand-600 text-white rounded-lg text-xs font-bold">
             Quay lại danh sách khóa học
           </Link>
@@ -407,10 +411,10 @@ export default function CourseDetailPage() {
   const myReview = reviewsData?.myReview ?? null;
 
   return (
-    <div className="min-h-screen bg-stone-50 font-sans pb-36 md:pb-16">
+    <div className="min-h-screen bg-background font-sans pb-36 md:pb-16">
       {/* ── Breadcrumb Header ── */}
-      <div className="bg-white border-b border-stone-200 py-3">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-2 text-xs text-stone-500">
+      <div className="pt-5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 flex items-center gap-2 text-xs text-muted-foreground">
           <button
             onClick={() => {
               if (typeof window !== 'undefined' && window.history.length > 1) {
@@ -419,69 +423,61 @@ export default function CourseDetailPage() {
                 router.push('/courses');
               }
             }}
-            className="inline-flex items-center gap-1 text-stone-600 hover:text-brand-600 font-bold transition mr-1 bg-stone-50 hover:bg-brand-50 border border-stone-200 px-2.5 py-1 rounded-lg"
+            className="inline-flex items-center gap-1 text-secondary-foreground hover:text-brand-600 dark:hover:text-brand-300 font-bold transition mr-1 bg-background hover:bg-brand-50 dark:hover:bg-brand-950/60 border border-border px-2.5 py-1 rounded-lg"
             title="Quay lại trang trước đó"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Quay lại</span>
           </button>
-          <ChevronRight className="w-3.5 h-3.5 text-stone-300" />
-          <Link href="/courses" className="hover:text-brand-600 transition">
-            Khóa học
-          </Link>
-          <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-          <span className="text-stone-800 font-medium truncate max-w-xs">{course.title}</span>
+
         </div>
       </div>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-          {/* Cột chính: Thông tin khóa học & Đề cương */}
-          <div className="lg:col-span-2 space-y-6">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-5 space-y-8">
             {/* Banner chính */}
-            <div className="bg-white rounded-lg p-6 sm:p-8 border border-stone-200/90 shadow-xs space-y-4">
+            <div className="hero-surface rounded-2xl p-5 sm:p-8 border border-border/90 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-50 text-brand-700 border border-brand-100">
-                  <Sparkles className="w-3.5 h-3.5 text-brand-600" /> Có Trợ lý AI Gia sư 24/7
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-100 dark:border-brand-800">
+                  <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-300" /> Gia sư AI
                 </span>
-                <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-stone-100 text-stone-600">
+                <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-secondary-foreground">
                   {typeof course.category === 'object' ? course.category?.name : course.category || 'Công nghệ'}
                 </span>
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-semibold text-stone-900 leading-tight">
+              <h1 className="text-xl sm:text-2xl font-semibold text-foreground leading-tight">
                 {course.title}
               </h1>
 
-              <p className="text-stone-600 text-xs sm:text-sm leading-relaxed">
+              <p className="text-secondary-foreground text-xs sm:text-sm leading-relaxed">
                 {course.description}
               </p>
 
               {/* Meta stats */}
-              <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-3 text-xs text-stone-600 font-medium border-t border-stone-100">
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-3 text-xs text-secondary-foreground font-medium border-t border-border">
                 <div className="flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-stone-400" />
+                  <Users className="w-4 h-4 text-muted-foreground" />
                   <span>{course.totalStudents?.toLocaleString()} học viên</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-stone-400" />
+                  <Clock className="w-4 h-4 text-muted-foreground" />
                   <span>{course.duration}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4 text-stone-400" />
+                  <BookOpen className="w-4 h-4 text-muted-foreground" />
                   <span>{course.lessons?.length || course.totalLessons} bài học</span>
                 </div>
                 {course.rating ? (
-                  <div className="flex items-center gap-1.5 text-amber-600 font-bold">
+                  <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-300 font-bold">
                     <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
                     <span>{course.rating.toFixed(1)} / 5.0</span>
                     {course.totalReviews ? (
-                      <span className="text-stone-400 font-medium">({course.totalReviews})</span>
+                      <span className="text-muted-foreground font-medium">({course.totalReviews})</span>
                     ) : null}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-1.5 text-stone-400">
-                    <Star className="w-4 h-4 text-stone-300" />
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    <Star className="w-4 h-4 text-slate-300" />
                     <span>Chưa có đánh giá</span>
                   </div>
                 )}
@@ -489,27 +485,37 @@ export default function CourseDetailPage() {
 
               {/* Giảng viên */}
               <div className="flex items-center gap-3 pt-2">
-                <div className="w-10 h-10 rounded-full bg-brand-100 text-brand-700 font-bold text-sm flex items-center justify-center">
-                  GV
-                </div>
+                <UserAvatar user={{ id: String(course.instructor?.id ?? ''), fullName: course.instructor?.fullName,
+                  avatarUrl: course.instructor?.avatarUrl }} />
                 <div>
-                  <p className="text-[11px] text-stone-400">Giảng viên phụ trách</p>
-                  <p className="text-xs sm:text-sm font-bold text-stone-800">
-                    {course.instructor?.fullName || 'Chưa cập nhật'}
+                  <p className="text-xs text-muted-foreground">Giảng viên phụ trách</p>
+                  <p className="text-xs sm:text-sm font-bold text-foreground">
+                    {course.instructor?.publicProfile && course.instructor.id
+                      ? <Link className="underline underline-offset-2" href={`/instructors/${course.instructor.id}`}>{course.instructor.fullName}</Link>
+                      : course.instructor?.fullName || 'Chưa cập nhật'}
                   </p>
                 </div>
               </div>
             </div>
+        <nav className="flex flex-wrap gap-4 border-b pb-3 text-sm font-semibold text-accent-foreground">
+          <a href="#syllabus">Chương trình học</a>
+          <a href="#enrollment">Ghi danh</a>
+          <a href="#reviews">Đánh giá</a>
+        </nav>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
+          {/* Cột chính: Thông tin khóa học & Đề cương */}
+          <div className="lg:col-span-2 space-y-6">
+
 
             {/* Mục tiêu học tập & Yêu cầu tiên quyết (dữ liệu giảng viên nhập trong DB) */}
             {((course.outcomes?.length ?? 0) > 0 || (course.prerequisites?.length ?? 0) > 0 || course.targetAudience) && (
-              <div className="bg-white rounded-lg p-6 sm:p-8 border border-stone-200/90 shadow-xs space-y-4">
+              <div className="bg-card rounded-lg p-4 sm:p-5 border border-border/90 shadow-sm space-y-4">
                 {(course.outcomes?.length ?? 0) > 0 && (
                   <>
-                    <h2 className="text-base font-semibold text-stone-900 uppercase tracking-wider">
+                    <h2 className="text-base font-semibold text-foreground uppercase tracking-wider">
                       Bạn sẽ đạt được gì sau khóa học?
                     </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-stone-700">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-secondary-foreground">
                       {(course.outcomes ?? []).map((item, idx) => (
                         <div key={idx} className="flex items-start gap-2.5">
                           <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
@@ -521,11 +527,11 @@ export default function CourseDetailPage() {
                 )}
 
                 {(course.prerequisites?.length ?? 0) > 0 && (
-                  <div className="pt-4 border-t border-stone-100 space-y-2">
-                    <h3 className="text-base font-semibold text-stone-900 uppercase tracking-wider">
+                  <div className="pt-4 border-t border-border space-y-2">
+                    <h3 className="text-base font-semibold text-foreground uppercase tracking-wider">
                       Yêu cầu tiên quyết
                     </h3>
-                    <ul className="list-disc pl-5 text-xs text-stone-700 space-y-1">
+                    <ul className="list-disc pl-5 text-xs text-secondary-foreground space-y-1">
                       {(course.prerequisites ?? []).map((item, idx) => (
                         <li key={idx}>{item}</li>
                       ))}
@@ -542,10 +548,10 @@ export default function CourseDetailPage() {
             )}
 
             {/* Giáo trình bài giảng (Curriculum) */}
-            <div className="bg-white rounded-lg p-6 sm:p-8 border border-stone-200/90 shadow-xs space-y-4">
+            <div id="syllabus" className="scroll-mt-20 bg-card rounded-lg p-4 sm:p-5 border border-border/90 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-semibold text-stone-900 uppercase tracking-wider">
+                  <h2 className="text-base font-semibold text-foreground uppercase tracking-wider">
                     Giáo trình bài học ({course.lessons?.length || 0} bài)
                   </h2>
                   <p className="text-sm text-muted-foreground">Bài có nhãn Học thử mở được trước khi ghi danh.</p>
@@ -561,23 +567,23 @@ export default function CourseDetailPage() {
                     </h3>
                   )}
                   <div
-                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 sm:p-4 rounded-lg border border-stone-200/80 hover:border-brand-300 hover:bg-brand-50/20 transition group gap-3"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 sm:p-4 rounded-lg border border-border/80 hover:border-brand-300 hover:bg-brand-50/20 dark:hover:bg-brand-950/60 transition group gap-3"
                   >
                     <div className="flex items-start sm:items-center gap-3">
-                      <span className="w-8 h-8 rounded-lg bg-stone-100 text-stone-600 font-bold text-xs flex items-center justify-center group-hover:bg-brand-600 group-hover:text-white transition shrink-0">
+                      <span className="w-8 h-8 rounded-lg bg-muted text-secondary-foreground font-bold text-xs flex items-center justify-center group-hover:bg-brand-600 group-hover:text-white transition shrink-0">
                         {idx + 1}
                       </span>
                       <div>
-                        <h3 className="text-xs sm:text-sm font-semibold text-stone-800 leading-snug">
+                        <h3 className="text-xs sm:text-sm font-semibold text-foreground leading-snug">
                           {lesson.title}
                         </h3>
-                        <div className="flex items-center gap-3 text-[11px] text-stone-500 mt-0.5">
+                        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                           <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-stone-400" />
+                            <Clock className="w-3 h-3 text-muted-foreground" />
                             {formatLessonDuration(lesson)}
                           </span>
                           <span>•</span>
-                          <span className="text-brand-600 font-medium">Hỗ trợ AI Tutor</span>
+                          <span className="text-brand-600 dark:text-brand-300 font-medium">Hỗ trợ AI Tutor</span>
                         </div>
                       </div>
                     </div>
@@ -585,7 +591,7 @@ export default function CourseDetailPage() {
                     {isEnrolled || isOwner || isAdmin ? (
                       <Link
                         href={`/courses/${course.id}/learn?lessonId=${lesson.id}`}
-                        className="self-end sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-50 group-hover:bg-brand-600 text-brand-700 group-hover:text-white text-xs font-bold transition shadow-xs"
+                        className="self-end sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-950/60 group-hover:bg-brand-600 text-brand-700 dark:text-brand-300 group-hover:text-white text-xs font-bold transition shadow-sm"
                       >
                         <PlayCircle className="w-3.5 h-3.5" />
                         Học bài
@@ -603,10 +609,10 @@ export default function CourseDetailPage() {
           </div>
 
           {/* Cột bên phải: Thẻ hành động tham gia khóa học (Sticky Card) */}
-          <div className="space-y-5 lg:sticky lg:top-6">
-            <div className="bg-white rounded-lg p-6 border border-stone-200/90 shadow-md space-y-5 overflow-hidden">
+          <div id="enrollment" className="scroll-mt-20 space-y-5 lg:sticky lg:top-20">
+            <div className="bg-card rounded-lg p-6 border border-border/90 shadow-md space-y-5 overflow-hidden">
               {/* Thumbnail */}
-              <div className="aspect-video w-full rounded-lg overflow-hidden bg-stone-100 relative group">
+              <div className="aspect-video w-full rounded-lg overflow-hidden bg-muted relative group">
                 {course.thumbnail ? (
                   <Image
                     src={course.thumbnail}
@@ -620,17 +626,17 @@ export default function CourseDetailPage() {
                     <BookOpen className="w-16 h-16 text-white/90" />
                   </div>
                 )}
-                <div className="absolute inset-0 bg-stone-900/30 flex items-center justify-center">
-                  <div className="w-12 h-12 rounded-full bg-white/90 text-brand-600 flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                <div className="absolute inset-0 bg-slate-900/30 flex items-center justify-center">
+                  <div className="w-12 h-12 rounded-full bg-white/90 text-brand-600 dark:text-brand-300 flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
                     <PlayCircle className="w-6 h-6" />
                   </div>
                 </div>
               </div>
 
               {/* Học phí */}
-              <div className="flex items-baseline justify-between border-b border-stone-100 pb-4">
+              <div className="flex items-baseline justify-between border-b border-border pb-4">
                 <div>
-                  <span className="text-2xl font-semibold text-stone-900">
+                  <span className="text-2xl font-semibold text-foreground">
                     {course.isInternal ? 'Khóa học nội bộ' : course.price === 0 ? 'Miễn phí' : `${Number(course.price).toLocaleString('vi-VN')} đ`}
                   </span>
                 </div>
@@ -639,8 +645,8 @@ export default function CourseDetailPage() {
               {/* Nút hành động chính theo quyền sở hữu thực tế */}
               {isOwner ? (
                 <div className="space-y-2.5">
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-                    <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center gap-2">
+                    <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
                     <span>Bạn là Giảng viên phụ trách khóa học này</span>
                   </div>
                   <Link
@@ -651,15 +657,15 @@ export default function CourseDetailPage() {
                   </Link>
                   <Link
                     href={`/courses/${course.id}/manage`}
-                    className="w-full flex items-center justify-center gap-2 bg-stone-800 hover:bg-stone-900 text-white text-xs font-bold py-3 rounded-lg transition"
+                    className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-3 rounded-lg transition"
                   >
                     <BookOpen className="w-4 h-4" /> Quản lý học liệu & Soạn bài học
                   </Link>
                 </div>
               ) : isAdmin ? (
                 <div className="space-y-2.5">
-                  <div className="p-3 rounded-lg bg-stone-100 border border-stone-300 text-stone-800 text-xs font-semibold flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-stone-700 shrink-0" />
+                  <div className="p-3 rounded-lg bg-muted border border-border text-foreground text-xs font-semibold flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-secondary-foreground shrink-0" />
                     <span>Quyền Quản trị viên: Kiểm duyệt khóa học</span>
                   </div>
                   <Link
@@ -670,7 +676,7 @@ export default function CourseDetailPage() {
                   </Link>
                   <Link
                     href={`/courses/${course.id}/manage`}
-                    className="w-full flex items-center justify-center gap-2 bg-stone-800 hover:bg-stone-900 text-white text-xs font-bold py-3 rounded-lg transition"
+                    className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-3 rounded-lg transition"
                   >
                     <BookOpen className="w-4 h-4" /> Kiểm duyệt & Quản lý học liệu
                   </Link>
@@ -700,7 +706,7 @@ export default function CourseDetailPage() {
                           : course.demoCheckoutEnabled ? 'Mở thanh toán Demo' : 'Kiểm tra khả năng ghi danh'}
                   </button>
                   {enrollError && (
-                    <p role="alert" className="text-[11px] font-medium text-rose-600 text-center">
+                    <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300 text-center">
                       {enrollError}
                     </p>
                   )}
@@ -708,36 +714,36 @@ export default function CourseDetailPage() {
               )}
 
               {/* Quyền lợi khóa học */}
-              <div className="space-y-3 pt-2 text-xs text-stone-600">
-                <p className="font-bold text-stone-800 uppercase text-[11px] tracking-wider">
+              <div className="space-y-3 pt-2 text-xs text-secondary-foreground">
+                <p className="font-bold text-foreground uppercase text-xs tracking-wider">
                   Khóa học bao gồm:
                 </p>
                 <div className="flex items-center gap-2">
-                  <Video className="w-4 h-4 text-brand-600 shrink-0" />
+                  <Video className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
                   <span>Trình phát bài giảng</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-brand-600 shrink-0" />
+                  <Sparkles className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
                   <span>Gia sư AI hỏi đáp trực tiếp theo bài học (RAG)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-brand-600 shrink-0" />
+                  <FileText className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
                   <span>Học liệu PDF & Slide bài giảng đính kèm</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-brand-600 shrink-0" />
+                  <Award className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
                   <span>Bộ đề thi trắc nghiệm AI kiểm tra nhận thức</span>
                 </div>
               </div>
             </div>
 
             {/* Thông tin bảo trợ học thuật */}
-            <div className="bg-brand-50/70 border border-brand-100 rounded-lg p-4 text-xs text-brand-900 space-y-1">
+            <div className="bg-brand-50/70 dark:bg-brand-950/60 border border-brand-100 dark:border-brand-800 rounded-lg p-4 text-xs text-brand-900 dark:text-brand-300 space-y-1">
               <div className="flex items-center gap-1.5 font-bold">
-                <ShieldCheck className="w-4 h-4 text-brand-600" />
+                <ShieldCheck className="w-4 h-4 text-brand-600 dark:text-brand-300" />
                 <span>Thông tin về Gia sư AI</span>
               </div>
-              <p className="text-[11px] text-brand-700/90 leading-relaxed">
+              <p className="text-xs text-brand-700/90 dark:text-brand-300 leading-relaxed">
                 Sau khi ghi danh, bạn có thể hỏi Gia sư AI về nội dung bài học. Câu trả lời có nguồn khi trợ lý tìm được học liệu liên quan.
               </p>
             </div>
@@ -745,14 +751,14 @@ export default function CourseDetailPage() {
         </div>
 
         {/* ── Đánh giá & nhận xét khóa học ── */}
-        <section className="bg-white rounded-lg p-6 sm:p-8 border border-stone-200/90 shadow-xs space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-stone-100 pb-5">
+        <section id="reviews" className="bg-card rounded-lg p-4 sm:p-5 border border-border/90 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-border pb-5">
             <div>
-              <h2 className="text-base font-semibold text-stone-900 uppercase tracking-wider flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-brand-600" />
+              <h2 className="text-base font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-brand-600 dark:text-brand-300" />
                 Đánh giá &amp; nhận xét
               </h2>
-              <p className="text-xs text-stone-500 mt-1">
+              <p className="text-xs text-muted-foreground mt-1">
                 Chia sẻ trải nghiệm học tập để giúp học viên khác chọn đúng khóa học.
                 Chỉ học viên đã ghi danh mới có thể đánh giá.
               </p>
@@ -760,15 +766,15 @@ export default function CourseDetailPage() {
             <div className="flex items-center gap-4 sm:text-right shrink-0">
               <div>
                 <div className="flex items-baseline gap-1 sm:justify-end">
-                  <span className="text-3xl font-semibold text-stone-900">
+                  <span className="text-3xl font-semibold text-foreground">
                     {reviewAverage ? reviewAverage.toFixed(1) : '—'}
                   </span>
-                  <span className="text-xs text-stone-500">/ 5</span>
+                  <span className="text-xs text-muted-foreground">/ 5</span>
                 </div>
                 <div className="sm:flex sm:justify-end mt-1">
                   <StarRow value={Math.round(reviewAverage)} size="w-3.5 h-3.5" />
                 </div>
-                <p className="text-[11px] text-stone-500 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   {reviewTotal > 0 ? `${reviewTotal} lượt đánh giá` : 'Chưa có đánh giá'}
                 </p>
               </div>
@@ -779,7 +785,7 @@ export default function CourseDetailPage() {
             {/* Cột trái: phân bố sao + form đánh giá */}
             <div className="space-y-6">
               <div className="space-y-2">
-                <p className="text-[11px] font-bold text-stone-500 uppercase tracking-wider">
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                   Phân bố số sao
                 </p>
                 {[5, 4, 3, 2, 1].map((star) => {
@@ -789,10 +795,10 @@ export default function CourseDetailPage() {
                     ] ?? 0;
                   const percent = reviewTotal ? Math.round((count / reviewTotal) * 100) : 0;
                   return (
-                    <div key={star} className="flex items-center gap-2 text-[11px] text-stone-500">
-                      <span className="w-3 text-right font-semibold text-stone-600">{star}</span>
+                    <div key={star} className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="w-3 text-right font-semibold text-secondary-foreground">{star}</span>
                       <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
-                      <div className="flex-1 h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                      <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
                         <div
                           className="h-full rounded-full bg-amber-400 transition-all"
                           style={{ width: `${percent}%` }}
@@ -804,31 +810,32 @@ export default function CourseDetailPage() {
                 })}
               </div>
 
-              <div className="rounded-lg border border-stone-200 bg-stone-50/60 p-4 space-y-3">
+              <div className="rounded-lg border border-border bg-background/60 p-4 space-y-3">
                 {!currentUser ? (
                   <>
-                    <p className="text-xs font-semibold text-stone-800">Bạn đã học khóa này?</p>
-                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                    <p className="text-xs font-semibold text-foreground">Bạn đã học khóa này?</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
                       Đăng nhập bằng tài khoản học viên đã ghi danh để gửi đánh giá.
                     </p>
                     <Link
-                      href={`/login?next=${encodeURIComponent(`/courses/${course.id}`)}`}
+                      href={`/courses/${courseId}?auth=login&next=${encodeURIComponent(`/courses/${courseId}`)}`}
+                      scroll={false}
                       className="inline-flex items-center justify-center gap-1.5 w-full rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-2.5 transition"
                     >
                       Đăng nhập để đánh giá
                     </Link>
                   </>
                 ) : !isStudent ? (
-                  <p className="text-[11px] text-stone-500 leading-relaxed">
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     Tài khoản giảng viên/quản trị viên không gửi đánh giá khóa học. Bạn vẫn có thể
                     kiểm duyệt và xóa nhận xét không phù hợp bên cạnh.
                   </p>
                 ) : enrollmentLoading ? (
-                  <p className="text-[11px] text-stone-500">Đang kiểm tra trạng thái ghi danh...</p>
+                  <p className="text-xs text-muted-foreground">Đang kiểm tra trạng thái ghi danh...</p>
                 ) : !isEnrolled ? (
                   <>
-                    <p className="text-xs font-semibold text-stone-800">Chưa thể đánh giá</p>
-                    <p className="text-[11px] text-stone-500 leading-relaxed">
+                    <p className="text-xs font-semibold text-foreground">Chưa thể đánh giá</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
                       Bạn cần ghi danh khóa học trước khi gửi đánh giá.
                     </p>
                   </>
@@ -841,10 +848,10 @@ export default function CourseDetailPage() {
                     }}
                   >
                     <div>
-                      <p className="text-xs font-semibold text-stone-800">
+                      <p className="text-xs font-semibold text-foreground">
                         {myReview ? 'Đánh giá của bạn' : 'Viết đánh giá'}
                       </p>
-                      <p className="text-[11px] text-stone-500 mt-0.5">
+                      <p className="text-xs text-muted-foreground mt-0.5">
                         {reviewRating > 0 ? `Bạn chọn ${reviewRating} sao` : 'Chọn số sao để bắt đầu'}
                       </p>
                       <div className="mt-2">
@@ -863,7 +870,7 @@ export default function CourseDetailPage() {
                     <div>
                       <label
                         htmlFor="review-comment"
-                        className="text-[11px] font-semibold text-stone-600"
+                        className="text-xs font-semibold text-secondary-foreground"
                       >
                         Nhận xét (không bắt buộc)
                       </label>
@@ -874,20 +881,20 @@ export default function CourseDetailPage() {
                         maxLength={2000}
                         rows={4}
                         placeholder="Điều bạn thấy hữu ích, nội dung bài giảng, giảng viên..."
-                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 resize-y"
+                        className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 resize-y"
                       />
-                      <p className="text-[10px] text-stone-400 text-right mt-0.5">
+                      <p className="text-xs text-muted-foreground text-right mt-0.5">
                         {reviewComment.length}/2000
                       </p>
                     </div>
 
                     {reviewFormError && (
-                      <p role="alert" className="text-[11px] font-medium text-rose-600">
+                      <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300">
                         {reviewFormError}
                       </p>
                     )}
                     {reviewNotice && (
-                      <p role="status" className="text-[11px] font-medium text-emerald-700">
+                      <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
                         {reviewNotice}
                       </p>
                     )}
@@ -910,7 +917,7 @@ export default function CourseDetailPage() {
                           type="button"
                           onClick={() => void handleDeleteReview(myReview)}
                           disabled={reviewDeleting}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white hover:bg-rose-50 hover:border-rose-200 text-stone-600 hover:text-rose-600 disabled:opacity-50 text-xs font-bold px-3 py-2.5 transition"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card hover:bg-rose-50 dark:hover:bg-rose-950/60 hover:border-rose-200 dark:hover:border-rose-800 text-secondary-foreground hover:text-rose-600 dark:hover:text-rose-300 disabled:opacity-50 text-xs font-bold px-3 py-2.5 transition"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Xóa
@@ -925,7 +932,7 @@ export default function CourseDetailPage() {
             {/* Cột phải: danh sách nhận xét */}
             <div className="lg:col-span-2 space-y-3">
               <div className="flex items-center justify-between">
-                <p className="text-[11px] font-bold text-stone-500 uppercase tracking-wider">
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                   Nhận xét từ học viên ({reviewTotal})
                 </p>
               </div>
@@ -933,26 +940,26 @@ export default function CourseDetailPage() {
               {reviewsLoading && reviewItems.length === 0 && (
                 <div className="space-y-3">
                   {[1, 2].map((item) => (
-                    <div key={item} className="animate-pulse rounded-lg border border-stone-200 p-4 space-y-2">
-                      <div className="h-3 w-32 rounded bg-stone-200" />
-                      <div className="h-3 w-full rounded bg-stone-100" />
-                      <div className="h-3 w-3/4 rounded bg-stone-100" />
+                    <div key={item} className="animate-pulse rounded-lg border border-border p-4 space-y-2">
+                      <div className="h-3 w-32 rounded bg-muted" />
+                      <div className="h-3 w-full rounded bg-muted" />
+                      <div className="h-3 w-3/4 rounded bg-muted" />
                     </div>
                   ))}
                 </div>
               )}
 
               {reviewsError && (
-                <p role="alert" className="text-[11px] text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">
+                <p role="alert" className="text-xs text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-100 dark:border-rose-800 rounded-lg px-3 py-2">
                   {reviewsError}
                 </p>
               )}
 
               {!reviewsLoading && reviewItems.length === 0 && !reviewsError && (
-                <div className="p-8 rounded-lg bg-stone-50 border border-stone-200 text-center space-y-2">
-                  <MessageSquare className="w-8 h-8 text-stone-400 mx-auto" />
-                  <p className="text-sm font-semibold text-stone-700">Chưa có nhận xét nào</p>
-                  <p className="text-xs text-stone-500">
+                <div className="p-8 rounded-lg bg-background border border-border text-center space-y-2">
+                  <MessageSquare className="w-8 h-8 text-muted-foreground mx-auto" />
+                  <p className="text-sm font-semibold text-secondary-foreground">Chưa có nhận xét nào</p>
+                  <p className="text-xs text-muted-foreground">
                     Hãy là học viên đầu tiên chia sẻ trải nghiệm về khóa học này.
                   </p>
                 </div>
@@ -960,36 +967,40 @@ export default function CourseDetailPage() {
 
               <div className="space-y-3">
                 {reviewItems.map((item) => {
-                  const initial = (item.user?.fullName || 'H').trim().charAt(0).toUpperCase();
                   const canDelete = item.isMine || isAdmin;
                   return (
                     <article
                       key={item.id}
                       className={`rounded-lg border p-4 space-y-2 ${
                         item.isMine
-                          ? 'border-brand-200 bg-brand-50/40'
-                          : 'border-stone-200 bg-white'
+                          ? 'border-brand-200 dark:border-brand-800 bg-brand-50/40 dark:bg-brand-950/60'
+                          : 'border-border bg-card'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-brand-100 text-brand-700 text-xs font-bold flex items-center justify-center shrink-0">
-                            {initial}
-                          </div>
+                          <UserAvatar
+                            user={{
+                              id: item.user.id,
+                              fullName: item.isMine && currentUser ? currentUser.fullName || currentUser.name : item.user.fullName,
+                              avatarUrl: item.isMine && currentUser ? currentUser.avatarUrl : item.user.avatarUrl || undefined,
+                            }}
+                            className="h-9 w-9 text-xs"
+                          />
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <p className="text-xs font-bold text-stone-800 truncate">
+                              <p className="text-xs font-bold text-foreground truncate">
                                 {item.user?.fullName || 'Học viên'}
                               </p>
                               {item.isMine && (
-                                <span className="text-[10px] font-semibold text-brand-700 bg-brand-100 rounded px-1.5 py-0.5">
+                                <span className="text-xs font-semibold text-brand-700 dark:text-brand-300 bg-brand-100 dark:bg-brand-950/60 rounded px-1.5 py-0.5">
                                   Của bạn
                                 </span>
                               )}
                             </div>
                             <div className="flex items-center gap-2 mt-0.5">
                               <StarRow value={item.rating} size="w-3 h-3" />
-                              <span className="text-[10px] text-stone-400">
+                              <span className="text-xs text-muted-foreground">
                                 {formatReviewDate(item.updatedAt || item.createdAt)}
                               </span>
                             </div>
@@ -1002,18 +1013,18 @@ export default function CourseDetailPage() {
                             disabled={reviewDeleting}
                             title="Xóa đánh giá"
                             aria-label="Xóa đánh giá"
-                            className="p-1.5 rounded-md text-stone-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition shrink-0"
+                            className="p-1.5 rounded-md text-muted-foreground hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 disabled:opacity-50 transition shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
                       {item.comment ? (
-                        <p className="text-xs text-stone-700 leading-relaxed whitespace-pre-line pl-11">
+                        <p className="text-xs text-secondary-foreground leading-relaxed whitespace-pre-line pl-11">
                           {item.comment}
                         </p>
                       ) : (
-                        <p className="text-[11px] text-stone-400 italic pl-11">
+                        <p className="text-xs text-muted-foreground italic pl-11">
                           Học viên chỉ chấm điểm, không để lại nhận xét.
                         </p>
                       )}
@@ -1027,7 +1038,7 @@ export default function CourseDetailPage() {
                   type="button"
                   onClick={() => void loadReviews(reviewPage + 1, true)}
                   disabled={reviewsLoading}
-                  className="w-full rounded-lg border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-bold text-stone-700 py-2.5 transition"
+                  className="w-full rounded-lg border border-border bg-card hover:bg-background disabled:opacity-50 text-xs font-bold text-secondary-foreground py-2.5 transition"
                 >
                   {reviewsLoading ? 'Đang tải...' : 'Xem thêm đánh giá'}
                 </button>
@@ -1053,9 +1064,9 @@ export default function CourseDetailPage() {
       </main>
 
       {/* ── Mobile Sticky Bottom Enrollment Bar ── */}
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between border-t border-stone-200/90 bg-white/95 px-4 pt-2.5 pb-safe shadow-xl backdrop-blur-md">
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between border-t border-border/90 bg-white/95 px-4 pt-2.5 pb-safe shadow-xl backdrop-blur-md">
         <div>
-          <span className="text-base font-bold text-stone-900 block leading-tight">
+          <span className="text-base font-bold text-foreground block leading-tight">
             {course.isInternal ? 'Nội bộ' : course.price === 0 ? 'Miễn phí' : `${Number(course.price).toLocaleString('vi-VN')} đ`}
           </span>
         </div>
@@ -1071,7 +1082,7 @@ export default function CourseDetailPage() {
         ) : isAdmin ? (
           <Link
             href={`/courses/${course.id}/manage`}
-            className="inline-flex items-center gap-1.5 bg-stone-800 hover:bg-stone-900 active:scale-95 text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow-md shadow-stone-200 transition"
+            className="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 active:scale-95 text-white text-xs font-bold py-2.5 px-4 rounded-lg shadow-md shadow-slate-200 transition"
           >
             <BookOpen className="w-4 h-4" />
             <span>Kiểm duyệt</span>

@@ -68,7 +68,7 @@ class DiscoveryPipeline:
         try:
             self.model = genai.GenerativeModel(
                 model_name=settings.GEMINI_MODEL,
-                generation_config={"temperature": 0.3},
+                generation_config={"temperature": 0.3, "response_mime_type": "application/json"},
             )
         except Exception:
             self.model = None
@@ -93,7 +93,7 @@ Hãy sinh từ 3 đến 6 bài học có thứ tự logic và tài liệu tham k
 
         raw_text = ""
         # 1. Thử gọi Gemini
-        if self.model and (settings.GOOGLE_API_KEY or "").strip():
+        if self.model and settings.GOOGLE_API_KEY and settings.GOOGLE_API_KEY != "demo_google_api_key":
             try:
                 loop = asyncio.get_running_loop()
                 response = await asyncio.wait_for(
@@ -110,7 +110,7 @@ Hãy sinh từ 3 đến 6 bài học có thứ tự logic và tài liệu tham k
                 raw_text = await groq_generate(
                     prompt=user_prompt,
                     system_prompt=DISCOVERY_SYSTEM_PROMPT,
-                    temperature=0.3,
+                    json_output=True,
                 )
             except Exception as e:
                 logger.error("Groq discovery failed", error=str(e))
@@ -132,42 +132,4 @@ Hãy sinh từ 3 đến 6 bài học có thứ tự logic và tài liệu tham k
                     except Exception:
                         pass
 
-        # 4. Fallback cấu trúc chất lượng cao nếu cả hai mô hình đều không sẵn sàng
-        return {
-            "course_title": f"{topic} – Học phần Đào tạo Chuẩn ĐH Đông Á",
-            "domain": domain_category or "Khoa Công nghệ Thông tin",
-            "category_slug": "ky-thuat-phan-mem",
-            "level_code": "MAJOR",
-            "grade_label": target_level or "Chuyên ngành (Năm 3)",
-            "proficiency_level": "Đại học / Chuyên sâu",
-            "target_audience": target_audience or "Sinh viên Trường ",
-            "language": "vi",
-            "description": f"Đề cương học phần đào tạo có cấu trúc hoàn chỉnh về {topic}.",
-            "summary": f"Đề xuất giáo trình học phần trọng tâm về {topic} cho sinh viên ĐH Đông Á.",
-            "outcomes": [
-                f"Nắm vững các khái niệm nền tảng của {topic}",
-                "Giải quyết các bài tập và tình huống ứng dụng thực tiễn",
-            ],
-            "prerequisites": ["Sẵn sàng học tập"],
-            "lessons": [
-                {
-                    "title": f"Bài 1: Giới thiệu và Nguyên lý cơ bản về {topic}",
-                    "description": "Nắm bắt bức tranh tổng quan và các khái niệm đầu tiên.",
-                    "video_url": "https://www.youtube.com/watch?v=0k2G_Z4qZpQ",
-                    "duration": 1800,
-                    "transcript_summary": "[00:00 - 10:00] Tổng quan.\n[10:01 - 30:00] Khái niệm cốt lõi.",
-                    "resources_url": "Slide_01.pdf",
-                },
-                {
-                    "title": f"Bài 2: Phương pháp & Kỹ năng Trọng tâm",
-                    "description": "Các kỹ thuật và kiến thức trọng yếu.",
-                    "video_url": "https://www.youtube.com/watch?v=tSLZXqY3X_0",
-                    "duration": 2400,
-                    "transcript_summary": "[00:00 - 15:00] Kỹ năng cốt lõi.\n[15:01 - 40:00] Thực hành.",
-                    "resources_url": "Slide_02.pdf",
-                },
-            ],
-            "references": [
-                {"title": "Open Educational Resources", "provider": "OER", "url": "https://oer.org", "type": "web"}
-            ],
-        }
+        raise RuntimeError("AI chưa tạo được đề cương hợp lệ.")

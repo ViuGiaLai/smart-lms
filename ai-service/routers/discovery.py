@@ -24,5 +24,5 @@ async def search_curriculum(req: DiscoverySearchRequest):
             domain_category=req.domain_category,
             target_audience=req.target_audience,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"AI Discovery không thể xử lý yêu cầu: {str(e)}")
+    except Exception as exc:
+        raise HTTPException(503, "Dịch vụ AI chưa tạo được đề cương. Vui lòng thử lại.") from exc

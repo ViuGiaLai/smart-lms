@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from typing import Any
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, desc, text
+from sqlalchemy import select, func, desc, text, update
 from sqlalchemy.orm import selectinload
 import httpx
 
@@ -17,6 +19,7 @@ from app.models.lesson import Lesson
 from app.models.quiz import QuizSubmission
 from app.models.checkout import DemoOrder
 from app.models.audit_log import AuditLog
+from app.models.academic import AcademicProfile, ProfileChangeRequest
 from app.services.audit_service import record_change
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -78,6 +81,15 @@ async def get_admin_stats(
     except Exception:
         total_chunks = 0
 
+    from app.models.teaching import CourseClass
+    from datetime import timedelta
+    today = datetime.now(timezone(timedelta(hours=7))).date()
+    active_classes = await db.scalar(select(func.count(CourseClass.id)).where(
+        CourseClass.starts_on <= today, CourseClass.ends_on >= today))
+    pending_reviews = await db.scalar(select(func.count(Course.id)).where(Course.status == CourseStatus.in_review))
+    pending_profiles = await db.scalar(select(func.count(ProfileChangeRequest.id)).where(ProfileChangeRequest.status == "pending"))
+    from app.models.support import SupportTicket
+    open_tickets = await db.scalar(select(func.count(SupportTicket.id)).where(SupportTicket.resolved_at.is_(None)))
     demo_stats = {}
     if settings.demo_checkout_enabled:
         count, amount = (await db.execute(
@@ -89,6 +101,7 @@ async def get_admin_stats(
     return {
         "success": True,
         "data": {
+            "openTickets": open_tickets, "activeClasses": active_classes, "pendingReviews": pending_reviews, "pendingProfiles": pending_profiles,
             "totalUsers": total_users,
             "totalStudents": total_students,
             "totalInstructors": total_instructors,
@@ -226,6 +239,8 @@ async def get_ai_monitoring(
 async def list_users(
     role: str | None = None,
     search: str | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
@@ -238,7 +253,8 @@ async def list_users(
     if search:
         stmt = stmt.where(User.name.ilike(f"%{search}%") | User.email.ilike(f"%{search}%"))
 
-    result = await db.execute(stmt)
+    total = await db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
+    result = await db.execute(stmt.order_by(User.id.desc()).offset(offset).limit(limit))
     users = result.scalars().all()
 
     formatted_users = [
@@ -257,31 +273,50 @@ async def list_users(
     return {
         "success": True,
         "data": formatted_users,
-        "total": len(formatted_users),
+        "total": total,
     }
+
+
+class AccountDecision(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AccountStatusDecision(AccountDecision):
+    active: bool
+
+
+async def lock_account_decision(db: AsyncSession, actor_id: int, target_id: int) -> User:
+    if actor_id == target_id:
+        raise HTTPException(400, "Không thể tự đổi vai trò hoặc trạng thái tài khoản.")
+    rows = (await db.scalars(select(User).where(User.id.in_((actor_id, target_id)))
+                             .order_by(User.id).with_for_update()
+                             .execution_options(populate_existing=True))).all()
+    users = {user.id: user for user in rows}
+    actor = users.get(actor_id)
+    if not actor or not actor.is_active or actor.role != UserRole.admin:
+        raise HTTPException(403, "Quyền quản trị đã thay đổi.")
+    if target_id not in users:
+        raise HTTPException(404, "Người dùng không tồn tại.")
+    return users[target_id]
 
 
 @router.patch("/users/{user_id}/status")
 async def toggle_user_status(
     user_id: int,
+    payload: AccountStatusDecision,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     """Bật/Tắt trạng thái hoạt động (Khóa / Mở khóa) của tài khoản. Chỉ Admin."""
-    result = await db.execute(select(User).where(User.id == user_id).with_for_update())
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại")
-
-    # Ngăn admin tự khóa tài khoản mình
-    if user.id == current_user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể khóa tài khoản của chính mình")
-
+    user = await lock_account_decision(db, current_user.id, user_id)
     previous = user.is_active
-    user.is_active = not previous
-    if not user.is_active:
-        user.token_version += 1
-    record_change(db, current_user.id, "account.status", "user", user.id, previous=previous, current=user.is_active)
+    if previous != payload.active:
+        user.is_active = payload.active
+        if not user.is_active:
+            user.token_version += 1
+        record_change(db, current_user.id, "account.status", "user", user.id,
+                      previous=previous, current=user.is_active, reason=payload.reason)
     await db.commit()
     await db.refresh(user)
 
@@ -298,24 +333,26 @@ async def toggle_user_status(
 @router.patch("/users/{user_id}/role")
 async def change_user_role(
     user_id: int,
+    payload: AccountDecision,
     new_role: str = Query(..., pattern="^(student|instructor|admin)$"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     """Cập nhật phân quyền người dùng. Chỉ Admin."""
-    result = await db.execute(select(User).where(User.id == user_id).with_for_update())
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại")
-
-    # Ngăn admin tự thay đổi vai trò của mình
-    if user.id == current_user.id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Không thể thay đổi vai trò của chính mình")
-
+    user = await lock_account_decision(db, current_user.id, user_id)
     if user.role.value != new_role:
-        record_change(db, current_user.id, "account.role", "user", user.id, previous=user.role.value, current=new_role)
+        record_change(db, current_user.id, "account.role", "user", user.id, previous=user.role.value, current=new_role, reason=payload.reason)
         user.role = UserRole(new_role)
         user.token_version += 1
+        profile = await db.get(AcademicProfile, user.id)
+        if profile:
+            profile.verified_at = None
+            profile.institutional_code = None
+            profile.is_public = False
+        await db.execute(update(ProfileChangeRequest).where(
+            ProfileChangeRequest.user_id == user.id, ProfileChangeRequest.status == "pending"
+        ).values(status="rejected", reviewer_id=current_user.id, reviewed_at=datetime.now(timezone.utc),
+                 review_note="Vai trò tài khoản đã thay đổi. Vui lòng gửi lại yêu cầu theo hồ sơ mới."))
     await db.commit()
     await db.refresh(user)
 

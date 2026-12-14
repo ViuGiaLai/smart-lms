@@ -7,11 +7,12 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.mailer import send_password_reset_email
+from app.core.mailer import send_email_change_verification, send_password_reset_email
 from app.core.security import (
     hash_password,
     verify_password,
@@ -25,18 +26,23 @@ from app.core.rate_limit import (
     register_rate_limiter,
     refresh_rate_limiter,
     forgot_rate_limiter,
+    SlidingWindowRateLimiter,
 )
 from typing import Any
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from app.models.user import User, UserRole
+from app.models.teaching import EmailChange
 from app.models.password_reset import PasswordResetToken
 from app.models.learning_event import LearningEvent
 from app.schemas.user import UserCreate, UserResponse, Token, LoginRequest
 from app.core.security import decode_token
 from app.services.audit_service import record_change
 from app.api.v1.notifications import notify
+from app.api.v1.academic import AcademicFields, populate_profile, update_academic_profile
 
 router = APIRouter(prefix="/auth")
+email_change_limiter = SlidingWindowRateLimiter(lambda: settings.LOGIN_RATE_LIMIT_PER_MINUTE)
+email_confirm_limiter = SlidingWindowRateLimiter(lambda: settings.FORGOT_RATE_LIMIT_PER_MINUTE)
 
 
 async def _record_login_event(db: AsyncSession, user: User) -> None:
@@ -422,10 +428,10 @@ async def reset_password(payload: ResetPasswordRequest, db: AsyncSession = Depen
 
 @router.get("/profile")
 @router.get("/me")
-async def get_profile(current_user: User = Depends(get_current_active_user)):
+async def get_profile(current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
     """Return the currently authenticated user's profile."""
     user_dict = {**_format_user_dict(current_user), "profile": current_user.profile_fields or {},
-                 "createdAt": current_user.created_at}
+                 "createdAt": current_user.created_at, **await populate_profile(db, current_user)}
     return {
         "success": True,
         "data": user_dict,
@@ -436,35 +442,99 @@ async def get_profile(current_user: User = Depends(get_current_active_user)):
 class ProfilePatch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=120)
-    avatarUrl: HttpUrl | None = None
-    bio: str = Field("", max_length=500)
-    university: str = Field("", max_length=160)
-    field: str = Field("", max_length=160)
+    bio: str = Field("", max_length=1000)
+    learning_goal: str = Field("", max_length=500)
+    academic: AcademicFields | None = None
+    specialization_ids: list[int] | None = Field(default=None, max_length=20)
+    is_public: bool | None = None
 
 
 @router.patch("/profile")
 async def update_profile(payload: ProfilePatch, current_user: User = Depends(get_current_active_user),
                          db: AsyncSession = Depends(get_db)):
-    avatar = payload.avatarUrl
-    if avatar and (avatar.scheme != "https" or avatar.username or avatar.password or len(str(avatar)) > 512):
-        raise HTTPException(422, "Địa chỉ ảnh phải dùng HTTPS và không chứa thông tin đăng nhập.")
-    if current_user.role == UserRole.admin and (payload.university or payload.field):
-        raise HTTPException(422, "Thông tin đào tạo chỉ dùng cho học viên và giảng viên.")
+    await db.refresh(current_user, with_for_update=True)
+    if "learning_goal" in payload.model_fields_set and current_user.role != UserRole.student:
+        raise HTTPException(422, "Mục tiêu học tập chỉ dùng cho học viên.")
+    await update_academic_profile(db, current_user, payload.academic, payload.specialization_ids, payload.is_public)
     current_user.name = payload.name
-    if "avatarUrl" in payload.model_fields_set:
-        current_user.avatar_url = str(avatar) if avatar else None
     current_user.profile_fields = {
         **(current_user.profile_fields or {}),
-        **payload.model_dump(exclude_unset=True, exclude={"name", "avatarUrl"}),
+        **payload.model_dump(exclude_unset=True, include={"bio", "learning_goal"}),
     }
     await db.flush()
-    return await get_profile(current_user)
+    return await get_profile(current_user, db)
 
 
 class PasswordChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     currentPassword: str = Field(min_length=1, max_length=128)
     newPassword: str = Field(min_length=8, max_length=72)
+
+
+class EmailChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+    currentPassword: str = Field(min_length=1, max_length=128)
+
+
+class EmailChangeConfirmation(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+@router.post("/email-change", dependencies=[Depends(email_change_limiter)])
+async def request_email_change(payload: EmailChangeRequest, user: User = Depends(get_current_active_user),
+                               db: AsyncSession = Depends(get_db)):
+    await db.refresh(user, with_for_update=True)
+    if not verify_password(payload.currentPassword, user.hashed_password):
+        raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+    new_email = payload.email.lower()
+    if len(new_email) > 255 or new_email == user.email.lower():
+        raise HTTPException(422, "Nhập địa chỉ email mới hợp lệ.")
+    if await db.scalar(select(User.id).where(User.email == new_email)):
+        raise HTTPException(409, "Không thể sử dụng địa chỉ email này.")
+    raw_token = secrets.token_urlsafe(32)
+    digest = _hash_reset_token(raw_token)
+    entry = await db.get(EmailChange, user.id)
+    if entry is None:
+        entry = EmailChange(user_id=user.id)
+        db.add(entry)
+    entry.new_email = new_email
+    entry.token_hash = digest
+    entry.token_version = user.token_version
+    entry.expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+    await db.commit()
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email#{raw_token}"
+    if not await send_email_change_verification(new_email, url):
+        await db.execute(delete(EmailChange).where(EmailChange.user_id == user.id, EmailChange.token_hash == digest))
+        await db.commit()
+        raise HTTPException(503, "Chưa gửi được thư xác minh. Vui lòng thử lại sau.")
+    return {"success": True}
+
+
+@router.post("/email-change/confirm", dependencies=[Depends(email_confirm_limiter)])
+async def confirm_email_change(payload: EmailChangeConfirmation, db: AsyncSession = Depends(get_db)):
+    digest = _hash_reset_token(payload.token)
+    user_id = await db.scalar(select(EmailChange.user_id).where(EmailChange.token_hash == digest))
+    user = await db.get(User, user_id, with_for_update=True) if user_id is not None else None
+    entry = await db.get(EmailChange, user_id) if user else None
+    now = datetime.now(timezone.utc)
+    if (not user or not user.is_active or not entry or entry.token_hash != digest
+            or entry.expires_at <= now or entry.token_version != user.token_version):
+        raise HTTPException(400, "Liên kết xác minh không hợp lệ hoặc đã hết hạn.")
+    user.email = entry.new_email
+    user.token_version += 1
+    await db.delete(entry)
+    await db.execute(update(PasswordResetToken).where(
+        PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None)
+    ).values(used_at=now))
+    record_change(db, user.id, "account.email_change", "user", user.id)
+    notify(db, user.id, "Địa chỉ email tài khoản đã được thay đổi", "/account/settings")
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(409, "Không thể sử dụng địa chỉ email này.") from exc
+    return {"success": True}
 
 
 @router.post("/change-password", dependencies=[Depends(login_rate_limiter)])

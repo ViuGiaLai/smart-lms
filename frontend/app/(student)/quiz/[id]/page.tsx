@@ -4,6 +4,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Award, Sparkles, BookOpen, AlertCircle, RefreshCw } from 'lucide-react';
+import { ActionFeedback, showResults } from '@/components/ui/workspace-action'
+import { confirmAction } from '@/components/ui/action-dialog'
 import { ErrorState } from '@/components/ui/empty-state';
 import { trackLearningEvent } from '@/lib/analytics';
 
@@ -51,6 +53,8 @@ export default function StudentQuizPage() {
   const [attempt, setAttempt] = useState<{ token: string; deadline: number | null } | null>(null);
   const [clock, setClock] = useState(0);
   const [starting, setStarting] = useState(false);
+  const [draftVersion, setDraftVersion] = useState(0);
+  const [syncing, setSyncing] = useState(false);
   const [attemptError, setAttemptError] = useState('');
 
   const [resolvedCourseId, setResolvedCourseId] = useState<string>(courseId);
@@ -96,7 +100,7 @@ export default function StudentQuizPage() {
         } catch {}
 
         // 2. Nếu chưa tìm thấy, tra cứu theo danh sách quiz của khóa học
-        if (!matched && courseId) {
+        if (!matched && !accessError && courseId) {
           const res = await fetch(`${apiUrl}/api/v1/courses/${courseId}/quizzes`, {
             headers: {
               'Content-Type': 'application/json',
@@ -114,6 +118,14 @@ export default function StudentQuizPage() {
         }
 
         if (matched && isMounted) {
+          if (matched.opens_at && Date.parse(matched.opens_at) > Date.now()) {
+            setErrorMessage('Bài kiểm tra chưa mở. Xem thời điểm mở đề trong lịch học.');
+            return;
+          }
+          if (matched.closes_at && Date.parse(matched.closes_at) <= Date.now()) {
+            setErrorMessage('Bài kiểm tra đã đóng.');
+            return;
+          }
           const mappedQuestions: QuestionItem[] = (matched.questions || []).map((q: any, idx: number) => ({
             id: q.id || idx + 1,
             question_number: idx + 1,
@@ -130,7 +142,7 @@ export default function StudentQuizPage() {
             id: matched.id,
             title: matched.title || `Đề kiểm tra trắc nghiệm #${quizIdParam}`,
             description: matched.description,
-            pass_score: matched.pass_score || 0.6,
+            pass_score: matched.pass_score ?? 0.6,
             lesson_id: matched.lesson_id ?? null,
             questions: mappedQuestions,
           });
@@ -178,9 +190,19 @@ export default function StudentQuizPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Không thể bắt đầu lượt làm bài.');
       const now = Date.now();
-      if (attempt?.token !== data.attempt_token) setAnswers({});
+      let restored = data.answers || {};
+      try {
+        const local = JSON.parse(sessionStorage.getItem('quiz-draft-' + data.attempt_token) || 'null');
+        if (local?.version === data.version || (local && local.version === undefined && data.version === 0)) {
+          const draft = local.answers ?? local;
+          restored = Object.fromEntries(questions.filter(q => q.options.some(opt => opt.key === draft?.[q.id]))
+            .map(q => [q.id, draft[q.id]]));
+        }
+      } catch { /* The server copy is available even when storage is disabled. */ }
+      setAnswers(restored);
+      setDraftVersion(data.version);
       setClock(now);
-      setStartedAt(now);
+      setStartedAt(Date.parse(data.started_at));
       setAttempt({ token: data.attempt_token, deadline: data.deadline ? Date.parse(data.deadline) : null });
     } catch (error) {
       setAttemptError(error instanceof Error ? error.message : 'Không thể bắt đầu lượt làm bài.');
@@ -205,13 +227,31 @@ export default function StudentQuizPage() {
     });
   }, [activeQuiz?.id, activeQuiz?.lesson_id, resolvedCourseId, courseId, attempt]);
 
-  const handleSelect = (questionId: number, optKey: string) => {
-    if (isSubmitted || submitting || remaining === 0) return;
-    setAnswers((prev) => ({ ...prev, [questionId]: optKey }));
+  const handleSelect = async (questionId: number, optKey: string) => {
+    if (!attempt || !activeQuiz || syncing || isSubmitted || submitting || remaining === 0) return;
+    const updated = { ...answers, [questionId]: optKey };
+    setAnswers(updated);
+    try {
+      sessionStorage.setItem('quiz-draft-' + attempt.token, JSON.stringify({version: draftVersion, answers: updated}));
+    } catch { /* Server saving works independently of browser storage. */ }
+    setSyncing(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/quizzes/${activeQuiz.id}/attempt/draft`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('accessToken') },
+        body: JSON.stringify({ answers: updated, attempt_token: attempt.token, version: draftVersion }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Không thể đồng bộ đáp án.');
+      setDraftVersion(data.version);
+      setAttemptError('');
+    } catch (err) {
+      setAttemptError(err instanceof Error ? err.message : 'Chưa đồng bộ được đáp án.');
+    } finally { setSyncing(false); }
   };
 
   const handleSubmit = async () => {
     if (!activeQuiz || !attempt || submitting || remaining === 0 || questions.length === 0) return;
+    if (!await confirmAction('Nộp bài kiểm tra? Bạn sẽ không thể sửa đáp án của lượt này.')) return;
     setSubmitting(true);
     setAttemptError('');
 
@@ -229,6 +269,7 @@ export default function StudentQuizPage() {
         },
         body: JSON.stringify({
           answers,
+          draft_version: draftVersion,
           attempt_token: attempt.token,
         }),
       });
@@ -258,6 +299,8 @@ export default function StudentQuizPage() {
         setCalculatedScore(scoreVal);
         setIsPassed(Boolean(subData.passed));
         setIsSubmitted(true);
+        requestAnimationFrame(() => showResults('quiz-result'));
+        try { sessionStorage.removeItem('quiz-draft-' + attempt.token); } catch { /* Storage unavailable. */ }
 
         const targetCourseId = resolvedCourseId || courseId;
         if (targetCourseId) {
@@ -306,10 +349,10 @@ export default function StudentQuizPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans flex flex-col">
+      <div className="min-h-screen bg-background font-sans flex flex-col">
         <div className="flex-1 flex flex-col items-center justify-center p-6 gap-3">
           <div className="w-8 h-8 border-3 border-brand-600 border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-medium text-stone-600">Đang tải bài kiểm tra…</p>
+          <p className="text-sm font-medium text-secondary-foreground">Đang tải bài kiểm tra…</p>
         </div>
       </div>
     );
@@ -317,13 +360,13 @@ export default function StudentQuizPage() {
 
   if (errorMessage || !activeQuiz || questions.length === 0) {
     return (
-      <div className="min-h-screen bg-stone-50 font-sans flex flex-col">
+      <div className="min-h-screen bg-background font-sans flex flex-col">
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-md mx-auto space-y-4">
-          <div className="w-12 h-12 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-300 flex items-center justify-center">
             <AlertCircle className="w-6 h-6" />
           </div>
-          <h2 className="text-base font-bold text-stone-900">Không tìm thấy bài trắc nghiệm</h2>
-          <p className="text-xs text-stone-500 leading-relaxed">
+          <h2 className="text-base font-bold text-foreground">Không tìm thấy bài trắc nghiệm</h2>
+          <p className="text-xs text-muted-foreground leading-relaxed">
             {errorMessage || 'Chưa có bộ câu hỏi ôn tập cho bài học này trong hệ thống.'}
           </p>
           <div className="pt-2 flex items-center gap-3">
@@ -340,13 +383,13 @@ export default function StudentQuizPage() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-28 md:pb-12 font-sans">
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+    <div className="min-h-screen bg-background pb-28 md:pb-12 font-sans">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {/* Navigation */}
         <div className="flex items-center justify-between">
           <button
             onClick={handleGoBack}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-600 hover:text-brand-800 bg-white hover:bg-brand-50 border border-stone-200 px-3.5 py-2 rounded-lg shadow-2xs transition"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-600 dark:text-brand-300 hover:text-brand-800 dark:hover:text-brand-300 bg-card hover:bg-brand-50 dark:hover:bg-brand-950/60 border border-border px-3.5 py-2 rounded-lg shadow-2xs transition"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Quay lại bài giảng</span>
@@ -354,7 +397,7 @@ export default function StudentQuizPage() {
 
           <Link
             href={resolvedCourseId || courseId ? `/courses/${resolvedCourseId || courseId}` : '/courses'}
-            className="text-xs text-stone-500 hover:text-stone-800 font-medium transition"
+            className="text-xs text-muted-foreground hover:text-foreground font-medium transition"
           >
             Về tổng quan khóa học
           </Link>
@@ -375,29 +418,38 @@ export default function StudentQuizPage() {
         </div>
 
         {/* Questions List */}
-        {attemptError && <ErrorState message={attemptError} />}
+        {attemptError && <ActionFeedback error message={attemptError} />}
         {!isSubmitted && (!attempt || remaining === 0) ? (
           <div className="rounded-xl border border-border bg-card p-5">
             <p className="mb-4 text-sm text-muted-foreground">
-              {remaining === 0 ? 'Lượt làm bài đã hết thời gian.' : `${questions.length} câu hỏi. Thời gian bắt đầu khi bạn mở lượt làm bài.`}
+              {!questions.length ? 'Đề chưa có câu hỏi. Vui lòng liên hệ giảng viên.' : remaining === 0 ? 'Lượt làm bài đã hết thời gian.' : `${questions.length} câu hỏi. Thời gian bắt đầu khi bạn mở lượt làm bài.`}
             </p>
-            <button type="button" onClick={() => void beginAttempt()} disabled={starting} className="rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-60">
+            <button type="button" onClick={() => void beginAttempt()} disabled={starting || !questions.length} className="rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-60">
               {starting ? 'Đang mở bài…' : remaining === 0 ? 'Bắt đầu lượt mới' : 'Bắt đầu làm bài'}
             </button>
           </div>
         ) : !isSubmitted ? (
-          <div className="space-y-4">
-            {remaining !== null && <p className="sticky top-16 z-10 rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold tabular-nums" role="timer">Thời gian còn lại {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</p>}
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_260px]">
+            <aside className="sticky top-16 z-10 space-y-3 rounded-xl border bg-card p-4 shadow-sm xl:order-last xl:top-20">
+            {remaining !== null && <p className="text-accent-foreground text-sm font-semibold tabular-nums" role="timer">Thời gian còn lại {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}</p>}
+              <p className="text-xs font-semibold text-muted-foreground">Đã trả lời {Object.keys(answers).length} / {questions.length} câu</p>
+              <nav aria-label="Chuyển đến câu hỏi" className="flex max-h-48 gap-1.5 overflow-auto xl:flex-wrap">
+                {questions.map(q => <a href={'#question-'+q.id} key={q.id} aria-label={'Câu '+q.question_number}
+                  className={'grid h-9 w-9 shrink-0 place-items-center rounded-lg font-semibold '+(answers[q.id] ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-accent')}>{q.question_number}</a>)}
+              </nav>
+            </aside>
+            <div className="min-w-0 space-y-4">
             {questions.map((q) => (
               <div
                 key={q.id}
-                className="bg-white rounded-lg p-5 border border-stone-200 shadow-2xs space-y-3"
+                id={'question-'+q.id}
+                className="scroll-mt-64 xl:scroll-mt-24 bg-card rounded-xl p-5 border border-border shadow-2xs space-y-3"
               >
                 <div className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                  <span className="w-6 h-6 rounded-lg bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     {q.question_number}
                   </span>
-                  <p className="text-xs sm:text-sm font-bold text-stone-800 leading-snug">
+                  <p className="text-xs sm:text-sm font-bold text-foreground leading-snug">
                     {q.question_text}
                   </p>
                 </div>
@@ -409,18 +461,19 @@ export default function StudentQuizPage() {
                       <button
                         key={opt.key}
                         onClick={() => handleSelect(q.id, opt.key)}
+                        disabled={syncing || submitting}
                         aria-pressed={isSelected}
                         className={`w-full text-left p-3 rounded-lg border text-xs transition flex items-center gap-3 ${
                           isSelected
-                            ? 'bg-brand-50/80 border-brand-600 text-brand-900 font-bold ring-2 ring-brand-500/20'
-                            : 'bg-white border-stone-200 hover:border-stone-300 text-stone-700'
+                            ? 'bg-brand-50/80 dark:bg-brand-950/60 border-brand-600 text-brand-900 dark:text-brand-300 font-bold ring-2 ring-brand-500/20'
+                            : 'bg-card border-border hover:border-border text-secondary-foreground'
                         }`}
                       >
                         <span
-                          className={`w-5 h-5 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                          className={`w-5 h-5 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 ${
                             isSelected
                               ? 'bg-brand-600 border-brand-600 text-white'
-                              : 'border-stone-300 text-stone-500'
+                              : 'border-border text-muted-foreground'
                           }`}
                         >
                           {opt.key}
@@ -433,39 +486,47 @@ export default function StudentQuizPage() {
               </div>
             ))}
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
+              {Object.keys(answers).length < questions.length && <a className="text-sm text-primary underline" href={'#question-' + questions.find(q => !answers[q.id])?.id}>Đến câu chưa trả lời</a>}
               <button
                 onClick={handleSubmit}
-                disabled={submitting || Object.keys(answers).length < questions.length}
+                disabled={syncing || submitting || Object.keys(answers).length < questions.length}
                 className="rounded-md bg-primary px-8 py-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
               >
                 {submitting ? 'Đang chấm điểm trên máy chủ...' : `Nộp bài & Chấm điểm (${Object.keys(answers).length}/${questions.length} câu)`}
               </button>
             </div>
           </div>
+            </div>
         ) : (
           /* Results View with AI Explanations */
-          <div className="space-y-6">
-            <div className="bg-white rounded-lg p-6 border border-stone-200 shadow-md text-center space-y-3">
-              <div className="w-14 h-14 rounded-lg bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center shadow-inner">
+          <div tabIndex={-1} id="quiz-result" className="space-y-6">
+            <div className="bg-card rounded-lg p-6 border border-border shadow-md text-center space-y-3">
+              <div className="w-14 h-14 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-300 mx-auto flex items-center justify-center shadow-inner">
                 <Award className="w-8 h-8" />
               </div>
-              <h2 className="text-xl font-bold text-stone-900">Kết quả Kiểm tra của bạn</h2>
-              <div className="text-3xl font-bold text-brand-600">
+              <h2 className="text-xl font-bold text-foreground">Kết quả Kiểm tra của bạn</h2>
+              <div className="text-3xl font-bold text-brand-600 dark:text-brand-300">
                 {calculatedScore} / {questions.length}
               </div>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-muted-foreground">
                 {isPassed
-                  ? '🎉 Xuất sắc! Bạn đã vượt qua bài kiểm tra và được ghi nhận tiến độ vào PostgreSQL.'
-                  : '👍 Bạn đã hoàn thành bài kiểm tra. Hãy xem lại giải thích chi tiết bên dưới để ôn tập lại nhé!'}
+                  ? 'Bạn đã đạt yêu cầu. Hệ thống đã lưu kết quả.'
+                  : 'Bạn chưa đạt yêu cầu. Hãy xem lại các câu cần ôn tập.'}
               </p>
               <div className="pt-2 flex justify-center gap-3">
                 <button
                   onClick={() => {
                     setIsSubmitted(false);
+                    setAttempt(null);
+                    setAttemptError('');
+                    setDraftVersion(0);
                     setAnswers({});
+                    setCorrectAnswers({});
+                    setExplanations({});
+                    window.scrollTo({ top: 0 });
                   }}
-                  className="px-5 py-2 rounded-lg border border-stone-200 text-xs font-bold text-stone-700 hover:bg-stone-50"
+                  className="px-5 py-2 rounded-lg border border-border text-xs font-bold text-secondary-foreground hover:bg-background"
                 >
                   Làm lại bài thi
                 </button>
@@ -473,14 +534,14 @@ export default function StudentQuizPage() {
                   onClick={handleGoBack}
                   className="px-5 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-md shadow-brand-100"
                 >
-                  Tiếp tục xem video bài giảng
+                  Quay lại bài học
                 </button>
               </div>
             </div>
 
             {/* Explanations */}
             <div className="space-y-4">
-              <h3 className="text-xs font-bold text-stone-700 uppercase tracking-wider">
+              <h3 className="text-xs font-bold text-secondary-foreground uppercase tracking-wider">
                 Giải thích đáp án chi tiết từ AI Tutor
               </h3>
               {questions.map((q) => {
@@ -488,41 +549,41 @@ export default function StudentQuizPage() {
                 return (
                   <div
                     key={q.id}
-                    className={`bg-white rounded-lg p-5 border shadow-2xs space-y-3 ${
-                      isCorrect ? 'border-emerald-200' : 'border-red-200'
+                    className={`bg-card rounded-lg p-5 border shadow-2xs space-y-3 ${
+                      isCorrect ? 'border-emerald-200 dark:border-emerald-800' : 'border-red-200 dark:border-red-800'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <p className="text-xs sm:text-sm font-bold text-stone-900">
+                      <p className="text-xs sm:text-sm font-bold text-foreground">
                         Câu {q.question_number}: {q.question_text}
                       </p>
                       <span
-                        className={`text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                        className={`text-xs font-bold px-2 py-0.5 rounded-md shrink-0 ${
                           isCorrect
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-red-50 text-red-700 border border-red-200'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                            : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800'
                         }`}
                       >
                         {isCorrect ? 'Đúng' : 'Chưa đúng'}
                       </span>
                     </div>
 
-                    <div className="text-xs space-y-1 text-stone-600 pl-4 border-l-2 border-stone-200">
+                    <div className="text-xs space-y-1 text-secondary-foreground pl-4 border-l-2 border-border">
                       <p>
                         Đáp án của bạn:{' '}
                         <span className="font-bold">{answers[q.id] || 'Chưa chọn'}</span>
                       </p>
                       <p>
                         Đáp án chính xác:{' '}
-                        <span className="font-bold text-emerald-600">{correctAnswers[q.id] || '—'}</span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-300">{correctAnswers[q.id] || '—'}</span>
                       </p>
                     </div>
 
-                    <div className="p-3.5 rounded-lg bg-stone-50 border border-stone-200 text-xs text-stone-700 space-y-1">
-                      <p className="font-bold text-brand-700 flex items-center gap-1.5">
+                    <div className="p-3.5 rounded-lg bg-background border border-border text-xs text-secondary-foreground space-y-1">
+                      <p className="font-bold text-brand-700 dark:text-brand-300 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-amber-500" /> Giải thích sư phạm:
                       </p>
-                      <p className="leading-relaxed text-stone-600">{explanations[q.id] || q.explanation}</p>
+                      <p className="leading-relaxed text-secondary-foreground">{explanations[q.id] || q.explanation}</p>
                     </div>
                   </div>
                 );

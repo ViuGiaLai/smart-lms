@@ -221,11 +221,14 @@ def test_review_checkout_learning_and_quiz(monkeypatch, tmp_path):
 
         profile_path = f"{api}/auth/profile"
         assert client.patch(profile_path, headers=student, json={"name": "Học viên QA", "role": "admin"}).status_code == 422
-        profile = parse(client.patch(profile_path, headers=student, json={
+        assert client.patch(profile_path, headers=student, json={
             "name": "Sinh viên cập nhật", "field": "CNTT", "avatarUrl": "https://example.org/avatar.png",
+        }).status_code == 422
+        profile = parse(client.patch(profile_path, headers=student, json={
+            "name": "Sinh viên cập nhật", "learning_goal": "Hoàn thành khóa CNTT",
         }))["data"]
-        assert profile["role"] == "student" and profile["profile"]["field"] == "CNTT"
-        assert parse(client.get(profile_path, headers=student))["data"]["avatarUrl"] == "https://example.org/avatar.png"
+        assert profile["role"] == "student" and profile["profile"]["learning_goal"] == "Hoàn thành khóa CNTT"
+        assert parse(client.get(profile_path, headers=student))["data"]["name"] == "Sinh viên cập nhật"
         inbox = f"{api}/notifications"
         entries = parse(client.get(inbox, headers=student))["data"]
         assert any("Đã có điểm" in row["title"] for row in entries)

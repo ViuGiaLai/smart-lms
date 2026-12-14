@@ -1,4 +1,7 @@
 from app.models.user import User
+from app.models.learning_bank import BankQuestion, BankQuestionVersion, LibraryAsset, LibraryVersion
+from app.models.academic import AcademicCatalogItem, AcademicProfile, AcademicProfileTopic, ProfileChangeRequest, UserAvatarObject
+from app.models.teaching import CourseClass, ClassMembership, EmailChange
 from app.models.notification import Notification
 from app.models.course import Course, CourseStatus
 from app.models.course_section import CourseSection

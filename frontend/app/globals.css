@@ -2,58 +2,61 @@
 @tailwind components;
 @tailwind utilities;
 
-/*
- * SmartTutor LMS — hệ thống thiết kế "giấy học thuật"
- * Nền giấy ấm, mực xanh rêu đậm, một sắc nhấn đất nung.
- * Đường kẻ mảnh, bán kính nhỏ, không đổ bóng mờ, không gradient hào quang.
- */
 @layer base {
   :root {
-    --background: 42 33% 96%;
-    --foreground: 40 12% 12%;
-    --card: 44 40% 99%;
-    --card-foreground: 40 12% 12%;
-    --popover: 44 40% 99%;
-    --popover-foreground: 40 12% 12%;
-    --primary: 153 29% 21%;
-    --primary-foreground: 42 33% 97%;
-    --secondary: 40 20% 91%;
-    --secondary-foreground: 40 12% 18%;
-    --muted: 40 20% 92%;
-    --muted-foreground: 38 9% 40%;
-    --accent: 35 45% 90%;
-    --accent-foreground: 30 20% 20%;
-    --destructive: 4 62% 42%;
-    --destructive-foreground: 42 33% 97%;
-    --border: 38 20% 84%;
-    --input: 38 20% 84%;
-    --ring: 153 29% 21%;
-    --radius: 0.375rem;
+    color-scheme: light;
+    --background: 210 40% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --popover: var(--card);
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --primary: 221 83% 53%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 215 25% 27%;
+    --muted: var(--secondary);
+    --muted-foreground: 215 17% 43%;
+    --accent: 214 100% 97%;
+    --accent-foreground: 224 76% 48%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%;
+    --input: 213 27% 84%;
+    --ring: 217 91% 60%;
+    --radius: 10px;
   }
-
   .dark {
-    --background: 40 10% 9%;
-    --foreground: 42 25% 92%;
-    --card: 40 9% 12%;
-    --card-foreground: 42 25% 92%;
-    --popover: 40 9% 12%;
-    --popover-foreground: 42 25% 92%;
-    --primary: 148 24% 62%;
-    --primary-foreground: 40 12% 10%;
-    --secondary: 40 8% 18%;
-    --secondary-foreground: 42 25% 92%;
-    --muted: 40 8% 17%;
-    --muted-foreground: 40 10% 65%;
-    --accent: 35 22% 20%;
-    --accent-foreground: 42 25% 92%;
-    --destructive: 4 55% 45%;
-    --destructive-foreground: 42 33% 97%;
-    --border: 40 8% 22%;
-    --input: 40 8% 22%;
-    --ring: 148 24% 62%;
+    color-scheme: dark;
+    --background: 224 48% 7%;
+    --foreground: 210 40% 97%;
+    --card: 222 40% 12%;
+    --primary: 217 91% 65%;
+    --primary-foreground: 222 47% 7%;
+    --secondary: 217 32% 18%;
+    --secondary-foreground: 213 30% 86%;
+    --muted-foreground: 215 21% 71%;
+    --accent: 220 50% 21%;
+    --accent-foreground: 213 97% 79%;
+    --border: 217 30% 23%;
+    --input: 215 25% 34%;
   }
+  input, select, textarea { min-width: 0; max-width: 100%; accent-color: hsl(var(--primary)); }
+  select, textarea, input:not([type="checkbox"],[type="radio"],[type="range"]) {
+    @apply rounded-md bg-card text-sm;
+  }
+  :is(input,select,textarea):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+  h1,h2,h3 { text-wrap: balance; letter-spacing: -.025em; }
+  h1 { font-weight: 700; }
+  table { font-variant-numeric: tabular-nums; }
+  thead { @apply bg-muted/70 text-muted-foreground; }
+  th { @apply text-xs font-semibold; }
+  tbody tr { @apply transition-colors hover:bg-accent/50; }
+  td { height: 46px; }
+  th, td { padding: .5rem .75rem; }
+  main { min-width: 0; overflow-wrap: anywhere; }
+  :is(section,header,main,div[tabindex="-1"])[id] { scroll-margin-top: 5rem; }
 }
-
 @layer base {
   * {
     @apply border-border;
@@ -63,17 +66,11 @@
     scroll-behavior: smooth;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-sm text-foreground;
     font-feature-settings: 'kern' 1, 'liga' 1;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-  }
-  /* Tiêu đề trang dùng chân serif để tạo nhịp biên tập, không dùng cho mọi thẻ. */
-  h1 {
-    font-family: var(--font-serif), Georgia, 'Times New Roman', serif;
-    font-weight: 600;
-    letter-spacing: -0.015em;
   }
   ::selection {
     background: hsl(var(--primary) / 0.16);
@@ -98,83 +95,27 @@
 }
 
 @layer components {
-  /* Nhãn nhỏ phía trên tiêu đề: chữ in hoa, giãn chữ, màu mực nhạt. */
-  .kicker {
-    @apply text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground;
+  .workspace table { @apply text-[13px] leading-5; }
+  .kicker { @apply text-xs font-semibold text-accent-foreground; }
+  .rule { @apply border-t border-border; }
+  .hero-surface {
+    background: radial-gradient(ellipse 55% 80% at 90% 45%, rgb(139 92 246 / .13), transparent),
+                linear-gradient(115deg, hsl(var(--card)), hsl(var(--accent)));
   }
-  /* Đường kẻ ngăn khu vực, thay cho các khối đổ bóng. */
-  .rule {
-    @apply border-t border-border;
-  }
-  /* Nền giấy có vân nhẹ cho các khối lớn (hero, chứng chỉ). */
   .paper-grid {
-    background-image:
-      linear-gradient(to right, hsl(var(--border) / 0.5) 1px, transparent 1px),
-      linear-gradient(to bottom, hsl(var(--border) / 0.35) 1px, transparent 1px);
-    background-size: 64px 64px;
+    background-image: radial-gradient(hsl(var(--ring)/.18) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  .workspace :where(section,div,article).bg-card.border.rounded-xl {
+    box-shadow: 0 2px 5px rgb(15 23 42 / .035);
+  }
+  @media (max-width: 767px) {
+    :where(div,section,article,main):has(> table) { max-width: 100%; overflow-x: auto; }
+    table { min-width: 32rem; }
+
   }
 }
-
 @layer utilities {
-  /*
-   * Lớp tương thích cho những màn hình được xây từ bộ màu cũ.
-   * Màu thương hiệu không được gắn theo từng màn hình: xanh rêu là thao tác
-   * chính, sắc đất là điểm nhấn. Các selector này giữ phần giao diện cũ đồng
-   * nhất trong khi lần lượt chuyển từng thành phần sang token ngữ nghĩa.
-   */
-  .bg-indigo-50, .bg-violet-50, .bg-purple-50 {
-    background-color: hsl(var(--accent)) !important;
-  }
-  .bg-indigo-100, .bg-violet-100, .bg-purple-100 {
-    background-color: hsl(var(--secondary)) !important;
-  }
-  .bg-indigo-600, .bg-violet-600, .bg-purple-600,
-  .bg-indigo-700, .bg-violet-700, .bg-purple-700 {
-    background-color: hsl(var(--primary)) !important;
-  }
-  .text-indigo-600, .text-indigo-700, .text-indigo-900, .text-indigo-950,
-  .text-violet-600, .text-violet-700, .text-violet-900,
-  .text-purple-600, .text-purple-700 {
-    color: hsl(var(--primary)) !important;
-  }
-  .border-indigo-100, .border-indigo-200, .border-indigo-300, .border-indigo-400,
-  .border-violet-100, .border-violet-200, .border-violet-300, .border-violet-400,
-  .border-purple-100, .border-purple-200, .border-purple-300, .border-purple-400 {
-    border-color: hsl(var(--border)) !important;
-  }
-  .hover\:bg-indigo-50:hover, .hover\:bg-violet-50:hover, .hover\:bg-purple-50:hover {
-    background-color: hsl(var(--accent)) !important;
-  }
-  .hover\:border-indigo-400:hover, .hover\:border-violet-400:hover, .hover\:border-purple-400:hover {
-    border-color: hsl(var(--primary)) !important;
-  }
-  .hover\:text-indigo-600:hover, .hover\:text-violet-600:hover, .hover\:text-purple-600:hover {
-    color: hsl(var(--primary)) !important;
-  }
-  .focus\:ring-indigo-500:focus, .focus\:border-indigo-500:focus {
-    --tw-ring-color: hsl(var(--ring)) !important;
-    border-color: hsl(var(--ring)) !important;
-  }
-  /* Slate là màu xanh xám còn sót lại từ giao diện cũ; quy về màu chữ/nền chung. */
-  .text-slate-900, .text-slate-800, .text-slate-700, .text-slate-600 {
-    color: hsl(var(--foreground)) !important;
-  }
-  .text-slate-500, .text-slate-400 {
-    color: hsl(var(--muted-foreground)) !important;
-  }
-  .bg-slate-50, .bg-slate-50\/40, .bg-slate-50\/80 {
-    background-color: hsl(var(--muted)) !important;
-  }
-  .bg-slate-100 {
-    background-color: hsl(var(--secondary)) !important;
-  }
-  .border-slate-100, .border-slate-200, .border-slate-300 {
-    border-color: hsl(var(--border)) !important;
-  }
-  /* Giao diện hiện hành chủ đích không sử dụng dải màu neon. */
-  .bg-gradient-to-r {
-    background-image: none !important;
-  }
   .scrollbar-slim {
     scrollbar-width: thin;
     scrollbar-color: hsl(var(--muted-foreground) / 0.35) transparent;
@@ -196,9 +137,8 @@
   .pb-safe {
     padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
   }
-  /* Khung ảnh bìa: viền mảnh, không bo tròn quá mức. */
   .cover-frame {
-    @apply overflow-hidden rounded-md border border-border bg-muted;
+    @apply overflow-hidden rounded-xl border border-border bg-muted;
   }
 }
 
@@ -217,4 +157,9 @@
     border: 0;
     box-shadow: none;
   }
+}
+
+/* Keep fields readable without triggering mobile browser zoom. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"],[type="radio"],[type="range"]), select, textarea { font-size: 1rem; }
 }

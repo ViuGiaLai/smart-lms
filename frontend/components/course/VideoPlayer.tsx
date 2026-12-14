@@ -13,7 +13,7 @@ interface VideoPlayerProps {
    * lần bấm để hai mốc trùng giây vẫn kích hoạt tua lại.
    */
   seekRequest?: { seconds: number; token: number };
-  onProgress?: (progressPercent: number) => void;
+  onProgress?: (progressPercent: number, position: number) => void;
   onEnded?: () => void;
   /** Bắt đầu phát video (dùng cho phân tích học tập, không ảnh hưởng phát). */
   onPlay?: () => void;
@@ -89,12 +89,12 @@ export default function VideoPlayer({
     const { currentTime, duration } = videoRef.current;
     if (duration > 0) {
       const percent = Math.min(100, Math.round((currentTime / duration) * 100));
-      onProgress(percent);
+      onProgress(percent, currentTime);
     }
   };
 
   return (
-    <div className="relative w-full aspect-video bg-stone-950 rounded-lg overflow-hidden shadow-2xl border border-stone-800 group">
+    <div className="relative w-full aspect-video bg-slate-950 rounded-lg overflow-hidden shadow-2xl border border-slate-800 group">
       {youtubeId ? (
         // Trường hợp 1: Video YouTube
         <div className="w-full h-full relative">
@@ -131,13 +131,13 @@ export default function VideoPlayer({
         />
       ) : (
         // Trường hợp 3: Chưa có video bài giảng
-        <div className="w-full h-full flex flex-col items-center justify-center text-stone-500 space-y-3 p-6 text-center bg-stone-950">
-          <div className="w-16 h-16 rounded-lg bg-stone-800/80 border border-stone-700/80 flex items-center justify-center text-stone-400 shadow-inner">
+        <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground space-y-3 p-6 text-center bg-slate-950">
+          <div className="w-16 h-16 rounded-lg bg-slate-800/80 border border-slate-700/80 flex items-center justify-center text-muted-foreground shadow-inner">
             <VideoIcon className="w-8 h-8 text-brand-400" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-stone-300">Bài giảng đang được chuẩn bị hoặc dùng Slide</p>
-            <p className="text-xs text-stone-500 mt-1">Giảng viên có thể dán liên kết video YouTube hoặc tải lên học liệu ở mục quản lý</p>
+            <p className="text-sm font-semibold text-slate-300">Bài giảng đang được chuẩn bị hoặc dùng Slide</p>
+            <p className="text-xs text-muted-foreground mt-1">Giảng viên có thể dán liên kết video YouTube hoặc tải lên học liệu ở mục quản lý</p>
           </div>
         </div>
       )}

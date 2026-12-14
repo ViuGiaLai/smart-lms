@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import datetime, timezone
 from typing import Any
@@ -11,16 +13,19 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.core.cache import cache_get_json, cache_set_json, invalidate_course_caches
 from app.core.database import get_db
 from app.core.security import get_current_active_user, get_optional_user, require_instructor
+from app.models.academic import AcademicProfile
 from app.models.course import Course, CourseStatus
 from app.models.enrollment import Enrollment
 from app.models.category import LearningCategory
 from app.models.education_level import EducationLevel
+from app.models.lesson import Lesson
 from app.models.quiz import Quiz
 from app.models.review import CourseReview
 from app.models.user import User, UserRole
 from app.schemas.course import CourseCreate, CourseUpdate, CourseResponse
 from app.services.course_service import CourseService, slugify
 from app.api.v1.curriculum import curriculum_sections
+from app.api.v1.quiz import quiz_is_open
 from app.services.enrollment_service import (
     ensure_enrollment,
     enrolled_course_ids,
@@ -133,6 +138,7 @@ def _format_course_dict(
         "instructor": {
             "id": str(course.instructor_id),
             "fullName": course.instructor.name if course.instructor else "Chưa cập nhật",
+            "avatarUrl": course.instructor.avatar_url if course.instructor and course.instructor.is_active else None,
         },
         "category": {
             "id": cat_rel.id if cat_rel else course.category_id,
@@ -145,6 +151,16 @@ def _format_course_dict(
         "isEnrolled": is_enrolled or student_progress is not None,
         "progress": student_progress if student_progress is not None else 0,
     }
+
+
+def _matches_keyword(keyword: str):
+    return or_(
+        Course.title.icontains(keyword, autoescape=True),
+        Course.description.icontains(keyword, autoescape=True),
+        Course.instructor.has(User.name.icontains(keyword, autoescape=True)),
+        Course.learning_category.has(LearningCategory.name.icontains(keyword, autoescape=True)),
+        Course.category.icontains(keyword, autoescape=True) & Course.category_id.is_(None),
+    )
 
 
 @router.get("")
@@ -170,11 +186,13 @@ async def list_courses(
             detail="Chỉ quản trị viên được xem khóa học chưa xuất bản.",
         )
 
-    cache_key = (
-        "courses:list:"
-        f"{status or 'published'}:{category or '-'}:{category_id or '-'}:{education_level_id or '-'}:{target_audience or '-'}:{level or '-'}:"
-        f"{sortBy or 'default'}:{search or '-'}:{page}:{skip}:{limit}"
-    )
+    search = (search or "").strip()
+    # Preserve literal dashes and separators in user input, including the search term.
+    filters = json.dumps([
+        status or "published", category, category_id, education_level_id,
+        target_audience, level, sortBy, search, page, skip, limit,
+    ])
+    cache_key = "courses:list:v3:" + hashlib.sha256(filters.encode()).hexdigest()
     cached = await cache_get_json(cache_key)
     if cached is not None:
         return cached
@@ -195,30 +213,31 @@ async def list_courses(
             )
         )
     elif category and category != "All":
-        conditions.append(Course.category.ilike(f"%{category}%"))
+        conditions.append(or_(
+            Course.learning_category.has(LearningCategory.name.icontains(category, autoescape=True)),
+            Course.category_id.is_(None) & Course.category.icontains(category, autoescape=True),
+        ))
 
     if education_level_id:
         conditions.append(Course.education_level_id == education_level_id)
 
     if target_audience and target_audience != "All":
-        conditions.append(Course.target_audience.ilike(f"%{target_audience}%"))
+        # Legacy and imported labels use both "1 - 2" and "1–2".
+        normalized = func.replace(func.replace(Course.target_audience, "–", "-"), " ", "")
+        term = target_audience.replace("–", "-").replace(" ", "")
+        conditions.append(normalized.icontains(term, autoescape=True))
 
     if level and level != "All":
         conditions.append(Course.level == level)
 
     if search:
-        conditions.append(
-            or_(
-                Course.title.ilike(f"%{search}%"),
-                Course.description.ilike(f"%{search}%"),
-            )
-        )
+        conditions.append(_matches_keyword(search))
 
     stmt = (
         select(Course)
         .options(
             selectinload(Course.instructor),
-            selectinload(Course.lessons),
+            selectinload(Course.lessons).load_only(Lesson.id, Lesson.duration),
             selectinload(Course.learning_category),
             selectinload(Course.education_level_rel),
         )
@@ -231,13 +250,13 @@ async def list_courses(
     total = total_result.scalar() or 0
 
     # Pagination calculation
-    offset = (page - 1) * limit
+    offset = skip if page == 1 else (page - 1) * limit
 
     # Order by sortBy parameter
     if sortBy == "newest":
-        stmt = stmt.order_by(Course.created_at.desc())
+        stmt = stmt.order_by(Course.created_at.desc(), Course.id.desc())
     elif sortBy == "price":
-        stmt = stmt.order_by(Course.price.asc())
+        stmt = stmt.order_by(Course.price.asc(), Course.id.asc())
     elif sortBy == "rating":
         # Khóa chưa có đánh giá xếp sau, không bị loại khỏi danh sách.
         rating_subquery = (
@@ -252,7 +271,16 @@ async def list_courses(
             stmt.outerjoin(rating_subquery, rating_subquery.c.course_id == Course.id)
             .order_by(func.coalesce(rating_subquery.c.avg_rating, 0).desc(), Course.id.asc())
         )
-    else:  # popularity or default
+    elif sortBy == "popularity":
+        popularity = (
+            select(Enrollment.course_id, func.count(func.distinct(Enrollment.user_id)).label("students"))
+            .group_by(Enrollment.course_id)
+            .subquery()
+        )
+        stmt = stmt.outerjoin(popularity, popularity.c.course_id == Course.id).order_by(
+            func.coalesce(popularity.c.students, 0).desc(), Course.id.asc()
+        )
+    else:
         stmt = stmt.order_by(Course.id.asc())
 
     stmt = stmt.offset(offset).limit(limit)
@@ -390,16 +418,20 @@ async def search_courses(
     db: AsyncSession = Depends(get_db),
 ):
     """Search courses by query keyword."""
+    keyword = q.strip()
+    if not keyword:
+        return {"success": True, "data": []}
     stmt = (
         select(Course)
         .options(
             selectinload(Course.instructor),
-            selectinload(Course.lessons),
+            selectinload(Course.lessons).load_only(Lesson.id, Lesson.duration),
             selectinload(Course.learning_category),
             selectinload(Course.education_level_rel),
         )
         .where(Course.status == CourseStatus.published, Course.is_internal.is_(False))
-        .where(or_(Course.title.ilike(f"%{q}%"), Course.description.ilike(f"%{q}%")))
+        .where(_matches_keyword(keyword))
+        .order_by(Course.id.asc())
         .limit(10)
     )
     result = await db.execute(stmt)
@@ -603,12 +635,17 @@ async def get_course(
             }
         )
     data["lessons"] = lessons_payload
+    if course.instructor and course.instructor.is_active and course.instructor.role == UserRole.instructor:
+        instructor_profile = await db.get(AcademicProfile, course.instructor_id)
+        data["instructor"]["publicProfile"] = bool(instructor_profile and instructor_profile.is_public)
     data["quizzes"] = [
         {
             "id": str(quiz.id),
             "lesson_id": str(quiz.lesson_id) if quiz.lesson_id is not None else None,
             "title": quiz.title,
             "description": quiz.description,
+            "opens_at": quiz.opens_at,
+            "closes_at": quiz.closes_at,
             "questions": [
                 {
                     "id": str(q.id),
@@ -619,7 +656,7 @@ async def get_course(
                     "explanation": q.explanation if include_answers else None,
                     "order_index": q.order_index,
                 }
-                for q in quiz.questions
+                for q in quiz.questions if include_answers or quiz_is_open(quiz, datetime.now(timezone.utc))
             ],
         }
         for quiz in (course.quizzes or []) if has_access
@@ -650,7 +687,6 @@ async def enroll_course(
     if course.status != CourseStatus.published and not _can_manage_course(course, current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Khóa học không tồn tại")
 
-    from app.models.lesson import Lesson
     from app.models.progress import Progress
     from sqlalchemy.dialects.postgresql import insert
     from app.services.enrollment_service import ensure_enrollment, enrolled_course_ids
@@ -698,7 +734,6 @@ async def get_course_progress(
     db: AsyncSession = Depends(get_db),
 ):
     """Get actual user progress for a course from database for current user."""
-    from app.models.lesson import Lesson
     from app.models.progress import Progress
     from app.services.enrollment_service import require_course_access
 
@@ -767,8 +802,6 @@ async def mark_lesson_complete(
     await require_course_access(db, current_user, course_id)
 
     # Bài học phải thực sự thuộc khóa học trong URL.
-    from app.models.lesson import Lesson
-
     lesson_check = await db.execute(
         select(Lesson.id).where(Lesson.id == lesson_id, Lesson.course_id == course_id)
     )
@@ -778,28 +811,8 @@ async def mark_lesson_complete(
             detail="Bài học không tồn tại trong khóa học này",
         )
 
-    p_stmt = select(Progress).where(Progress.user_id == user_id, Progress.lesson_id == lesson_id)
-    p_res = await db.execute(p_stmt)
-    record = p_res.scalar_one_or_none()
-
-    if record:
-        record.is_completed = True
-        record.percent_complete = 100.0
-        record.last_position = watched_seconds or record.last_position
-        record.completed_at = datetime.now(timezone.utc)
-    else:
-        record = Progress(
-            user_id=user_id,
-            lesson_id=lesson_id,
-            percent_complete=100.0,
-            is_completed=True,
-            last_position=watched_seconds,
-            completed_at=datetime.now(timezone.utc),
-        )
-        db.add(record)
-
-    await db.commit()
-    await db.refresh(record)
+    from app.services.progress_service import ProgressService
+    record = await ProgressService.save(db, user_id, lesson_id, 100, watched_seconds or None)
 
     return {
         "success": True,

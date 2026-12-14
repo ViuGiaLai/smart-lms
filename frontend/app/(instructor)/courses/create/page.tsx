@@ -1,5 +1,7 @@
 'use client';
 
+import { confirmAction } from '@/components/ui/action-dialog'
+import { ActionFeedback, Reveal } from '@/components/ui/workspace-action'
 import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -169,6 +171,7 @@ export default function CreateCoursePage() {
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
 
   // Submission & UI States
+  const [savedCourseId, setSavedCourseId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -182,10 +185,10 @@ export default function CreateCoursePage() {
     }
     categoriesApi.getTree().then((res) => {
       if (isMounted) setCategoriesTree(res.data?.data?.tree || []);
-    }).catch(() => {});
+    }).catch(() => { if (isMounted) setErrorMsg('Chưa tải được danh mục hoặc cấp học. Hãy mở lại trang trước khi soạn.'); });
     educationLevelsApi.getAll().then((res) => {
       if (isMounted) setEducationLevels(res.data?.data || []);
-    }).catch(() => {});
+    }).catch(() => { if (isMounted) setErrorMsg('Chưa tải được danh mục hoặc cấp học. Hãy mở lại trang trước khi soạn.'); });
     coursesApi
       .getCategories({ status: 'all' })
       .then((res) => {
@@ -316,6 +319,18 @@ export default function CreateCoursePage() {
   };
 
   // Thêm bài học mới vào danh sách
+  const clearLessonForm = () => {
+    setNewLessonTitle('');
+    setNewLessonVideoUrl('');
+    setNewLessonDuration('45');
+    setNewLessonResourcesUrl('');
+    setNewLessonTranscript('');
+    setNewLessonDocumentFiles([]);
+    setNewLessonVideoFile(undefined);
+    setEditingDraftLessonIndex(null);
+    setShowAddLessonForm(false);
+  };
+
   const handleAddNewLesson = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newLessonTitle.trim()) return;
@@ -336,15 +351,10 @@ export default function CreateCoursePage() {
     } else {
       setLessons([...lessons, newLesson]);
     }
-    setNewLessonTitle('');
-    setNewLessonVideoUrl('');
-    setNewLessonDuration('45');
-    setNewLessonResourcesUrl('');
-    setNewLessonTranscript('');
-    setNewLessonDocumentFiles([]);
-    setNewLessonVideoFile(undefined);
-    setEditingDraftLessonIndex(null);
-    setShowAddLessonForm(false);
+    if (editingDraftLessonIndex !== null) {
+      setQuizzes(items => items.map(q => q.lessonIndex === editingDraftLessonIndex ? { ...q, lessonTitle: newLesson.title } : q))
+    }
+    clearLessonForm();
     setActiveLessonIndex(editingDraftLessonIndex ?? lessons.length);
   };
 
@@ -362,12 +372,14 @@ export default function CreateCoursePage() {
     setShowAddLessonForm(true);
   };
 
-  const handleRemoveLesson = (idx: number) => {
+  const handleRemoveLesson = async (idx: number) => {
+    if (!await confirmAction('Xóa bài “' + lessons[idx].title + '” và các đề kiểm tra gắn với bài này khỏi bản soạn?')) return;
+    if (editingDraftLessonIndex === idx) clearLessonForm()
+    else if (editingDraftLessonIndex !== null && editingDraftLessonIndex > idx) setEditingDraftLessonIndex(editingDraftLessonIndex - 1)
     const updated = lessons.filter((_, i) => i !== idx);
     setLessons(updated);
-    if (activeLessonIndex >= updated.length) {
-      setActiveLessonIndex(Math.max(0, updated.length - 1));
-    }
+    const nextIndex = (previous: number) => previous > idx ? previous - 1 : Math.min(previous, Math.max(0, updated.length - 1))
+    setActiveLessonIndex(nextIndex)
 
     // Đồng bộ lại bộ đề: bỏ đề của bài bị xóa và dời index các bài phía sau
     setQuizzes((prev) =>
@@ -375,7 +387,7 @@ export default function CreateCoursePage() {
         .filter((q) => q.lessonIndex !== idx)
         .map((q) => (q.lessonIndex > idx ? { ...q, lessonIndex: q.lessonIndex - 1 } : q)),
     );
-    setSelectedLessonForQuiz((prev) => Math.min(prev, Math.max(0, updated.length - 1)));
+    setSelectedLessonForQuiz(nextIndex);
   };
 
   // AI Sinh bộ câu hỏi trắc nghiệm từ bài học qua AI Service thật
@@ -471,7 +483,7 @@ export default function CreateCoursePage() {
   // Cập nhật câu hỏi trắc nghiệm
   const handleUpdateQuestionText = (quizIdx: number, qIdx: number, text: string) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       updated[quizIdx].questions[qIdx].question_text = text;
       return updated;
     });
@@ -479,7 +491,7 @@ export default function CreateCoursePage() {
 
   const handleUpdateOptionText = (quizIdx: number, qIdx: number, optKey: string, text: string) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       const targetOpt = updated[quizIdx].questions[qIdx].options.find((o) => o.key === optKey);
       if (targetOpt) targetOpt.text = text;
       return updated;
@@ -488,7 +500,7 @@ export default function CreateCoursePage() {
 
   const handleChangeCorrectOption = (quizIdx: number, qIdx: number, newKey: string) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       updated[quizIdx].questions[qIdx].correct_option = newKey;
       return updated;
     });
@@ -496,19 +508,20 @@ export default function CreateCoursePage() {
 
   const handleUpdateExplanation = (quizIdx: number, qIdx: number, text: string) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       updated[quizIdx].questions[qIdx].explanation = text;
       return updated;
     });
   };
 
-  const handleRemoveQuiz = (quizIdx: number) => {
+  const handleRemoveQuiz = async (quizIdx: number) => {
+    if (!await confirmAction('Xóa đề “' + quizzes[quizIdx].title + '” khỏi bản soạn?')) return;
     setQuizzes((prev) => prev.filter((_, i) => i !== quizIdx));
   };
 
   const handleRemoveQuestion = (quizIdx: number, qIdx: number) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       updated[quizIdx].questions = updated[quizIdx].questions
         .filter((_, i) => i !== qIdx)
         .map((q, idx) => ({ ...q, question_number: idx + 1 }));
@@ -518,7 +531,7 @@ export default function CreateCoursePage() {
 
   const handleAddCustomQuestion = (quizIdx: number) => {
     setQuizzes((prev) => {
-      const updated = [...prev];
+      const updated = structuredClone(prev);
       const currentQuestions = updated[quizIdx].questions;
       const newQ: QuizQuestionDraft = {
         question_number: currentQuestions.length + 1,
@@ -555,6 +568,7 @@ export default function CreateCoursePage() {
   // Kiểm tra dữ liệu đề trắc nghiệm trước khi ghi để tránh tạo khóa học dở dang
   const validateQuizDrafts = (): string | null => {
     for (const quiz of quizzes) {
+      if (!quiz.questions.length) return 'Hãy thêm câu hỏi hoặc xóa đề trống trước khi lưu.';
       for (let i = 0; i < quiz.questions.length; i++) {
         const q = quiz.questions[i];
         const label = `Câu ${i + 1} của "${quiz.title}"`;
@@ -569,7 +583,11 @@ export default function CreateCoursePage() {
 
   // ── HOÀN TẤT VÀ LƯU TOÀN BỘ VÀO CƠ SỞ DỮ LIỆU POSTGRESQL ──
   const handleMasterSubmit = async () => {
-    if (isSubmitting) return;
+    if (isSubmitting || isGeneratingQuiz) return;
+    if (savedCourseId) {
+      router.push('/courses/' + savedCourseId + '/manage');
+      return;
+    }
 
     if (!title.trim()) {
       setActiveStep(1);
@@ -586,7 +604,14 @@ export default function CreateCoursePage() {
     }
 
     const pendingLesson = buildPendingLesson();
-    const lessonsToSave = pendingLesson ? [...lessons, pendingLesson] : lessons;
+    if (showAddLessonForm && !pendingLesson && (editingDraftLessonIndex !== null || newLessonVideoFile || newLessonTranscript || newLessonResourcesUrl || newLessonVideoUrl || newLessonDocumentFiles.length)) {
+      setActiveStep(2);
+      setErrorMsg('Hãy nhập tên bài đang soạn hoặc hủy bài trước khi lưu khóa học.');
+      return;
+    }
+    const lessonsToSave = !pendingLesson ? lessons : editingDraftLessonIndex === null
+      ? [...lessons, pendingLesson]
+      : lessons.map((lesson, index) => index === editingDraftLessonIndex ? { ...pendingLesson, id: lesson.id } : lesson);
 
     const quizError = validateQuizDrafts();
     if (quizError) {
@@ -609,12 +634,12 @@ export default function CreateCoursePage() {
 
     if (pendingLesson) {
       setLessons(lessonsToSave);
-      setShowAddLessonForm(false);
+      clearLessonForm();
     }
 
     setIsSubmitting(true);
     setErrorMsg('');
-    setSuccessMsg('Đang khởi tạo khóa học và đồng bộ vào cơ sở dữ liệu PostgreSQL...');
+    setSuccessMsg('Đang tạo khóa học…');
 
     let createdCourseId: number | null = null;
     let queuedUploads = 0;
@@ -676,6 +701,7 @@ export default function CreateCoursePage() {
         throw new Error('Không nhận được mã ID khóa học từ máy chủ');
       }
       createdCourseId = newCourseId;
+      setSavedCourseId(Number(newCourseId));
       setSuccessMsg(`Đã tạo khóa học #${newCourseId}. Đang lưu ${lessonsToSave.length} bài học...`);
 
       // 2. Lưu danh sách Bài học (Lessons) kèm Video & Slide
@@ -703,9 +729,8 @@ export default function CreateCoursePage() {
           throw new Error(lessonData?.detail || `Không thể tạo bài học "${les.title}"`);
         }
         const lessonId = lessonData?.id || lessonData?.data?.id;
-        if (lessonId) {
-          createdLessonIds[i] = Number(lessonId);
-        }
+        if (!lessonId) throw new Error('Máy chủ chưa trả về mã bài học.');
+        createdLessonIds[i] = Number(lessonId);
         if (les.videoFile && lessonId) {
           setSuccessMsg(`Đang tải video cho bài ${i + 1}/${lessonsToSave.length}: ${les.videoFile.name}`);
           const formData = new FormData();
@@ -752,7 +777,7 @@ export default function CreateCoursePage() {
             body: JSON.stringify({
               lesson_id: createdLessonIds[quiz.lessonIndex] ?? null,
               title: quiz.title,
-              description: `Bộ đề củng cố kiến thức cho ${quiz.lessonTitle}`,
+              description: `Bộ đề củng cố kiến thức cho ${lessonsToSave[quiz.lessonIndex]?.title ?? quiz.lessonTitle}`,
               time_limit: 600,
               pass_score: quiz.passScore || 0.6,
               questions: quiz.questions.map((q) => ({
@@ -822,7 +847,7 @@ export default function CreateCoursePage() {
       setSuccessMsg('');
       if (createdCourseId) {
         setErrorMsg(
-          `Khóa học #${createdCourseId} đã được tạo nhưng lưu bài giảng/đề thi gặp lỗi: ${detail}. Vào trang Quản lý khóa học để kiểm tra và bổ sung phần còn thiếu.`,
+          `Đã tạo khóa học #${createdCourseId} nhưng chưa hoàn tất. ${detail} Chọn “Mở khóa học đã tạo” để kiểm tra phần đã lưu.`,
         );
       } else {
         setErrorMsg('Lỗi lưu dữ liệu: ' + detail);
@@ -840,12 +865,12 @@ export default function CreateCoursePage() {
   const activeYoutubeEmbed = currentLessonPreview ? getYouTubeEmbedUrl(currentLessonPreview.videoUrl) : '';
 
   return (
-    <div className="pb-28 font-sans text-stone-800">
+    <div className="pb-28 font-sans text-foreground">
       {/* ── Toolbar: Chế độ hiển thị & Lưu khóa học ── */}
-      <div className="border-b border-border bg-card">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+      <div className="hero-surface border-b border-border">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-6">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-sm font-semibold tracking-tight text-foreground">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">
               Tạo Khóa học & Soạn Đề thi AI
             </h1>
             <Badge variant="info">Studio</Badge>
@@ -884,87 +909,25 @@ export default function CreateCoursePage() {
             <Button
               size="sm"
               onClick={handleMasterSubmit}
-              disabled={isSubmitting || !title.trim()}
+              disabled={isSubmitting || isGeneratingQuiz}
               variant="success"
               className="shrink-0"
             >
               <CheckCircle2 />
-              {isSubmitting ? 'Đang lưu...' : 'Lưu khóa học'}
+              {isSubmitting ? 'Đang lưu...' : savedCourseId ? 'Mở khóa học đã tạo' : 'Lưu khóa học'}
             </Button>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-6">
         {/* ── BĂNG BANNER TIẾN TRÌNH 3 BƯỚC (WIZARD PIPELINE HERO) ── */}
-        <Card className="mb-6 rounded-lg">
-          <CardContent className="p-4 sm:p-5">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {[
-                {
-                  step: 1,
-                  title: 'Bước 1: Thông tin Khóa học',
-                  desc: 'Tên, mô tả, danh mục, cấp độ & ảnh bìa',
-                },
-                {
-                  step: 2,
-                  title: 'Bước 2: Video & Slide Bài giảng',
-                  desc: 'Nhúng YouTube live preview, slide PDF & transcript',
-                },
-                {
-                  step: 3,
-                  title: 'Bước 3: AI Quiz Studio',
-                  desc: 'AI sinh đề Bloom, Giảng viên duyệt & sửa đáp án',
-                },
-              ].map((s) => {
-                const isCurrent = activeStep === s.step;
-                const isPast = activeStep > s.step;
-                return (
-                  <Button
-                    key={s.step}
-                    type="button"
-                    variant="outline"
-                    aria-current={isCurrent ? 'step' : undefined}
-                    onClick={() => {
-                      setActiveStep(s.step as any);
-                      if (viewMode === 'all-in-one') {
-                        const el = document.getElementById(`section-step-${s.step}`);
-                        if (el) el.scrollIntoView({ behavior: 'smooth' });
-                      }
-                    }}
-                    className={cn(
-                      'h-auto items-center justify-start gap-2.5 whitespace-normal rounded-lg p-3 text-left',
-                      isCurrent && 'border-primary bg-primary/5 ring-2 ring-primary/20',
-                      isPast && 'border-emerald-300 bg-emerald-50/40',
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold',
-                        isCurrent
-                          ? 'bg-primary text-primary-foreground'
-                          : isPast
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      {isPast ? <Check /> : s.step}
-                    </div>
-                    <div className="min-w-0">
-                      <p className={cn('text-[11px] font-bold', isCurrent ? 'text-primary' : 'text-foreground')}>
-                        {s.title}
-                      </p>
-                      <p className="mt-0.5 line-clamp-1 text-[10px] font-medium text-muted-foreground">{s.desc}</p>
-                    </div>
-                  </Button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
+
 
         {/* Thông báo Alert */}
+        {errorMsg && <ActionFeedback error message={errorMsg} />}
+        {isSubmitting && successMsg && <ActionFeedback key={successMsg} message={successMsg} />}
         {errorMsg && (
           <div className="mb-6 flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-xs text-destructive">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -973,8 +936,8 @@ export default function CreateCoursePage() {
         )}
 
         {successMsg && (
-          <div className="mb-6 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <div className="mb-6 flex items-center gap-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 p-4 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
             <span>{successMsg}</span>
           </div>
         )}
@@ -983,19 +946,19 @@ export default function CreateCoursePage() {
           {/* ================= CỘT TRÁI: NỘI DUNG 3 BƯỚC (8 COLS) ================= */}
           <div className="space-y-8 lg:col-span-8">
             {/* ── AI COURSE BUILDER & DISCOVERY BANNER (Master Spec Section Bổ sung) ── */}
-            <Card className="rounded-lg border-brand-300 bg-linear-to-r from-brand-50/70 via-white to-brand-50/30 shadow-xs">
+            <Card className="rounded-lg border-brand-300 bg-gradient-to-r from-brand-50/70 dark:from-brand-950/60 via-card to-brand-50/30 dark:to-brand-950/60 shadow-sm">
               <CardContent className="p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white shadow-xs">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
                       <Wand2 className="h-5 w-5" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-stone-900">AI Course Builder & Discovery</h3>
-                        <Badge variant="success" className="text-[10px] font-bold">Khám phá thông minh</Badge>
+                        <h3 className="text-sm font-bold text-foreground">Tạo khóa học bằng AI</h3>
+                        <Badge variant="success" className="text-xs font-bold">Khám phá thông minh</Badge>
                       </div>
-                      <p className="mt-0.5 text-xs text-stone-600">
+                      <p className="mt-0.5 text-xs text-secondary-foreground">
                         Nhập chủ đề bất kỳ , AI sẽ tự tìm học liệu, video bài giảng YouTube và thiết lập khóa học cho bạn duyệt!
                       </p>
                     </div>
@@ -1013,7 +976,7 @@ export default function CreateCoursePage() {
                 </div>
 
                 {showAiBuilder && (
-                  <div className="mt-4 pt-4 border-t border-brand-200/80 space-y-3.5">
+                  <div className="mt-4 pt-4 border-t border-brand-200/80 dark:border-brand-800 space-y-3.5">
                     <div className="grid gap-3 sm:grid-cols-4">
                       <div className="sm:col-span-2">
                         <Label className="text-xs font-semibold">Chủ đề đào tạo muốn AI xây dựng *</Label>
@@ -1021,7 +984,7 @@ export default function CreateCoursePage() {
                           value={aiTopic}
                           onChange={(e) => setAiTopic(e.target.value)}
                           placeholder="VD: Toán cao cấp & Giải tích, Lập trình Fullstack Next.js/FastAPI, Tiếng Anh chuyên ngành IT..."
-                          className="mt-1 text-xs bg-white"
+                          className="mt-1 text-xs bg-card"
                         />
                       </div>
                       <div>
@@ -1029,7 +992,7 @@ export default function CreateCoursePage() {
                         <select
                           value={aiDomain}
                           onChange={(e) => setAiDomain(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-input bg-white p-2 text-xs font-medium h-9"
+                          className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-9"
                         >
                           <option value="Khoa Công nghệ Thông tin">Khoa Công nghệ Thông tin</option>
                           <option value="Khoa Ngoại ngữ">Khoa Ngoại ngữ</option>
@@ -1044,7 +1007,7 @@ export default function CreateCoursePage() {
                         <select
                           value={aiLevel}
                           onChange={(e) => setAiLevel(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-input bg-white p-2 text-xs font-medium h-9"
+                          className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-9"
                         >
                           <option value="Đại cương (Năm 1 - 2)">Đại cương (Năm 1 - 2)</option>
                           <option value="Cơ sở ngành (Năm 2 - 3)">Cơ sở ngành (Năm 2 - 3)</option>
@@ -1077,7 +1040,7 @@ export default function CreateCoursePage() {
                 BƯỚC 1: THÔNG TIN KHÓA HỌC
                ══════════════════════════════════════════════════════════════════════ */}
             {(viewMode === 'all-in-one' || activeStep === 1) && (
-              <section id="section-step-1" className="space-y-6">
+              <section id="section-step-1" className="scroll-mt-32 space-y-6">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
@@ -1091,7 +1054,7 @@ export default function CreateCoursePage() {
                         </p>
                       </div>
                     </div>
-                    <Badge variant="info" className="px-3 py-1 text-[11px]">
+                    <Badge variant="info" className="px-3 py-1 text-xs">
                       <Sparkles /> AI Engine Ready
                     </Badge>
                   </CardHeader>
@@ -1120,7 +1083,7 @@ export default function CreateCoursePage() {
                         placeholder="Tự động sinh từ tên khóa học..."
                         className="cursor-default bg-muted font-mono text-xs text-muted-foreground"
                       />
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         Slug được hệ thống sinh tự động từ tên khóa học khi lưu.
                       </p>
                     </div>
@@ -1162,7 +1125,7 @@ export default function CreateCoursePage() {
                             </optgroup>
                           ))}
                         </select>
-                        <p className="text-[11px] text-muted-foreground">Lĩnh vực chuẩn hóa cho hệ thống AI.</p>
+                        <p className="text-xs text-muted-foreground">Lĩnh vực chuẩn hóa cho hệ thống AI.</p>
                       </div>
 
                       <div className="space-y-1.5">
@@ -1178,7 +1141,7 @@ export default function CreateCoursePage() {
                             <option key={lvl.id} value={lvl.id}>{lvl.name} ({lvl.code})</option>
                           ))}
                         </select>
-                        <p className="text-[11px] text-muted-foreground">Đại cương, Cơ sở ngành, Chuyên ngành, Đồ án...</p>
+                        <p className="text-xs text-muted-foreground">Đại cương, Cơ sở ngành, Chuyên ngành, Đồ án...</p>
                       </div>
 
                       <div className="space-y-1.5">
@@ -1190,7 +1153,7 @@ export default function CreateCoursePage() {
                           placeholder="VD: Năm 1 - Đại cương, Năm 3 - Chuyên ngành, Chuẩn B1/TOEIC..."
                           className="font-semibold text-xs h-10"
                         />
-                        <p className="text-[11px] text-muted-foreground">Hiển thị trực tiếp cho học viên.</p>
+                        <p className="text-xs text-muted-foreground">Hiển thị trực tiếp cho học viên.</p>
                       </div>
                     </div>
 
@@ -1268,7 +1231,7 @@ export default function CreateCoursePage() {
                               placeholder="Nhập học phí, ví dụ: 499000"
                               className="font-semibold"
                             />
-                            <p className="text-[11px] text-muted-foreground">
+                            <p className="text-xs text-muted-foreground">
                               {price && Number(price) > 0
                                 ? `${Number(price).toLocaleString('vi-VN')} đ`
                                 : 'Bạn tự quyết định mức học phí.'}
@@ -1281,7 +1244,7 @@ export default function CreateCoursePage() {
                     <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:flex-row sm:items-center">
                       <div>
                         <p className="text-xs font-bold text-foreground">Trạng thái xuất bản</p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {statusVal === 'published'
                             ? 'Hệ thống sẽ kiểm tra học liệu trước khi công khai khóa học.'
                             : 'Khóa học được lưu nháp, chỉ bạn nhìn thấy.'}
@@ -1316,19 +1279,12 @@ export default function CreateCoursePage() {
                   <CardContent className="space-y-4 p-6 sm:p-7">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                        Ảnh đại diện Khóa học (Thumbnail)
+                        Ảnh bìa khóa học
                       </h3>
-                      <span className="text-[11px] text-muted-foreground">Chọn mẫu, tải ảnh riêng hoặc dán URL</span>
+                      <span className="text-xs text-muted-foreground">Chọn mẫu hoặc tải ảnh từ thiết bị</span>
                     </div>
 
                     <div className="flex flex-col gap-2 sm:flex-row">
-                      <Input
-                        type="url"
-                        value={thumbnail}
-                        onChange={(e) => setThumbnail(e.target.value)}
-                        placeholder="Dán liên kết ảnh đại diện (https://...)"
-                        className="bg-muted font-mono text-xs"
-                      />
                       <input
                         ref={coverInputRef}
                         type="file"
@@ -1352,12 +1308,12 @@ export default function CreateCoursePage() {
                       </Button>
                     </div>
                     {coverError && (
-                      <p className="text-[11px] text-destructive" role="alert">
+                      <p className="text-xs text-destructive" role="alert">
                         {coverError}
                       </p>
                     )}
-                    <p className="text-[11px] text-muted-foreground">
-                      Ảnh được lưu trên Cloudinary (JPG/PNG/WEBP, tối đa 8MB).
+                    <p className="text-xs text-muted-foreground">
+                      JPG, PNG hoặc WebP · tối đa 8 MB.
                     </p>
 
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1386,7 +1342,7 @@ export default function CreateCoursePage() {
                               </div>
                             )}
                           </div>
-                          <p className="truncate text-[11px] font-bold text-foreground">{preset.name}</p>
+                          <p className="truncate text-xs font-bold text-foreground">{preset.name}</p>
                         </Button>
                       ))}
                     </div>
@@ -1411,7 +1367,7 @@ export default function CreateCoursePage() {
                               key={idx}
                               className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 p-2 text-xs"
                             >
-                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
                               <span className="flex-1 font-medium text-foreground">{item}</span>
                               <Button
                                 type="button"
@@ -1486,7 +1442,10 @@ export default function CreateCoursePage() {
 
                 {viewMode === 'wizard' && (
                   <div className="flex justify-end pt-2">
-                    <Button type="button" onClick={() => setActiveStep(2)}>
+                    <Button type="button" onClick={() => {
+                      setActiveStep(2)
+                      requestAnimationFrame(() => document.getElementById('section-step-2')?.scrollIntoView({ block: 'start' }))
+                    }}>
                       <span>Bước 2: Video & Slide</span>
                       <ArrowRight />
                     </Button>
@@ -1499,11 +1458,11 @@ export default function CreateCoursePage() {
                 BƯỚC 2: QUẢN LÝ BÀI GIẢNG & IMPORT VIDEO/SLIDE
                ══════════════════════════════════════════════════════════════════════ */}
             {(viewMode === 'all-in-one' || activeStep === 2) && (
-              <section id="section-step-2" className="space-y-6">
+              <section id="section-step-2" className="scroll-mt-32 space-y-6">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-50 font-bold text-emerald-600">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-50 dark:bg-emerald-950/60 font-bold text-emerald-600 dark:text-emerald-300">
                         2
                       </div>
                       <div>
@@ -1515,7 +1474,10 @@ export default function CreateCoursePage() {
                       </div>
                     </div>
 
-                    <Button type="button" variant="success" size="sm" onClick={() => setShowAddLessonForm(true)}>
+                    <Button type="button" variant="success" size="sm" onClick={() => {
+                      if (showAddLessonForm) document.getElementById('lesson-title')?.focus();
+                      else setShowAddLessonForm(true);
+                    }}>
                       <Plus /> Thêm Bài học mới
                     </Button>
                   </CardHeader>
@@ -1523,22 +1485,19 @@ export default function CreateCoursePage() {
                   <CardContent className="space-y-5 pt-5">
                     {/* Form thêm bài học mới */}
                     {showAddLessonForm && (
-                      <form
+                      <Reveal focus key={editingDraftLessonIndex ?? 'new'}><form
                         onSubmit={handleAddNewLesson}
-                        className="space-y-4 rounded-lg border border-emerald-200 bg-emerald-50/40 p-5"
+                        className="space-y-4 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/60 p-5"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-900">
+                          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-900 dark:text-emerald-300">
                             {editingDraftLessonIndex === null ? `Soạn bài học #${lessons.length + 1}` : `Sửa bài học #${editingDraftLessonIndex + 1}`}
                           </span>
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
-                            onClick={() => {
-                              setShowAddLessonForm(false);
-                              setEditingDraftLessonIndex(null);
-                            }}
+                            onClick={clearLessonForm}
                             className="text-muted-foreground"
                           >
                             Hủy
@@ -1598,15 +1557,15 @@ export default function CreateCoursePage() {
                               onChange={(e) => setNewLessonVideoFile(e.target.files?.[0])}
                               className="cursor-pointer text-xs file:mr-2 file:rounded-md file:border-0 file:bg-secondary file:px-2 file:py-1.5 file:text-xs file:font-semibold"
                             />
-                            <p className="text-[11px] text-muted-foreground">Chọn một nguồn chính. Video tải lên sẽ thay thế liên kết phía trên.</p>
-                            {newLessonVideoFile && <p className="text-[11px] font-medium text-primary">Đã chọn: {newLessonVideoFile.name}</p>}
+                            <p className="text-xs text-muted-foreground">Chọn một nguồn chính. Video tải lên sẽ thay thế liên kết phía trên.</p>
+                            {newLessonVideoFile && <p className="text-xs font-medium text-primary">Đã chọn: {newLessonVideoFile.name}</p>}
                           </div>
                         </div>
 
                         {/* Tài liệu Slide đính kèm */}
                         <div className="space-y-1.5">
                           <Label htmlFor="lesson-resources" className="flex items-center gap-1.5">
-                            <FileText className="h-3.5 w-3.5 text-emerald-600" />
+                            <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
                             Học liệu đính kèm (có thể chọn nhiều PDF / DOCX / PPTX)
                           </Label>
                           <Input
@@ -1624,11 +1583,11 @@ export default function CreateCoursePage() {
                             className="cursor-pointer file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-emerald-800"
                           />
                           {newLessonDocumentFiles.length > 0 && (
-                            <p className="text-[11px] font-medium text-emerald-700">
+                            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
                               Đã chọn {newLessonDocumentFiles.length} tệp: {newLessonDocumentFiles.map((file) => file.name).join(', ')}
                             </p>
                           )}
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             Mỗi tệp được lưu riêng và nạp vào tri thức AI của bài học; không ghi đè các tài liệu đã chọn trước đó.
                           </p>
                         </div>
@@ -1654,7 +1613,7 @@ export default function CreateCoursePage() {
                         </div>
 
                         <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             Bấm &quot;Lưu bài học&quot; để đưa bài vào danh sách. Nếu bấm Lưu khóa học, bài đang
                             soạn sẽ được tự động thêm.
                           </p>
@@ -1662,7 +1621,7 @@ export default function CreateCoursePage() {
                             {editingDraftLessonIndex === null ? 'Thêm bài học' : 'Cập nhật bài học'}
                           </Button>
                         </div>
-                      </form>
+                      </form></Reveal>
                     )}
 
                     {/* Danh sách các bài giảng hiện tại */}
@@ -1671,7 +1630,7 @@ export default function CreateCoursePage() {
                         <div className="space-y-2 rounded-lg border-2 border-dashed border-border bg-muted/30 p-8 text-center">
                           <Video className="mx-auto h-8 w-8 text-muted-foreground/50" />
                           <p className="text-xs font-bold text-foreground">Chưa có bài học nào trong khóa học này</p>
-                          <p className="mx-auto max-w-sm text-[11px] text-muted-foreground">
+                          <p className="mx-auto max-w-sm text-xs text-muted-foreground">
                             Bấm nút &quot;+ Thêm Bài học mới&quot; ở trên để nhập tiêu đề, liên kết YouTube và tài liệu
                             slide cho bài học.
                           </p>
@@ -1683,7 +1642,7 @@ export default function CreateCoursePage() {
                             className={cn(
                               'flex flex-col justify-between gap-3 rounded-lg border p-4 transition sm:flex-row sm:items-center',
                               activeLessonIndex === idx
-                                ? 'border-emerald-500 bg-emerald-50/30'
+                                ? 'border-emerald-500 bg-emerald-50/30 dark:bg-emerald-950/60'
                                 : 'border-border bg-card hover:border-primary/40',
                             )}
                           >
@@ -1700,7 +1659,7 @@ export default function CreateCoursePage() {
                               </span>
                               <div className="min-w-0">
                                 <h4 className="truncate text-xs font-bold text-foreground sm:text-sm">{les.title}</h4>
-                                <div className="mt-0.5 flex items-center gap-3 text-[11px] text-muted-foreground">
+                                <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
                                   <span className="flex items-center gap-1">
                                     <Clock className="h-3 w-3" /> {les.duration} phút
                                   </span>
@@ -1710,7 +1669,7 @@ export default function CreateCoursePage() {
                                     {les.videoFile ? 'Video MP4 đã chọn' : les.videoUrl ? 'Video liên kết' : 'Chưa có video'}
                                   </span>
                                   <span>•</span>
-                                  <span className="flex items-center gap-1 truncate font-medium text-emerald-600">
+                                  <span className="flex items-center gap-1 truncate font-medium text-emerald-600 dark:text-emerald-300">
                                     <FileText className="h-3 w-3" />
                                     {les.documentFiles?.length ? `${les.documentFiles.length} tài liệu đã chọn` : les.resourcesUrl || 'Chưa đính kèm tài liệu'}
                                   </span>
@@ -1755,11 +1714,17 @@ export default function CreateCoursePage() {
 
                 {viewMode === 'wizard' && (
                   <div className="flex items-center justify-between pt-2">
-                    <Button type="button" variant="outline" onClick={() => setActiveStep(1)}>
+                    <Button type="button" variant="outline" onClick={() => {
+                      setActiveStep(1)
+                      requestAnimationFrame(() => document.getElementById('section-step-1')?.scrollIntoView({ block: 'start' }))
+                    }}>
                       <ArrowLeft /> Quay lại
                     </Button>
 
-                    <Button type="button" onClick={() => setActiveStep(3)}>
+                    <Button type="button" onClick={() => {
+                      setActiveStep(3)
+                      requestAnimationFrame(() => document.getElementById('section-step-3')?.scrollIntoView({ block: 'start' }))
+                    }}>
                       <span>Bước 3: AI Quiz</span>
                       <ArrowRight />
                     </Button>
@@ -1772,11 +1737,11 @@ export default function CreateCoursePage() {
                 BƯỚC 3: AI QUIZ STUDIO (SINH ĐỀ & KIỂM DUYỆT)
                ══════════════════════════════════════════════════════════════════════ */}
             {(viewMode === 'all-in-one' || activeStep === 3) && (
-              <section id="section-step-3" className="space-y-6">
+              <section id="section-step-3" className="scroll-mt-32 space-y-6">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-clay-50 font-bold text-clay-600">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-ai-50 dark:bg-ai-950/60 font-bold text-ai-600 dark:text-ai-300">
                         3
                       </div>
                       <div>
@@ -1791,12 +1756,12 @@ export default function CreateCoursePage() {
 
                   <CardContent className="space-y-5 pt-5">
                     {/* Thanh điều khiển sinh đề AI */}
-                    <div className="space-y-3 rounded-lg border border-clay-200 bg-clay-50/70 p-4">
+                    <div className="space-y-3 rounded-lg border border-ai-200 dark:border-ai-800 bg-ai-50/70 dark:bg-ai-950/60 p-4">
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                         <div className="flex-1 space-y-1.5">
                           <Label>Chọn bài học để AI sinh bộ đề:</Label>
                           {lessons.length === 0 ? (
-                            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                            <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
                               Chưa có bài học nào. Hãy quay lại Bước 2 để thêm bài học trước.
                             </div>
                           ) : (
@@ -1851,7 +1816,7 @@ export default function CreateCoursePage() {
                       </div>
 
                       <div className="flex flex-col justify-between gap-3 pt-1 sm:flex-row sm:items-center">
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           AI tham chiếu Slide bài học & Transcript để sinh câu hỏi trắc nghiệm 4 lựa chọn chuẩn kiến
                           thức.
                         </span>
@@ -1873,7 +1838,7 @@ export default function CreateCoursePage() {
                       <div className="space-y-2 rounded-lg border-2 border-dashed border-border p-8 text-center">
                         <HelpCircle className="mx-auto h-10 w-10 text-muted-foreground/50" />
                         <p className="text-xs font-bold text-foreground">Chưa có bộ đề trắc nghiệm nào</p>
-                        <p className="mx-auto max-w-sm text-[11px] text-muted-foreground">
+                        <p className="mx-auto max-w-sm text-xs text-muted-foreground">
                           Bấm nút &quot;Yêu cầu AI Sinh Bộ Trắc Nghiệm&quot; ở trên để AI tạo câu hỏi từ slide bài
                           giảng.
                         </p>
@@ -1948,7 +1913,7 @@ export default function CreateCoursePage() {
                                         className={cn(
                                           'flex items-center gap-2 rounded-lg border p-2 transition',
                                           q.correct_option === opt.key
-                                            ? 'border-emerald-500 bg-emerald-50/50 text-emerald-900 ring-1 ring-emerald-400'
+                                            ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 ring-1 ring-emerald-400'
                                             : 'border-border bg-muted/40 text-foreground',
                                         )}
                                       >
@@ -1978,7 +1943,7 @@ export default function CreateCoursePage() {
                                   <div className="space-y-1.5">
                                     <Label
                                       htmlFor={`explanation-${quizIdx}-${qIdx}`}
-                                      className="text-[11px] text-muted-foreground"
+                                      className="text-xs text-muted-foreground"
                                     >
                                       Giải thích đáp án
                                     </Label>
@@ -1988,7 +1953,7 @@ export default function CreateCoursePage() {
                                       value={q.explanation}
                                       onChange={(e) => handleUpdateExplanation(quizIdx, qIdx, e.target.value)}
                                       placeholder="Giải thích vì sao đáp án đúng..."
-                                      className="min-h-[56px] bg-muted/50 text-[11px]"
+                                      className="min-h-[56px] bg-muted/50 text-xs"
                                     />
                                   </div>
                                 </div>
@@ -2004,7 +1969,10 @@ export default function CreateCoursePage() {
                 {/* Nút Hoàn tất Master Submit */}
                 <div className="flex items-center justify-between pt-2">
                   {viewMode === 'wizard' ? (
-                    <Button type="button" variant="outline" onClick={() => setActiveStep(2)}>
+                    <Button type="button" variant="outline" onClick={() => {
+                      setActiveStep(2)
+                      requestAnimationFrame(() => document.getElementById('section-step-2')?.scrollIntoView({ block: 'start' }))
+                    }}>
                       <ArrowLeft /> Quay lại
                     </Button>
                   ) : (
@@ -2014,11 +1982,11 @@ export default function CreateCoursePage() {
                   <Button
                     type="button"
                     onClick={handleMasterSubmit}
-                    disabled={isSubmitting || !title.trim()}
+                    disabled={isSubmitting || isGeneratingQuiz}
                     variant="success"
                   >
                     <CheckCircle2 />
-                    <span>{isSubmitting ? 'Đang lưu...' : 'Lưu khóa học'}</span>
+                    <span>{isSubmitting ? 'Đang lưu...' : savedCourseId ? 'Mở khóa học đã tạo' : 'Lưu khóa học'}</span>
                   </Button>
                 </div>
               </section>
@@ -2026,20 +1994,85 @@ export default function CreateCoursePage() {
           </div>
 
           {/* ================= CỘT PHẢI: LIVE PREVIEW & VIDEO VIEWER (4 COLS) ================= */}
-          <div className="space-y-6 lg:col-span-4 lg:sticky lg:top-28">
+          <div className="contents lg:block lg:space-y-5 lg:col-span-4 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
+        <Card className="order-first rounded-xl">
+          <CardContent className="p-2 sm:p-5">
+            <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
+              {[
+                {
+                  step: 1,
+                  title: 'Bước 1: Thông tin Khóa học',
+                  desc: 'Tên, mô tả, danh mục, cấp độ & ảnh bìa',
+                },
+                {
+                  step: 2,
+                  title: 'Bước 2: Video & Slide Bài giảng',
+                  desc: 'Nhúng YouTube live preview, slide PDF & transcript',
+                },
+                {
+                  step: 3,
+                  title: 'Bước 3: AI Quiz Studio',
+                  desc: 'AI sinh đề Bloom, Giảng viên duyệt & sửa đáp án',
+                },
+              ].map((s) => {
+                const isCurrent = activeStep === s.step;
+                const isPast = activeStep > s.step;
+                return (
+                  <Button
+                    key={s.step}
+                    type="button"
+                    variant="outline"
+                    aria-current={isCurrent ? 'step' : undefined}
+                    onClick={() => {
+                      setActiveStep(s.step as any);
+                      if (viewMode === 'all-in-one') {
+                        const el = document.getElementById(`section-step-${s.step}`);
+                        if (el) el.scrollIntoView({ behavior: 'smooth' });
+                      }
+                    }}
+                    className={cn(
+                      'h-auto flex-col items-center justify-start gap-2 whitespace-normal rounded-lg p-2 text-center lg:flex-row lg:p-3 lg:text-left',
+                      isCurrent && 'border-primary bg-primary/5 ring-2 ring-primary/20',
+                      isPast && 'border-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/60',
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
+                        isCurrent
+                          ? 'bg-primary text-primary-foreground'
+                          : isPast
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {isPast ? <Check /> : s.step}
+                    </div>
+                    <div className="min-w-0">
+                      <p className={cn('text-xs font-bold', isCurrent ? 'text-primary' : 'text-foreground')}>
+                        {s.title}
+                      </p>
+                      <p className="mt-0.5 hidden md:line-clamp-1 text-xs font-medium text-muted-foreground">{s.desc}</p>
+                    </div>
+                  </Button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
             {/* Live Video Preview Box */}
             <Card className="rounded-lg">
               <CardContent className="space-y-4 p-5">
                 <div className="flex items-center justify-between border-b border-border pb-3">
                   <div className="flex items-center gap-2">
                     <Eye className="h-4 w-4 text-primary" />
-                    <span className="text-xs font-bold text-foreground">Trình phát thử Focus Player</span>
+                    <span className="text-xs font-bold text-foreground">Xem trước bài giảng</span>
                   </div>
-                  <Badge variant="success">{activeYoutubeEmbed ? 'YouTube Live' : 'Sẵn sàng'}</Badge>
+                  {activeYoutubeEmbed && <Badge variant="info">YouTube</Badge>}
                 </div>
 
                 {/* YouTube Player Preview */}
-                <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-stone-800 bg-stone-950">
+                <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
                   {activeYoutubeEmbed ? (
                     <iframe
                       src={activeYoutubeEmbed}
@@ -2049,9 +2082,9 @@ export default function CreateCoursePage() {
                       className="h-full w-full border-0"
                     />
                   ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center space-y-2 p-4 text-center text-stone-500">
-                      <Video className="h-8 w-8 text-stone-600" />
-                      <p className="text-xs font-medium text-stone-400">
+                    <div className="flex h-full w-full flex-col items-center justify-center space-y-2 p-4 text-center text-muted-foreground">
+                      <Video className="h-8 w-8 text-secondary-foreground" />
+                      <p className="text-xs font-medium text-muted-foreground">
                         {lessons.length === 0
                           ? 'Chưa có bài học nào. Thêm bài học ở Bước 2 để phát thử.'
                           : 'Bài học chưa có link video YouTube. Nhập link video ở Bước 2.'}
@@ -2068,7 +2101,7 @@ export default function CreateCoursePage() {
                     </Badge>
                     <p className="line-clamp-1 text-xs font-bold text-foreground">{currentLessonPreview.title}</p>
                     {currentLessonPreview.resourcesUrl && (
-                      <p className="flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+                      <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                         <FileText className="h-3 w-3 text-emerald-500" /> {currentLessonPreview.resourcesUrl}
                       </p>
                     )}
@@ -2092,7 +2125,7 @@ export default function CreateCoursePage() {
                     ) : (
                       <div className="flex h-full w-full flex-col items-center justify-center bg-muted/60 p-4 text-center text-muted-foreground">
                         <BookOpen className="mb-1 h-8 w-8 text-muted-foreground/50" />
-                        <span className="text-[11px] font-semibold">Chưa chọn ảnh thumbnail</span>
+                        <span className="text-xs font-semibold">Chưa chọn ảnh thumbnail</span>
                       </div>
                     )}
                     <div className="absolute left-2.5 top-2.5">
@@ -2108,7 +2141,7 @@ export default function CreateCoursePage() {
                   </div>
 
                   <div className="space-y-2 p-4">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                    <p className="text-xs font-bold uppercase tracking-wider text-primary">
                       {category || 'Chưa chọn danh mục'}
                     </p>
                     <h4 className="line-clamp-2 text-xs font-bold leading-snug text-foreground sm:text-sm">
@@ -2122,7 +2155,7 @@ export default function CreateCoursePage() {
                           ? `${Number(price).toLocaleString('vi-VN')} đ`
                           : 'Chưa nhập học phí'}
                       </span>
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {lessons.length} bài học • {quizzes.length} bộ đề
                       </span>
                     </div>
@@ -2131,17 +2164,6 @@ export default function CreateCoursePage() {
               </CardContent>
             </Card>
 
-            {/* Bảo chứng AI SmartTutor LMS */}
-            <div className="space-y-3 rounded-lg border border-brand-900 bg-brand-950 p-5 text-brand-50">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <span className="text-xs font-bold">Cơ chế AI Studio SmartTutor LMS</span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-brand-200/80">
-                Tất cả slide bài giảng và transcript sẽ được tự động phân mảnh và nạp vào pgvector khi lưu. Bộ trắc
-                nghiệm bám sát thang đo Bloom và do Giảng viên trực tiếp phê duyệt đáp án.
-              </p>
-            </div>
           </div>
         </div>
       </main>

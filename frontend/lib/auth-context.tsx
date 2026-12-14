@@ -30,8 +30,8 @@ interface AuthContextType {
   isLoading: boolean
   isAuthenticated: boolean
   login: (user: AuthUser, accessToken: string, refreshToken: string) => void
-  logout: () => void
-  refreshUser: () => Promise<void>
+  logout: (options?: { localOnly?: boolean }) => Promise<void>
+  refreshUser: (changes?: Partial<AuthUser>) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -102,12 +102,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     syncAuthCookieFromStorage()
   }, [])
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (options?: { localOnly?: boolean }) => {
     // Thu hồi token phía server trước khi xóa phiên cục bộ, để token cũ
     // không còn dùng được đến khi hết hạn. Lỗi mạng không chặn đăng xuất.
     try {
-      const { authApi } = await import('@/lib/api')
-      await authApi.logout()
+      if (!options?.localOnly) {
+        const { authApi } = await import('@/lib/api')
+        await authApi.logout()
+      }
     } catch {
       /* bỏ qua: vẫn xóa phiên cục bộ bên dưới */
     }
@@ -118,13 +120,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
   }, [])
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (changes?: Partial<AuthUser>) => {
     try {
+      const before = localStorage.getItem('currentUser')
+      if (!before || !localStorage.getItem('accessToken')) return
+      const session = JSON.parse(before) as AuthUser
       const { authApi } = await import('@/lib/api')
-      const res = await authApi.getProfile()
-      const userData = res.data?.data || res.data
-      if (userData) {
-        localStorage.setItem('currentUser', JSON.stringify(userData))
+      const res = changes ? null : await authApi.getProfile()
+      const userData = changes ? { ...session, ...changes } : res?.data?.data || res?.data
+      if (userData && localStorage.getItem('currentUser') === before) {
+        const { id, name, fullName, email, role, avatarUrl, isActive } = userData as AuthUser
+        localStorage.setItem('currentUser', JSON.stringify({ id, name, fullName, email, role, avatarUrl, isActive }))
         window.dispatchEvent(new Event(AUTH_CHANGE_EVENT))
       }
     } catch {

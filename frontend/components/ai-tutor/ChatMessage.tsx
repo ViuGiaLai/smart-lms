@@ -87,7 +87,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
 
         {!isUser && sources.length > 0 && (
           <div className="mt-2.5 border-t border-border pt-2">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
               {sourceLessonTitle ? `Nguồn tham khảo · ${sources.length}` : `Nguồn trong bài giảng · ${sources.length}`}
             </p>
             <div className="scrollbar-slim mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
@@ -97,7 +97,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                   return (
                     <span
                       key={idx}
-                      className="rounded border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground"
+                      className="rounded border border-border bg-muted/60 px-2 py-0.5 text-xs text-muted-foreground"
                     >
                       {String(item)}
                     </span>
@@ -134,7 +134,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                       <FileText className="h-3 w-3 shrink-0" aria-hidden />
                     ) : null}
                     {timestamp ? (
-                      <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-brand-700">
+                      <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-ai-700 dark:text-ai-300">
                         <Clock3 className="h-3 w-3" aria-hidden />
                         Video · {timeLabel}
                       </span>
@@ -145,8 +145,8 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                 );
 
                 const className =
-                  'inline-flex shrink-0 items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-1 text-[11px] text-muted-foreground';
-                const interactiveClass = `${className} transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800`;
+                  'inline-flex shrink-0 items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-1 text-xs text-muted-foreground';
+                const interactiveClass = `${className} transition-colors hover:border-ai-300 hover:bg-ai-50 dark:hover:bg-ai-950/60 hover:text-ai-800 dark:hover:text-ai-300`;
                 const title = snippet ? `${label}${snippet ? ` — ${snippet}` : ''}` : label;
 
                 // Đoạn trích thuộc bài đang mở → tua ngay tại chỗ.
@@ -184,7 +184,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
         )}
         {canRate && (
           <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-            <span className="text-[11px] text-muted-foreground">Câu trả lời này có hữu ích?</span>
+            <span className="text-xs text-muted-foreground">Câu trả lời này có hữu ích?</span>
             <button
               type="button"
               onClick={() => void submitFeedback('up')}
@@ -194,7 +194,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
               title="Hữu ích"
               className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
                 feedback === 'up'
-                  ? 'border-brand-300 bg-brand-50 text-brand-700'
+                  ? 'border-ai-300 bg-ai-50 dark:bg-ai-950/60 text-ai-700 dark:text-ai-300'
                   : 'border-border bg-card text-muted-foreground hover:bg-muted'
               }`}
             >
@@ -209,17 +209,17 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
               title="Chưa hữu ích"
               className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
                 feedback === 'down'
-                  ? 'border-amber-300 bg-amber-50 text-amber-700'
+                  ? 'border-amber-300 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
                   : 'border-border bg-card text-muted-foreground hover:bg-muted'
               }`}
             >
               <ThumbsDown className="h-3.5 w-3.5" aria-hidden />
             </button>
             {feedback && !feedbackError && (
-              <span className="text-[11px] text-muted-foreground">Đã ghi nhận phản hồi</span>
+              <span className="text-xs text-muted-foreground">Đã ghi nhận phản hồi</span>
             )}
             {feedbackError && (
-              <span className="text-[11px] text-red-600">{feedbackError}</span>
+              <span className="text-xs text-red-600 dark:text-red-300">{feedbackError}</span>
             )}
           </div>
         )}
