@@ -1,6 +1,6 @@
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -26,7 +26,7 @@ class ChatTurn(BaseModel):
 
 class RAGQueryRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=4000, description="Câu hỏi của sinh viên")
-    lesson_id: int = Field(..., description="ID bài học để ràng buộc ngữ cảnh (Lesson-bounded)")
+    lesson_id: int = Field(..., gt=0, description="ID bài học để ràng buộc ngữ cảnh (Lesson-bounded)")
     chat_history: Optional[List[ChatTurn]] = Field(
         default=None,
         max_length=12,
@@ -37,8 +37,12 @@ class RAGQueryRequest(BaseModel):
     )
     # Backend xác thực hai trường này từ DB trước khi gửi sang; không tin client.
     lesson_title: Optional[str] = Field(default=None, max_length=512)
+    course_id: Optional[int] = Field(default=None, gt=0)
+    video_start: Optional[int] = Field(default=None, ge=0)
+    video_end: Optional[int] = Field(default=None, ge=0)
+    lesson_excerpt: Optional[str] = Field(default=None, max_length=1400)
     course_level: Optional[str] = Field(default=None, max_length=32)
-    course_category: Optional[str] = Field(default=None, max_length=100)
+    course_category: Optional[str] = Field(default=None, max_length=255)
     grade_label: Optional[str] = Field(default=None, max_length=100)
     target_audience: Optional[str] = Field(default=None, max_length=255)
     # Ngôn ngữ khóa học (vi/en) để gia sư trả lời đúng ngôn ngữ học viên đang học.
@@ -52,8 +56,17 @@ def _history_payload(req: RAGQueryRequest) -> Optional[List[dict]]:
     return [turn.model_dump() for turn in req.chat_history[-settings.RAG_MAX_HISTORY_TURNS :]]
 
 
+def _use_index(request: Request, req: RAGQueryRequest, user_id: Optional[str]) -> bool:
+    if getattr(request.app.state, "vector_ready", True):
+        return True
+    if not (req.course_id and _user_id_from_header(user_id) and (req.lesson_excerpt or "").strip()):
+        raise HTTPException(503, "Kho học liệu tạm thời chưa sẵn sàng.")
+    return False
+
+
 @router.post("/ask", summary="Hỏi đáp gia sư ảo theo ngữ cảnh (Trả về JSON đầy đủ)")
-async def ask_tutor(req: RAGQueryRequest, x_user_id: Optional[str] = Header(default=None)):
+async def ask_tutor(req: RAGQueryRequest, request: Request, x_user_id: Optional[str] = Header(default=None)):
+    use_index = _use_index(request, req, x_user_id)
     try:
         return await rag_pipeline.ask(
             question=req.question,
@@ -61,6 +74,11 @@ async def ask_tutor(req: RAGQueryRequest, x_user_id: Optional[str] = Header(defa
             chat_history=_history_payload(req),
             top_k=req.top_k,
             lesson_title=req.lesson_title,
+            course_id=req.course_id,
+            lesson_excerpt=req.lesson_excerpt,
+            video_start=req.video_start, video_end=req.video_end,
+            use_index=use_index,
+            language=req.language,
             course_level=req.course_level,
             course_category=req.course_category,
             grade_label=req.grade_label,
@@ -76,7 +94,8 @@ async def ask_tutor(req: RAGQueryRequest, x_user_id: Optional[str] = Header(defa
     "/ask/stream",
     summary="Hỏi đáp gia sư ảo Real-time Streaming (SSE Server-Sent Events)",
 )
-async def ask_tutor_stream(req: RAGQueryRequest, x_user_id: Optional[str] = Header(default=None)):
+async def ask_tutor_stream(req: RAGQueryRequest, request: Request, x_user_id: Optional[str] = Header(default=None)):
+    use_index = _use_index(request, req, x_user_id)
     try:
         return StreamingResponse(
             rag_pipeline.ask_stream(
@@ -85,6 +104,10 @@ async def ask_tutor_stream(req: RAGQueryRequest, x_user_id: Optional[str] = Head
                 chat_history=_history_payload(req),
                 top_k=req.top_k,
                 lesson_title=req.lesson_title,
+                course_id=req.course_id,
+                lesson_excerpt=req.lesson_excerpt,
+                video_start=req.video_start, video_end=req.video_end,
+                use_index=use_index,
                 course_level=req.course_level,
                 course_category=req.course_category,
                 grade_label=req.grade_label,

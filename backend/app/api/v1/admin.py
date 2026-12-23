@@ -5,19 +5,20 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, desc, text, update
+from sqlalchemy import select, func, desc, text, update, true
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 import httpx
 
 from app.core.cache import invalidate_course_caches
 from app.core.config import settings
+from app.services.search_text import matches_text
 from app.core.database import get_db
 from app.core.security import get_current_active_user, require_admin
 from app.models.user import User, UserRole
 from app.models.course import Course, CourseStatus
 from app.models.lesson import Lesson
 from app.models.quiz import QuizSubmission
-from app.models.checkout import DemoOrder
 from app.models.audit_log import AuditLog
 from app.models.academic import AcademicProfile, ProfileChangeRequest
 from app.services.audit_service import record_change
@@ -49,70 +50,41 @@ async def get_admin_stats(
     current_user: User = Depends(require_admin),
 ):
     """Lấy thống kê thực tế từ cơ sở dữ liệu PostgreSQL. Chỉ Admin."""
-    # 1. Đếm người dùng
-    user_count = await db.execute(select(func.count(User.id)))
-    total_users = user_count.scalar() or 0
+    from datetime import timedelta
+    from app.models.support import SupportTicket
+    from app.models.teaching import CourseClass
 
-    student_count = await db.execute(select(func.count(User.id)).where(User.role == UserRole.student))
-    total_students = student_count.scalar() or 0
+    today = datetime.now(timezone(timedelta(hours=7))).date()
 
-    instructor_count = await db.execute(select(func.count(User.id)).where(User.role == UserRole.instructor))
-    total_instructors = instructor_count.scalar() or 0
+    def count(column, *conditions):
+        return select(func.count(column)).where(*conditions).scalar_subquery()
 
-    # 2. Đếm khóa học
-    course_count = await db.execute(select(func.count(Course.id)))
-    total_courses = course_count.scalar() or 0
-
-    published_courses = await db.execute(select(func.count(Course.id)).where(Course.status == CourseStatus.published))
-    total_published = published_courses.scalar() or 0
-
-    # 3. Đếm bài học & lượt làm bài
-    lesson_count = await db.execute(select(func.count(Lesson.id)))
-    total_lessons = lesson_count.scalar() or 0
-
-    quiz_sub_count = await db.execute(select(func.count(QuizSubmission.id)))
-    total_submissions = quiz_sub_count.scalar() or 0
-
-    # 4. Đếm số lượng chunks đã số hóa vào pgvector
+    # One round trip for the LMS dashboard, including the pending work queues.
+    users = select(
+        func.count(User.id).label("totalUsers"),
+        func.count().filter(User.role == UserRole.student).label("totalStudents"),
+        func.count().filter(User.role == UserRole.instructor).label("totalInstructors"),
+    ).cte("accounts")
+    courses = select(
+        func.count(Course.id).label("totalCourses"),
+        func.count().filter(Course.status == CourseStatus.published).label("publishedCourses"),
+        func.count().filter(Course.status == CourseStatus.in_review).label("pendingReviews"),
+    ).cte("catalog")
+    metrics = [
+        count(Lesson.id).label("totalLessons"),
+        count(QuizSubmission.id).label("totalQuizSubmissions"),
+        count(SupportTicket.id, SupportTicket.resolved_at.is_(None)).label("openTickets"),
+        count(CourseClass.id, CourseClass.starts_on <= today, CourseClass.ends_on >= today).label("activeClasses"),
+    ]
+    result = await db.execute(select(users, courses, *metrics).select_from(users.join(courses, true())))
+    data = dict(result.mappings().one())
+    # AI owns its table and may still be starting on a new install.
     try:
         async with db.begin_nested():
-            chunk_res = await db.execute(text("SELECT count(*) FROM document_chunks"))
-            total_chunks = chunk_res.scalar() or 0
-    except Exception:
-        total_chunks = 0
-
-    from app.models.teaching import CourseClass
-    from datetime import timedelta
-    today = datetime.now(timezone(timedelta(hours=7))).date()
-    active_classes = await db.scalar(select(func.count(CourseClass.id)).where(
-        CourseClass.starts_on <= today, CourseClass.ends_on >= today))
-    pending_reviews = await db.scalar(select(func.count(Course.id)).where(Course.status == CourseStatus.in_review))
-    pending_profiles = await db.scalar(select(func.count(ProfileChangeRequest.id)).where(ProfileChangeRequest.status == "pending"))
-    from app.models.support import SupportTicket
-    open_tickets = await db.scalar(select(func.count(SupportTicket.id)).where(SupportTicket.resolved_at.is_(None)))
-    demo_stats = {}
-    if settings.demo_checkout_enabled:
-        count, amount = (await db.execute(
-            select(func.count(DemoOrder.id), func.coalesce(func.sum(DemoOrder.amount), 0))
-            .where(DemoOrder.status == "paid")
-        )).one()
-        demo_stats = {"paidDemoOrders": count, "demoAmount": float(amount)}
-
-    return {
-        "success": True,
-        "data": {
-            "openTickets": open_tickets, "activeClasses": active_classes, "pendingReviews": pending_reviews, "pendingProfiles": pending_profiles,
-            "totalUsers": total_users,
-            "totalStudents": total_students,
-            "totalInstructors": total_instructors,
-            "totalCourses": total_courses,
-            "publishedCourses": total_published,
-            "totalLessons": total_lessons,
-            "totalQuizSubmissions": total_submissions,
-            "totalIndexedChunks": total_chunks,
-            **demo_stats,
-        },
-    }
+            data["totalIndexedChunks"] = await db.scalar(text("SELECT count(*) FROM document_chunks"))
+    except SQLAlchemyError:
+        data["totalIndexedChunks"] = None
+    return {"success": True, "data": data}
 
 
 @router.get("/ai-monitoring")
@@ -133,10 +105,10 @@ async def get_ai_monitoring(
     indexed_lessons = 0
     if database_online:
         try:
-            total_chunks = (await db.execute(text("SELECT count(*) FROM document_chunks"))).scalar() or 0
-            indexed_lessons = (
-                await db.execute(text("SELECT count(DISTINCT lesson_id) FROM document_chunks"))
-            ).scalar() or 0
+            async with db.begin_nested():
+                total_chunks, indexed_lessons = (await db.execute(text(
+                    "SELECT count(*), count(DISTINCT lesson_id) FROM document_chunks"
+                ))).one()
         except Exception:
             total_chunks = 0
             indexed_lessons = 0
@@ -148,7 +120,7 @@ async def get_ai_monitoring(
             if response.is_success:
                 health = response.json()
                 ai_service = {
-                    "status": "online" if health.get("status") == "healthy" else "offline",
+                    "status": {"healthy": "online", "degraded": "degraded"}.get(health.get("status"), "offline"),
                     "provider": health.get("ai_provider"),
                     "model": health.get("llm_model"),
                     "version": health.get("version"),
@@ -251,7 +223,7 @@ async def list_users(
         stmt = stmt.where(User.role == role)
 
     if search:
-        stmt = stmt.where(User.name.ilike(f"%{search}%") | User.email.ilike(f"%{search}%"))
+        stmt = stmt.where(matches_text(User.name, search) | User.email.icontains(search, autoescape=True))
 
     total = await db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
     result = await db.execute(stmt.order_by(User.id.desc()).offset(offset).limit(limit))
@@ -370,17 +342,28 @@ async def change_user_role(
 async def list_courses_for_moderation(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
+    q: str = Query("", max_length=100),
+    state: CourseStatus | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int | None = Query(None, ge=1, le=100),
 ):
-    """Danh sách toàn bộ khóa học, bao gồm bản nháp và đã lưu trữ, cho Admin."""
+    filters = []
+    if state:
+        filters.append(Course.status == state)
+    if q.strip():
+        filters.append(matches_text(Course.title, q.strip()) |
+                       Course.instructor.has(matches_text(User.name, q.strip())))
+    total = await db.scalar(select(func.count(Course.id)).where(*filters))
+    lesson_count = (select(func.count(Lesson.id)).where(Lesson.course_id == Course.id)
+                    .correlate(Course).scalar_subquery())
     result = await db.execute(
-        select(Course)
-        .options(selectinload(Course.instructor), selectinload(Course.lessons), selectinload(Course.education_level_rel))
-        .order_by(desc(Course.created_at))
+        select(Course, lesson_count).where(*filters)
+        .options(selectinload(Course.instructor), selectinload(Course.education_level_rel))
+        .order_by(desc(Course.created_at), desc(Course.id)).offset(offset).limit(limit)
     )
-    courses = result.scalars().all()
-
     return {
         "success": True,
+        "total": total,
         "data": [
             {
                 "id": str(course.id),
@@ -393,28 +376,39 @@ async def list_courses_for_moderation(
                 },
                 "level": course.level or "intermediate",
                 "educationLevelName": course.education_level_rel.name if course.education_level_rel else None,
-                "totalLessons": len(course.lessons),
-                "price": float(course.price or 0),
+                "totalLessons": count,
+                "courseReviewRequired": settings.REQUIRE_COURSE_REVIEW,
+                "revision": course.updated_at.isoformat(),
                 "status": course.status.value if hasattr(course.status, "value") else str(course.status),
                 "createdAt": course.created_at.isoformat() if course.created_at else None,
             }
-            for course in courses
+            for course, count in result
         ],
     }
+
+
+class ReviewDecision(BaseModel):
+    review_note: str | None = Field(None, max_length=2000)
+    expected_revision: datetime | None = None
 
 
 @router.patch("/courses/{course_id}/status")
 async def change_course_status(
     course_id: int,
     new_status: CourseStatus = Query(...),
-    review_note: str | None = Query(None, max_length=2000),
+    decision: ReviewDecision | None = None,
+    review_note: str | None = Query(None, max_length=2000, deprecated=True),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     """Xuất bản, đưa về nháp hoặc lưu trữ một khóa học. Chỉ Admin."""
     from app.services.course_service import CourseService
 
-    course = await CourseService.change_status(db, course_id, new_status, current_user, review_note)
+    course = await CourseService.change_status(
+        db, course_id, new_status, current_user,
+        decision.review_note if decision else review_note,
+        expected_revision=decision.expected_revision if decision else None,
+    )
     await db.commit()
     await db.refresh(course)
     await invalidate_course_caches()

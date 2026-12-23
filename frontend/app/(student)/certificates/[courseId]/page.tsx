@@ -6,9 +6,6 @@ import { useParams } from 'next/navigation';
 import {
   Award,
   BookOpen,
-  CheckCircle2,
-  Circle,
-  ClipboardCheck,
   GraduationCap,
   Printer,
   RefreshCw,
@@ -18,26 +15,20 @@ import { studentApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { CompletionChecklist, type Completion } from '@/components/course/CompletionChecklist';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PageHeader } from '@/components/ui/page-header';
 import { ErrorState } from '@/components/ui/empty-state';
-import { ProgressBar } from '@/components/course/ProgressBar';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 
-type CertificateData = {
+import api from '@/lib/api';
+
+type CertificateData = Completion & {
   courseId: string;
   courseTitle: string;
   studentName: string;
   studentEmail: string;
-  isEligible: boolean;
-  completedLessons: number;
-  totalLessons: number;
-  hasQuizzes: boolean;
-  totalQuizzes: number;
-  passedQuizzes: number;
-  quizPassed: boolean;
   certificateCode?: string | null;
   verificationUrl?: string | null;
   issuedAt: string | null;
@@ -84,19 +75,13 @@ export default function CertificatePage() {
     return <PageSkeleton />;
   }
 
-  const lessonsDone = data ? data.completedLessons >= data.totalLessons && data.totalLessons > 0 : false;
-  const progressPercent =
-    data && data.totalLessons > 0
-      ? Math.round((data.completedLessons / data.totalLessons) * 100)
-      : 0;
-
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="print:hidden">
           <PageHeader
-            title="Chứng chỉ hoàn thành khóa học"
-            description="Chứng chỉ được hệ thống cấp tự động khi bạn hoàn thành 100% bài học và đạt yêu cầu bài kiểm tra của khóa."
+            title={data?.isEligible ? 'Chứng nhận hoàn thành khóa học' : 'Điều kiện hoàn thành'}
+            description="Xét bài học bắt buộc, bài tập, từng đề kiểm tra và điểm tổng kết theo quy định của khóa."
             badges={
               data?.isEligible ? [{ label: 'Đủ điều kiện', variant: 'success' as const }] : undefined
             }
@@ -138,76 +123,32 @@ export default function CertificatePage() {
                 </span>
                 <div>
                   <h2 className="text-lg font-bold text-foreground">
-                    Chưa đủ điều kiện cấp chứng chỉ
+                    {data.isComplete ? 'Đã hoàn thành khóa học' : 'Điều kiện còn thiếu'}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Hoàn tất các mục dưới đây cho khóa “{data.courseTitle}” để mở chứng chỉ.
+                    {data.courseTitle}
                   </p>
                 </div>
               </div>
 
-              <div className="space-y-4">
-                <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                      {lessonsDone ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-muted-foreground/50" />
-                      )}
-                      Xem hết bài giảng
-                    </p>
-                    <Badge variant={lessonsDone ? 'success' : 'secondary'}>
-                      {data.completedLessons}/{data.totalLessons} bài
-                    </Badge>
-                  </div>
-                  <ProgressBar value={progressPercent} size="sm" />
-                  {!lessonsDone && (
-                    <Button asChild size="sm" variant="outline" className="mt-1">
-                      <Link href={`/courses/${courseId}/learn`}>
-                        <BookOpen className="h-3.5 w-3.5" />
-                        Học tiếp bài còn lại
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-
-                <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                      {data.quizPassed ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-muted-foreground/50" />
-                      )}
-                      Đạt bài kiểm tra của khóa
-                    </p>
-                    <Badge variant={data.quizPassed ? 'success' : 'secondary'}>
-                      {data.hasQuizzes
-                        ? `${data.passedQuizzes}/${data.totalQuizzes} đề đạt`
-                        : 'Không bắt buộc'}
-                    </Badge>
-                  </div>
-                  {data.hasQuizzes && !data.quizPassed && (
-                    <Button asChild size="sm" variant="outline" className="mt-1">
-                      <Link href={`/courses/${courseId}/learn?tab=quiz`}>
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                        Làm bài kiểm tra của khóa
-                      </Link>
-                    </Button>
-                  )}
-                  {!data.hasQuizzes && (
-                    <p className="text-xs text-muted-foreground">
-                      Khóa học này chưa có đề kiểm tra nên chỉ cần hoàn thành bài giảng.
-                    </p>
-                  )}
-                </div>
-              </div>
+              <CompletionChecklist data={data} courseId={courseId} />
             </CardContent>
           </Card>
         )}
 
-        {!loading && !error && data && data.isEligible && (
+        {!loading && !error && data?.isEligible && !data.certificateCode && (
+          <Card><CardContent className="space-y-4 p-6">
+            <h2 className="font-semibold">Đã hoàn thành · {data.courseTitle}</h2>
+            <p>{data.completedLessons} bài bắt buộc · {data.passedQuizzes} đề đạt · {data.gradedAssignments} bài tập đã chấm{data.grade != null && ` · Điểm tổng kết ${data.grade}/10`}</p>
+            <Button onClick={async () => {
+              setLoading(true)
+              try { setData((await api.post(`/api/v1/student/certificates/${courseId}`)).data.data) }
+              catch { setError('Chưa thể cấp chứng nhận. Vui lòng tải lại điều kiện.') }
+              finally { setLoading(false) }
+            }}>Nhận chứng nhận</Button>
+          </CardContent></Card>
+        )}
+        {!loading && !error && data && data.isEligible && data.certificateCode && (
             <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_230px] print:block">
             <div
               id="certificate-print-root"
@@ -269,7 +210,7 @@ export default function CertificatePage() {
                       Bài kiểm tra đạt
                     </p>
                     <p className="mt-0.5 text-sm font-bold text-foreground">
-                      {data.hasQuizzes ? `${data.passedQuizzes}/${data.totalQuizzes} đề` : 'Không bắt buộc'}
+                      {data.totalQuizzes > 0 ? `${data.passedQuizzes}/${data.totalQuizzes} đề` : 'Không bắt buộc'}
                     </p>
                   </div>
                 </div>

@@ -179,6 +179,7 @@ async def upload_lesson_video(
     course_id: int,
     lesson_id: int,
     file: UploadFile = File(...),
+    transcript: str | None = Form(None),
     current_user: User = Depends(require_instructor),
     db: AsyncSession = Depends(get_db),
 ):
@@ -221,7 +222,7 @@ async def upload_lesson_video(
     lesson.subtitle_srt = None
     lesson.subtitle_checksum = None
     lesson.subtitle_error = None
-    lesson.transcript = None
+    lesson.transcript = (transcript or "").strip() or None
     db.add(material)
     await db.commit()
     await db.refresh(material)
@@ -243,6 +244,18 @@ def _material_dict(material: LessonMaterial) -> dict:
     }
 
 
+def material_status(material: LessonMaterial) -> dict:
+    """Metadata only. Listing processing state must not mint signed links."""
+    return {
+        "id": material.id, "kind": material.kind, "title": material.title,
+        "status": material.status, "error_message": material.error_message,
+        "can_retry": bool(
+            material.status == "failed" and material.kind == "document"
+            and (material.storage_key or material.library_version_id) and material.file_url
+        ),
+    }
+
+
 async def _downloadable_material(material: LessonMaterial) -> dict:
     item = _material_dict(material)
     from app.api.v1.library import library_url
@@ -250,10 +263,7 @@ async def _downloadable_material(material: LessonMaterial) -> dict:
     item["file_url"] = (
         (await library_url(material.file_url) or "") if material.status == "ready" else ""
     )
-    item["can_retry"] = bool(
-        material.status == "failed" and material.kind == "document"
-        and (material.storage_key or material.library_version_id) and material.file_url
-    )
+    item["can_retry"] = material_status(material)["can_retry"]
     return item
 
 
@@ -318,6 +328,17 @@ async def delete_lesson_material(
     material = result.scalar_one_or_none()
     if material is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy học liệu")
+    from app.services.course_service import has_lesson_content
+    removes_video = material.kind == "video" and lesson.video_url == material.file_url
+    if material.status == "ready" and not has_lesson_content(lesson, remove_video=removes_video):
+        course = await db.get(Course, course_id)
+        if course.status == CourseStatus.published:
+            alternative = await db.scalar(select(LessonMaterial.id).where(
+                LessonMaterial.lesson_id == lesson_id, LessonMaterial.id != material_id,
+                LessonMaterial.status == "ready",
+            ).limit(1))
+            if not alternative:
+                raise HTTPException(409, "Đây là học liệu duy nhất của bài đang xuất bản. Hãy thêm nội dung thay thế trước khi xóa.")
     if material.kind == "document":
         ai_url = f"{settings.AI_SERVICE_URL.rstrip('/')}/api/v1/documents/document/material:{material.id}"
         headers = {
@@ -339,7 +360,7 @@ async def delete_lesson_material(
             public_base and material.file_url.startswith(f"{public_base}/")
         )
         await delete_object(object_key, is_remote=is_remote)
-    if material.kind == "video" and lesson.video_url == material.file_url and lesson.source_type == "upload":
+    if removes_video:
         lesson.video_url = None
         lesson.source_type = "manual"
     record_change(db, current_user.id, "material.delete", "material", material.id, lessonId=lesson_id, kind=material.kind)

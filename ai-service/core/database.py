@@ -40,7 +40,7 @@ class Base(DeclarativeBase):
 
 
 # ===== Lifecycle Functions =====
-async def init_db() -> None:
+async def init_db() -> bool:
     """
     Khởi tạo database: kiểm tra kết nối và enable pgvector extension.
     Gọi khi startup application.
@@ -54,21 +54,25 @@ async def init_db() -> None:
             async with engine.begin() as conn:
                 # Kích hoạt pgvector extension (cần thiết cho vector search)
                 try:
-                    await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                    async with conn.begin_nested():
+                        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                     logger.info("pgvector extension enabled")
                 except Exception as ext_err:
-                    logger.warning(f"pgvector extension check note: {ext_err}")
+                    logger.warning("Vector extension check failed", reason=type(ext_err).__name__)
+                    if not await conn.scalar(text("SELECT EXISTS (SELECT FROM pg_extension WHERE extname='vector')")):
+                        return False
 
                 # Tạo tất cả bảng nếu chưa có
                 await conn.run_sync(Base.metadata.create_all)
                 logger.info("Database tables initialized")
-            break
+            return True
         except Exception as e:
-            logger.warning(f"Database connection attempt {attempt}/3 failed: {e}")
+            logger.warning("Database startup check failed", attempt=attempt, reason=type(e).__name__)
             if attempt == 3:
                 logger.error("Could not connect to database on startup. Service will continue running in degraded mode.")
             else:
                 await asyncio.sleep(2)
+    return False
 
 
 async def close_db() -> None:

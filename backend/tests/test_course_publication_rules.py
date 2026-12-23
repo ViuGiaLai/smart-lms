@@ -58,7 +58,12 @@ def test_publication_check_rejects_unfinished_material() -> None:
         CourseService._ensure_publishable(course)
 
     assert raised.value.status_code == 422
-    assert raised.value.detail["errors"] == ['"Bài 1" còn học liệu đang xử lý hoặc bị lỗi.']
+    assert raised.value.detail["errors"] == ['"Bài 1" có học liệu đang xử lý.']
+    course.lessons[0].id = 37
+    course.lessons[0].materials[0].status = "failed"
+    assert CourseService.publication_issues(course) == [
+        {"target": "materials", "lessonId": "37", "message": '"Bài 1" có học liệu bị lỗi.'}
+    ]
 
 
 def test_admin_cannot_return_review_via_metadata_form_without_reason(monkeypatch):

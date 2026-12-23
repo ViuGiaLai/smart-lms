@@ -31,6 +31,9 @@ class Quiz(Base):
     title: Mapped[str] = mapped_column(String(512), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     time_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)  # seconds
+    max_attempts: Mapped[int | None]
+    is_required: Mapped[bool] = mapped_column(Boolean, server_default="true", nullable=False)
+    shuffle: Mapped[bool] = mapped_column(Boolean, server_default="false")
     pass_score: Mapped[float] = mapped_column(Float, default=0.6, nullable=False)  # 0.0 – 1.0
     is_ai_generated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     opens_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -64,7 +67,8 @@ class QuizQuestion(Base):
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     # options stored as JSON list of {"key": "A", "text": "..."}
     options: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    correct_answer: Mapped[str] = mapped_column(String(10), nullable=False)  # "A", "B", "C", "D"
+    kind: Mapped[str] = mapped_column(String(16), server_default="single")
+    correct_answer: Mapped[str] = mapped_column(Text, nullable=False)
     explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -84,6 +88,8 @@ class QuizSubmission(Base):
     # answers: {"question_id": "selected_key"}
     answers: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # 0.0 – 1.0
+    pending_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    review: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     passed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     time_spent: Mapped[int | None] = mapped_column(Integer, nullable=True)  # seconds
 

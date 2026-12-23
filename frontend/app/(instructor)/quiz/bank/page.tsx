@@ -40,6 +40,7 @@ import { EmptyState, ErrorState } from '@/components/ui/empty-state';
 import { PageSkeleton } from '@/components/ui/page-skeleton';
 
 interface QuestionItem {
+  kind?: string;
   id: number;
   questionNumber: number;
   questionText: string;
@@ -248,7 +249,7 @@ export default function QuizBankPage() {
           description={
             searchQuery || selectedCourseFilter !== 'all'
               ? 'Không tìm thấy bộ đề phù hợp với bộ lọc tìm kiếm hiện tại.'
-              : 'Bạn chưa lưu đề thi nào cho các khóa học của mình. Hãy sử dụng Trợ lý AI để tự động tạo đề thi theo chuẩn Bloom chỉ trong vài giây!'
+              : 'Chưa có đề cho khóa học này. Bạn có thể tự soạn câu hỏi hoặc tạo đề từ học liệu.'
           }
         >
           <Button asChild variant="default" size="sm">
@@ -278,7 +279,7 @@ export default function QuizBankPage() {
                     {quiz.isAiGenerated && (
                       <Badge variant="purple" className="rounded-md text-xs font-semibold">
                         <Sparkles className="h-3 w-3 text-ai-500" />
-                        AI Bloom
+                        Đề do AI tạo
                       </Badge>
                     )}
                   </div>
@@ -413,7 +414,7 @@ export default function QuizBankPage() {
                           const optKey = typeof opt === 'object' ? opt.key || String.fromCharCode(65 + optIdx) : String.fromCharCode(65 + optIdx);
                           const optText = typeof opt === 'object' ? opt.text || String(opt) : String(opt);
                           const isCorrect =
-                            String(optKey).toUpperCase() === String(q.correctAnswer).toUpperCase() ||
+                            String(q.correctAnswer).toUpperCase().split(',').includes(String(optKey).toUpperCase()) ||
                             optIdx === q.correctAnswer;
 
                           return (
@@ -482,24 +483,33 @@ function QuizTrial({ quiz, close }: { quiz: QuizBankItem; close: () => void }) {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [checked, setChecked] = useState(false)
   const count = quiz.questions.length
-  const correct = quiz.questions.filter(q => answers[q.id] === q.correctAnswer).length
+  const normalize = (s: string) => String(s || '').trim().toUpperCase().replace(/\s+/g,' ')
+  const autoCount = quiz.questions.filter(q => q.kind !== 'essay').length
+  const correct = quiz.questions.filter(q => q.kind !== 'essay' && normalize(answers[q.id]) === normalize(q.correctAnswer)).length
   return <EditorDialog title={'Làm thử · ' + quiz.title} close={close}>
     <p className="text-sm text-muted-foreground">Bản xem trước dành cho người quản lý đề. Không ghi điểm hoặc tạo lượt thi.</p>
     {quiz.questions.map((question, i) => <fieldset key={question.id} className="min-w-0 space-y-2">
       <legend className="mb-2 break-words font-semibold">{i+1}. {question.questionText}</legend>
+      {!question.options.length && <textarea className="w-full rounded border bg-card p-2" placeholder="Nhập câu trả lời thử" disabled={checked}
+        value={answers[question.id] || ''} onChange={e => setAnswers({...answers,[question.id]: e.target.value})}/>}
       {question.options.map((option, j) => {
         const key = option.key ?? String.fromCharCode(65 + j)
         return <label key={key} className="flex cursor-pointer items-start gap-2 rounded-lg border p-2 hover:bg-muted">
-          <input type="radio" className="mt-1" name={'trial-' + question.id} disabled={checked} checked={answers[question.id] === key}
-            onChange={() => setAnswers(prev => ({ ...prev, [question.id]: key }))}/>
+          <input type={question.kind === 'multiple' ? 'checkbox' : 'radio'} className="mt-1" name={'trial-' + question.id} disabled={checked}
+            checked={answers[question.id]?.split(',').includes(key) || false}
+            onChange={e => {
+              const keys = new Set(answers[question.id]?.split(',').filter(Boolean))
+              if (e.target.checked) keys.add(key); else keys.delete(key)
+              setAnswers({...answers,[question.id]: question.kind === 'multiple' ? Array.from(keys).sort().join(',') : key})
+            }}/>
           <span className="min-w-0 break-words">{key}. {option.text ?? option}</span>
         </label>
       })}
-      {checked && <p className="text-sm text-muted-foreground">Đáp án {question.correctAnswer}. {question.explanation}</p>}
+      {checked && <p className="text-sm text-muted-foreground">{question.kind === 'essay' ? 'Giảng viên chấm.' : 'Đáp án ' + question.correctAnswer + '.'} {question.explanation}</p>}
     </fieldset>)}
     <div className="sticky -bottom-4 flex flex-wrap items-center justify-between gap-2 border-t bg-card py-3 sm:-bottom-6">
-      <p role="status">{checked ? 'Đúng ' + correct + '/' + count : 'Đã chọn ' + Object.keys(answers).length + '/' + count}</p>
-      <Button type="button" disabled={!count || Object.keys(answers).length !== count} onClick={() => {
+      <p role="status">{checked ? 'Đúng ' + correct + '/' + autoCount + ' câu tự động' : 'Đã chọn ' + Object.keys(answers).length + '/' + count}</p>
+      <Button type="button" disabled={!count || quiz.questions.some(q => !answers[q.id]?.trim())} onClick={() => {
         if (checked) setAnswers({})
         setChecked(!checked)
       }}>{checked ? 'Làm lại' : 'Kiểm tra đáp án'}</Button>

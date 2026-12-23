@@ -49,7 +49,7 @@ class LessonResponse(LessonBase):
 class CourseBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=512)
     description: str | None = None
-    price: Decimal = Field(Decimal("0.00"), ge=0)
+    price: Decimal = Field(Decimal("0.00"), ge=0, le=0)
     is_internal: bool = False
     thumbnail: str | None = None
     category: str | None = None
@@ -74,7 +74,7 @@ class CourseUpdate(BaseModel):
     is_internal: bool | None = None
     title: str | None = Field(None, min_length=1, max_length=512)
     description: str | None = None
-    price: Decimal | None = Field(None, ge=0)
+    price: Decimal | None = Field(None, ge=0, le=0)
     thumbnail: str | None = None
     status: CourseStatusLiteral | None = None
     category: str | None = None

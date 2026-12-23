@@ -11,7 +11,10 @@ from sqlalchemy import inspect as sa_inspect, select, func, or_
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.cache import cache_get_json, cache_set_json, invalidate_course_caches
+from app.services.search_text import matches_text
 from app.core.database import get_db
+from app.services.completion import outcomes, check_admission
+from app.models.outcomes import EnrollmentRequest
 from app.core.security import get_current_active_user, get_optional_user, require_instructor
 from app.models.academic import AcademicProfile
 from app.models.course import Course, CourseStatus
@@ -19,13 +22,13 @@ from app.models.enrollment import Enrollment
 from app.models.category import LearningCategory
 from app.models.education_level import EducationLevel
 from app.models.lesson import Lesson
+from app.services.lesson_order import ordered_lessons
 from app.models.quiz import Quiz
 from app.models.review import CourseReview
 from app.models.user import User, UserRole
 from app.schemas.course import CourseCreate, CourseUpdate, CourseResponse
 from app.services.course_service import CourseService, slugify
 from app.api.v1.curriculum import curriculum_sections
-from app.api.v1.quiz import quiz_is_open
 from app.services.enrollment_service import (
     ensure_enrollment,
     enrolled_course_ids,
@@ -60,9 +63,10 @@ def _status_value(course: Course) -> str:
 def _duration_label(seconds: int | None) -> str:
     total = int(seconds or 0)
     if total <= 0:
-        return "0 phút"
-    hours, remainder = divmod(total, 3600)
-    minutes = remainder // 60
+        return "Chưa đặt thời lượng"
+    if total < 60:
+        return f"{total} giây"
+    hours, minutes = divmod((total + 59) // 60, 60)
     if hours and minutes:
         return f"{hours} giờ {minutes} phút"
     if hours:
@@ -92,10 +96,12 @@ def _format_course_dict(
     is_enrolled: bool = False,
     rating_average: float | None = None,
     rating_count: int = 0,
+    lesson_totals: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Helper to convert Course model to frontend-friendly dict with live calculated fields."""
-    actual_lessons_count = len(course.lessons) if course.lessons else 0
-    actual_duration = sum((l.duration or 0) for l in course.lessons) if course.lessons else 0
+    if lesson_totals is None:
+        lesson_totals = (len(course.lessons), sum(l.duration or 0 for l in course.lessons))
+    actual_lessons_count, actual_duration = lesson_totals
     status_value = _status_value(course)
     cat_rel = _eager_attr(course, "learning_category")
     lvl_rel = _eager_attr(course, "education_level_rel")
@@ -107,12 +113,9 @@ def _format_course_dict(
         "slug": course.slug,
         "description": course.description or "",
         "shortDescription": (course.description[:120] + "...") if course.description and len(course.description) > 120 else (course.description or ""),
-        "thumbnail": course.thumbnail
-        or (
-            "https://res.cloudinary.com/dqe5syxc0/image/upload/"
-            "f_auto,q_auto,w_1200/smart-lms/courses/nextjs-ui.jpg"
-        ),
-        "price": float(course.price) if course.price is not None else 0.0,
+        "thumbnail": course.thumbnail or "",
+        "requiresApproval": course.needs_approval,
+        "fixedAdmission": bool(course.price),
         "currency": "VND",
         "level": course.level or "intermediate",
         "categoryId": course.category_id,
@@ -155,11 +158,11 @@ def _format_course_dict(
 
 def _matches_keyword(keyword: str):
     return or_(
-        Course.title.icontains(keyword, autoescape=True),
-        Course.description.icontains(keyword, autoescape=True),
-        Course.instructor.has(User.name.icontains(keyword, autoescape=True)),
-        Course.learning_category.has(LearningCategory.name.icontains(keyword, autoescape=True)),
-        Course.category.icontains(keyword, autoescape=True) & Course.category_id.is_(None),
+        matches_text(Course.title, keyword),
+        matches_text(Course.description, keyword),
+        Course.instructor.has(matches_text(User.name, keyword)),
+        Course.learning_category.has(matches_text(LearningCategory.name, keyword)),
+        matches_text(Course.category, keyword) & Course.category_id.is_(None),
     )
 
 
@@ -175,6 +178,7 @@ async def list_courses(
     target_audience: str | None = None,
     level: str | None = None,
     sortBy: str | None = None,
+    ready: bool = False,
     search: str | None = None,
     current_user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
@@ -190,14 +194,16 @@ async def list_courses(
     # Preserve literal dashes and separators in user input, including the search term.
     filters = json.dumps([
         status or "published", category, category_id, education_level_id,
-        target_audience, level, sortBy, search, page, skip, limit,
+        target_audience, level, sortBy, search, page, skip, limit, ready,
     ])
-    cache_key = "courses:list:v3:" + hashlib.sha256(filters.encode()).hexdigest()
+    cache_key = "courses:list:v4:" + hashlib.sha256(filters.encode()).hexdigest()
     cached = await cache_get_json(cache_key)
     if cached is not None:
         return cached
 
     conditions = [Course.is_internal.is_(False)]
+    if ready:
+        conditions.append(select(Lesson.id).where(Lesson.course_id == Course.id).exists())
     if status:
         conditions.append(Course.status == status)
     else:
@@ -255,8 +261,6 @@ async def list_courses(
     # Order by sortBy parameter
     if sortBy == "newest":
         stmt = stmt.order_by(Course.created_at.desc(), Course.id.desc())
-    elif sortBy == "price":
-        stmt = stmt.order_by(Course.price.asc(), Course.id.asc())
     elif sortBy == "rating":
         # Khóa chưa có đánh giá xếp sau, không bị loại khỏi danh sách.
         rating_subquery = (
@@ -312,6 +316,22 @@ async def list_courses(
     return payload
 
 
+@router.get("/membership")
+async def catalog_membership(ids: list[int] = Query(min_length=1, max_length=50),
+                             user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
+    """Private badges for the current catalog page, separate from its shared cache."""
+    if user.role != UserRole.student:
+        raise HTTPException(403, "Chỉ học viên có trạng thái ghi danh.")
+    query = (select(Course.id, Enrollment.id, EnrollmentRequest.state)
+             .outerjoin(Enrollment, (Enrollment.course_id == Course.id) & (Enrollment.user_id == user.id))
+             .outerjoin(EnrollmentRequest, (EnrollmentRequest.course_id == Course.id)
+                        & (EnrollmentRequest.user_id == user.id) & (Course.approval_required | (Course.price > 0)))
+             .where(Course.id.in_(ids), Course.status == CourseStatus.published, Course.is_internal.is_(False)))
+    return {"data": {str(cid): "enrolled" if enrollment_id else "pending"
+                     for cid, enrollment_id, state in await db.execute(query)
+                     if enrollment_id or state == "pending"}}
+
+
 @router.get("/enrolled")
 async def get_enrolled_courses(
     current_user: User = Depends(get_current_active_user),
@@ -320,71 +340,35 @@ async def get_enrolled_courses(
     """Return enrolled courses with actual progress for the current authenticated user only."""
     from app.models.progress import Progress
     from app.models.enrollment import Enrollment
-    from app.services.enrollment_service import enrolled_course_ids as resolve_enrolled_course_ids
 
     user_id = current_user.id
-    course_ids = await resolve_enrolled_course_ids(db, user_id)
-
-    if not course_ids:
+    rows = (await db.execute(
+        select(Course, Enrollment.enrolled_at)
+        .join(Enrollment, (Enrollment.course_id == Course.id) & (Enrollment.user_id == user_id))
+        .options(joinedload(Course.instructor).load_only(User.name, User.avatar_url, User.is_active),
+                 joinedload(Course.learning_category), joinedload(Course.education_level_rel))
+        .where(Course.status == CourseStatus.published).order_by(Course.id)
+    )).all()
+    if not rows:
         return {"success": True, "data": []}
-
-    stmt = (
-        select(Course)
-        # instructor là quan hệ many-to-one: JOIN trong cùng truy vấn thay vì
-        # thêm 1 round-trip riêng (mỗi round-trip tới DB ở xa tốn ~100-200 ms).
-        .options(
-            joinedload(Course.instructor),
-            selectinload(Course.lessons),
-            selectinload(Course.learning_category),
-            selectinload(Course.education_level_rel),
-        )
-        .where(
-            Course.id.in_(course_ids),
-            Course.status == CourseStatus.published,
-        )
-        .order_by(Course.id.asc())
-    )
-    result = await db.execute(stmt)
-    courses = result.scalars().all()
-
-    # Query progress records for this user across all their lessons
-    p_stmt = select(Progress).where(Progress.user_id == user_id)
-    p_res = await db.execute(p_stmt)
-    user_progress = p_res.scalars().all()
-    progress_by_lesson = {p.lesson_id: p for p in user_progress}
-
-    # Lấy enrollment date cho mỗi course
-    enroll_date_res = await db.execute(
-        select(Enrollment.course_id, Enrollment.enrolled_at).where(
-            Enrollment.user_id == user_id,
-            Enrollment.course_id.in_(course_ids)
-        )
-    )
-    enroll_dates = {row[0]: row[1] for row in enroll_date_res.all()}
-
-    # Số học viên theo khóa lấy từ bảng enrollments (nguồn sự thật duy nhất).
+    course_ids = [course.id for course, _ in rows]
+    # Avoid transferring every transcript, lesson body and historic progress record.
+    touched = Progress.is_completed | (Progress.last_position > 0) | (Progress.percent_complete > 0)
+    activity = (select(Lesson.course_id, func.count(Lesson.id), func.coalesce(func.sum(Lesson.duration), 0),
+                       func.max(Progress.updated_at).filter(touched))
+                .outerjoin(Progress, (Progress.lesson_id == Lesson.id) & (Progress.user_id == user_id))
+                .where(Lesson.course_id.in_(course_ids)).group_by(Lesson.course_id))
+    by_course = {cid: (n, duration, last) for cid, n, duration, last in await db.execute(activity)}
     student_counts = await student_counts_by_course(db, course_ids)
     rating_stats = await rating_stats_by_course(db, course_ids)
-
+    decisions = await outcomes(db, user_id, course_ids)
     enrollments = []
-    for c in courses:
-        c_lessons = c.lessons or []
-        total_l = len(c_lessons)
-
-        completed_count = 0
-        last_accessed = None
-
-        for les in c_lessons:
-            if les.id in progress_by_lesson:
-                p_obj = progress_by_lesson[les.id]
-                if p_obj.is_completed:
-                    completed_count += 1
-                # Giữ mốc truy cập MỚI NHẤT, không phải bài học cuối theo thứ tự.
-                if (p_obj.is_completed or p_obj.last_position or p_obj.percent_complete) and p_obj.updated_at and (last_accessed is None or p_obj.updated_at > last_accessed):
-                    last_accessed = p_obj.updated_at
-
+    for c, enrolled_at in rows:
+        n, duration, last_accessed = by_course.get(c.id, (0, 0, None))
+        decision = decisions.get(c.id, {})
+        total_l = decision.get("totalLessons", 0)
+        completed_count = decision.get("completedLessons", 0)
         pct = round((completed_count / total_l * 100), 1) if total_l > 0 else 0
-        enrolled_at = enroll_dates.get(c.id)
 
         enrollments.append({
             "id": f"enroll-{c.id}-{user_id}",
@@ -393,6 +377,7 @@ async def get_enrolled_courses(
             "course": _format_course_dict(
                 c,
                 student_progress=pct,
+                lesson_totals=(n, duration),
                 total_students=student_counts.get(c.id, 0),
                 is_enrolled=True,
                 rating_average=rating_stats.get(c.id, (None, 0))[0],
@@ -402,7 +387,8 @@ async def get_enrolled_courses(
             "completedLessons": completed_count,
             "totalLessons": total_l,
             "lastAccessedAt": last_accessed.isoformat() if last_accessed else None,
-            "learningStatus": "completed" if total_l and completed_count == total_l else "in_progress" if last_accessed else "not_started",
+            "outcome": decision,
+            "learningStatus": "completed" if decision.get("isComplete") else "in_progress" if last_accessed else "not_started",
             "enrolledAt": enrolled_at.isoformat() if enrolled_at else (c.created_at.isoformat() if c.created_at else None),
         })
 
@@ -582,7 +568,15 @@ async def get_course(
         rating_count=rating_stats.get(course.id, (None, 0))[1],
     )
     from app.core.config import settings
-    data["demoCheckoutEnabled"] = settings.demo_checkout_enabled
+    request = await db.get(EnrollmentRequest, (course.id, current_user.id)) if current_user and course.needs_approval else None
+    prerequisite = await db.get(Course, course.prerequisite_id) if course.prerequisite_id else None
+    data["admission"] = {
+        "approval": course.needs_approval,
+        "state": request.state if request else None, "requestedAt": request.requested_at if request else None,
+        "deadline": course.enrollment_deadline,
+        "limit": course.enrollment_limit,
+        "prerequisite": {"id": prerequisite.id, "title": prerequisite.title} if prerequisite and not prerequisite.is_internal and prerequisite.status == CourseStatus.published else None,
+    }
     data["courseReviewRequired"] = settings.REQUIRE_COURSE_REVIEW
     if _can_manage_course(course, current_user):
         data["reviewNote"] = course.review_note
@@ -594,12 +588,12 @@ async def get_course(
 
     sections = await curriculum_sections(db, course.id)
     section_positions = {section.id: index for index, section in enumerate(sections)}
-    ordered_lessons = sorted(course.lessons, key=lambda lesson: (
+    curriculum_lessons = sorted(course.lessons, key=lambda lesson: (
         section_positions.get(lesson.section_id, len(sections)), lesson.order_index, lesson.id,
     ))
     data["sections"] = [{"id": section.id, "title": section.title} for section in sections]
     lessons_payload = []
-    for lesson in ordered_lessons:
+    for lesson in curriculum_lessons:
         # Chỉ video YouTube ở bài đầu được dùng làm bản xem trước.
         preview_id = None
         if not course.is_internal and lesson.order_index == 1 and lesson.source_type == "youtube":
@@ -616,7 +610,7 @@ async def get_course(
             {
                 "id": str(lesson.id),
                 "title": lesson.title,
-                "description": lesson.description or "",
+                "description": (lesson.description or "") if has_access else "",
                 # `duration` luôn là số giây để mọi client tính toán thống nhất;
                 # nhãn hiển thị nằm ở `durationText`.
                 "duration": lesson.duration or 0,
@@ -624,17 +618,19 @@ async def get_course(
                 "durationText": _duration_label(lesson.duration),
                 "videoUrl": resolved_video_url,
                 "video_url": resolved_video_url,
-                "transcript": (lesson.transcript or "") if has_access else "",
+                "transcript": (lesson.transcript or lesson.subtitle_srt or "") if has_access else "",
                 "resources_url": (lesson.resources_url or "") if has_access else "",
                 "order": lesson.order_index,
                 "section_id": lesson.section_id,
                 "isFree": is_preview,
+                "required": lesson.is_required,
                 "youtubeVideoId": (preview_id or lesson.youtube_video_id) if unlocked else None,
                 "subtitleStatus": lesson.subtitle_status or "none",
                 "subtitleLanguage": lesson.subtitle_language,
             }
         )
     data["lessons"] = lessons_payload
+    data["quizCount"] = len(course.quizzes)
     if course.instructor and course.instructor.is_active and course.instructor.role == UserRole.instructor:
         instructor_profile = await db.get(AcademicProfile, course.instructor_id)
         data["instructor"]["publicProfile"] = bool(instructor_profile and instructor_profile.is_public)
@@ -644,19 +640,21 @@ async def get_course(
             "lesson_id": str(quiz.lesson_id) if quiz.lesson_id is not None else None,
             "title": quiz.title,
             "description": quiz.description,
+            "question_count": len(quiz.questions), "is_required": quiz.is_required,
+            "max_attempts": quiz.max_attempts, "shuffle": quiz.shuffle, "pass_score": quiz.pass_score,
             "opens_at": quiz.opens_at,
             "closes_at": quiz.closes_at,
             "questions": [
                 {
                     "id": str(q.id),
                     "question_text": q.question_text,
-                    "options": q.options,
+                    "options": q.options, "kind": q.kind,
                     "correct_answer": q.correct_answer if include_answers else None,
                     "correct": q.correct_answer if include_answers else None,
                     "explanation": q.explanation if include_answers else None,
                     "order_index": q.order_index,
                 }
-                for q in quiz.questions if include_answers or quiz_is_open(quiz, datetime.now(timezone.utc))
+                for q in quiz.questions if include_answers
             ],
         }
         for quiz in (course.quizzes or []) if has_access
@@ -676,40 +674,36 @@ async def enroll_course(
     """Enroll into a course, create Enrollment record and initialize progress for first lesson."""
     if _role_value(current_user) != UserRole.student.value:
         raise HTTPException(status_code=403, detail="Chỉ học viên có thể ghi danh khóa học.")
-    c_res = await db.execute(select(Course).where(Course.id == course_id))
-    course = c_res.scalar_one_or_none()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Khóa học không tồn tại")
-    if course.is_internal:
-        raise HTTPException(404, "Khóa học không mở ghi danh công khai.")
-
-    # Không cho ghi danh khóa chưa xuất bản (trừ khi chính giảng viên/admin thao tác).
-    if course.status != CourseStatus.published and not _can_manage_course(course, current_user):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Khóa học không tồn tại")
-
+    from app.models.enrollment import Enrollment
     from app.models.progress import Progress
     from sqlalchemy.dialects.postgresql import insert
-    from app.services.enrollment_service import ensure_enrollment, enrolled_course_ids
+    from app.services.enrollment_service import ensure_enrollment
 
     user_id = current_user.id
-
-    # Khóa học có giá chỉ được mở bằng luồng thanh toán/cấp quyền chuyên biệt.
-    if (
-        course.price
-        and float(course.price) > 0
-        and not _can_manage_course(course, current_user)
-        and course_id not in await enrolled_course_ids(db, user_id)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Khóa học có thu phí. Vui lòng hoàn tất thanh toán để kích hoạt khóa học.",
-        )
-
+    course = await db.get(Course, course_id, with_for_update=True)
+    if not course or course.is_internal or course.status != CourseStatus.published:
+        raise HTTPException(404, "Khóa học không mở ghi danh công khai.")
+    existing = await db.scalar(select(Enrollment.id).where(
+        Enrollment.user_id == user_id, Enrollment.course_id == course_id))
+    if existing:
+        return {"success": True, "data": {"courseId": str(course_id), "status": "enrolled"}}
+    if course.needs_approval:
+        from app.api.v1.notifications import notify
+        await check_admission(db, user_id, course)
+        request = await db.get(EnrollmentRequest, (course.id, user_id))
+        if not request or request.state != "pending":
+            request = request or EnrollmentRequest(course_id=course.id, user_id=user_id)
+            request.state = "pending"
+            request.requested_at = datetime.now(timezone.utc)
+            request.reviewed_at = request.reviewer_id = None
+            db.add(request)
+            notify(db, course.instructor_id, f"Yêu cầu ghi danh mới · {course.title}", f"/courses/{course.id}/manage#rules")
+        return {"success": True, "data": {"status": "pending", "courseId": str(course_id), "requestedAt": request.requested_at}}
     # Tạo enrollment record (idempotent)
     await ensure_enrollment(db, user_id, course_id)
 
     first_lesson_res = await db.execute(
-        select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.order_index.asc()).limit(1)
+        ordered_lessons(course_id, Lesson).limit(1)
     )
     first_lesson = first_lesson_res.scalar_one_or_none()
     if first_lesson:
@@ -739,9 +733,9 @@ async def get_course_progress(
 
     await require_course_access(db, current_user, course_id)
 
-    l_stmt = select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.order_index, Lesson.id)
+    l_stmt = ordered_lessons(course_id, Lesson.id, Lesson.is_required)
     l_res = await db.execute(l_stmt)
-    lessons = l_res.scalars().all()
+    lessons = l_res.all()
     lesson_ids = [l.id for l in lessons]
 
     if lesson_ids:
@@ -752,13 +746,20 @@ async def get_course_progress(
         progress_records = []
 
     completed_ids = [str(p.lesson_id) for p in progress_records if p.is_completed]
-    total = len(lessons)
-    pct = round((len(completed_ids) / total * 100), 1) if total > 0 else 0
-    # Sort progress records by updated_at to get the most recently accessed lesson
-    sorted_records = sorted(progress_records, key=lambda p: p.updated_at or datetime.min.replace(tzinfo=timezone.utc))
-    last_lesson = str(lesson_ids[0]) if lesson_ids else None
-    if sorted_records:
-        last_lesson = str(sorted_records[-1].lesson_id)
+    required = {str(l.id) for l in lessons if l.is_required}
+    total = len(required)
+    pct = round((len(required.intersection(completed_ids)) / total * 100), 1) if total > 0 else 0
+    active = [p for p in progress_records if p.is_completed or p.percent_complete or p.last_position]
+    active.sort(key=lambda p: (p.updated_at, p.id), reverse=True)
+    done = set(completed_ids)
+    remaining = [str(l.id) for l in lessons if str(l.id) not in done]
+    last_lesson = str(active[0].lesson_id) if active else None
+    # A mandatory lesson takes priority over an optional video opened more recently.
+    mandatory = [lid for lid in remaining if lid in required]
+    candidates = set(mandatory or remaining)
+    resume = next((str(p.lesson_id) for p in active if str(p.lesson_id) in candidates), None)
+    if not resume:
+        resume = (mandatory or remaining or [last_lesson])[0]
 
     return {
         "success": True,
@@ -767,7 +768,9 @@ async def get_course_progress(
             "completedLessons": completed_ids,
             "totalLessons": total,
             "percentage": pct,
-            "lastLessonId": last_lesson,
+            "lastLessonId": last_lesson or resume,
+            "resumeLessonId": resume,
+            "percentages": {str(p.lesson_id): p.percent_complete for p in active},
             "positions": {str(record.lesson_id): record.last_position for record in progress_records if not record.is_completed},
         },
     }
@@ -781,13 +784,8 @@ async def mark_lesson_complete(
     payload: dict[str, Any] | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    """Mark a lesson complete and persist in PostgreSQL for the CURRENT user.
-
-    Yeu cau dang nhap: khong con ghi tien do cho user dau tien/id=1 khi thieu token.
-    """
-    from app.models.progress import Progress
+    """Record the student's explicit acknowledgement for an enrolled lesson."""
     from app.services.enrollment_service import require_course_access
-    from datetime import datetime, timezone
 
     payload = payload or {}
     user_id = current_user.id
@@ -831,7 +829,9 @@ async def create_course(
     current_user: User = Depends(require_instructor),
     db: AsyncSession = Depends(get_db),
 ) -> Course:
-    """Create a new course (instructor/admin only)."""
+    """Instructors author their courses. Platform accounts only moderate."""
+    if current_user.role != UserRole.instructor:
+        raise HTTPException(403, "Chỉ giảng viên được tự tạo khóa học. Quản trị viên có thể giao đề cương đã duyệt cho giảng viên.")
     course = await CourseService.create(db, payload, instructor_id=current_user.id)
     await db.commit()
     await invalidate_course_caches()
@@ -865,14 +865,76 @@ async def delete_course(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/{course_id}/publication")
+async def publication_check(
+    course_id: int, response: Response,
+    current_user: User = Depends(require_instructor),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.v1.documents import material_status
+    from app.core.config import settings
+
+    course = await CourseService._get_or_404(db, course_id)
+    CourseService._check_ownership(course, current_user)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {
+        "status": course.status.value,
+        "reviewRequired": settings.REQUIRE_COURSE_REVIEW,
+        "reviewNote": course.review_note,
+        "revision": course.updated_at.isoformat(),
+        "issues": CourseService.publication_issues(course),
+        "materials": {
+            str(lesson.id): [material_status(m) for m in lesson.materials]
+            for lesson in course.lessons
+        },
+    }
+
+
+@router.patch("/{course_id}/restore-draft")
+async def restore_draft(
+    course_id: int,
+    expected_revision: datetime,
+    current_user: User = Depends(require_instructor),
+    db: AsyncSession = Depends(get_db),
+):
+    await CourseService.change_status(
+        db, course_id, CourseStatus.draft, current_user,
+        expected_status=CourseStatus.archived, expected_revision=expected_revision,
+    )
+    await db.commit()
+    await invalidate_course_caches()
+    return {"status": "draft"}
+
+
+@router.patch("/{course_id}/withdraw-review")
+async def withdraw_review(
+    course_id: int,
+    expected_revision: datetime,
+    current_user: User = Depends(require_instructor),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.role != UserRole.instructor:
+        raise HTTPException(403, "Chỉ giảng viên phụ trách mới được rút yêu cầu duyệt.")
+    await CourseService.change_status(
+        db, course_id, CourseStatus.draft, current_user,
+        expected_status=CourseStatus.in_review, expected_revision=expected_revision,
+    )
+    await db.commit()
+    await invalidate_course_caches()
+    return {"status": "draft"}
+
+
 @router.patch("/{course_id}/publish", response_model=CourseResponse)
 async def publish_course(
     course_id: int,
+    expected_revision: datetime | None = None,
     current_user: User = Depends(require_instructor),
     db: AsyncSession = Depends(get_db),
 ) -> Course:
     """Publish a draft course."""
-    course = await CourseService.change_status(db, course_id, CourseStatus.published, current_user)
+    course = await CourseService.change_status(
+        db, course_id, CourseStatus.published, current_user, expected_revision=expected_revision,
+    )
     await db.commit()
     await invalidate_course_caches()
     return course

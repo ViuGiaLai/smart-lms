@@ -3,7 +3,9 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { chromium } = require('playwright-core')
 
-const host = 'http://127.0.0.1:3000'
+const uiPort = process.env.LMS_QA_UI_PORT || '3000'
+assert(/^\d{1,5}$/.test(uiPort))
+const host = 'http://127.0.0.1:' + uiPort
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 
 async function closeDialog(page, opener, cancel = false) {
@@ -18,22 +20,30 @@ async function closeDialog(page, opener, cancel = false) {
 test('Giữ đúng lớp, vị trí cuộn và tiêu điểm khi đóng hộp thoại', async t => {
   const { LMS_QA_EMAIL, LMS_QA_PASSWORD, LMS_QA_PORT } = process.env
   assert(LMS_QA_EMAIL && LMS_QA_PASSWORD, 'Thiếu tài khoản giảng viên kiểm thử')
-  assert(!LMS_QA_PORT || /^\d{1,5}$/.test(LMS_QA_PORT))
+  assert.equal(process.env.LMS_QA_DATABASE, '1')
+  assert(/^\d{1,5}$/.test(LMS_QA_PORT) && +LMS_QA_PORT > 0 && +LMS_QA_PORT <= 65535)
+  assert.notEqual(+LMS_QA_PORT, 8000)
   const browser = await chromium.launch({ channel: 'chrome' })
   t.after(() => browser.close())
   const page = await browser.newPage({ reducedMotion: 'reduce' })
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))
-  if (LMS_QA_PORT) {
-    await page.route(/^http:\/\/(localhost|127\.0\.0\.1):8000\//, async route => {
-      const url = new URL(route.request().url())
-      url.hostname = '127.0.0.1'
-      url.port = LMS_QA_PORT
-      const response = await route.fetch({ url: url.href })
-      await route.fulfill({ response })
-    })
-  }
+  await page.route('**/*',async route=>{
+    const url = new URL(route.request().url())
+    if (!['localhost','127.0.0.1'].includes(url.hostname)) return route.abort()
+    if (!url.pathname.startsWith('/api/v1/')) return url.origin===host ? route.continue() : route.abort()
+    if (!['GET','OPTIONS'].includes(route.request().method()) && url.pathname!=='/api/v1/auth/login') {
+      errors.push(url.pathname)
+      return route.abort()
+    }
+    url.hostname = '127.0.0.1'
+    url.port = LMS_QA_PORT
+    const response = await route.fetch({url: url.href, maxRedirects: 0})
+    await route.fulfill({response, headers: {
+      'access-control-allow-origin':host, 'access-control-allow-credentials':'true'
+    }})
+  })
   await page.goto(host + '/?auth=login')
   const dialog = page.getByRole('dialog')
   await dialog.locator('#email').fill(LMS_QA_EMAIL)

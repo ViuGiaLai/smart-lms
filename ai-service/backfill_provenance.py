@@ -46,6 +46,11 @@ def parse_timestamp_range(value: object) -> tuple[int, int] | None:
 
 
 def infer_source(metadata: dict, document_id: str | None) -> str:
+    if metadata.get("page") is not None or any(
+        re.search(r"\.(?:pdf|docx?|pptx?|xlsx?)(?:$|[?#])", str(name or ""), re.I)
+        for name in (metadata.get("filename"), document_id)
+    ):
+        return "document"
     if metadata.get("source_type"):
         return str(metadata["source_type"])
     # Chunk transcript cũ có thể chỉ lưu khoảng thời gian dạng chuỗi, hoặc

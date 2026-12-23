@@ -94,16 +94,8 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
       const refreshToken = resData.refreshToken || resData.refresh_token
       const userRole = resData.user?.role || role
 
-      if (accessToken) localStorage.setItem('accessToken', accessToken)
-      if (refreshToken) localStorage.setItem('refreshToken', refreshToken)
-      if (resData.user) {
-        localStorage.setItem('currentUser', JSON.stringify(resData.user))
-        login(resData.user as any, accessToken, refreshToken)
-        window.dispatchEvent(new Event('auth-change'))
-      } else {
-        login({ id: '', email: '', role: userRole as any }, accessToken, refreshToken)
-        window.dispatchEvent(new Event('auth-change'))
-      }
+      if (!accessToken || !refreshToken || !resData.user?.id) throw new Error('Phiên đăng nhập không đầy đủ.')
+      login(resData.user, accessToken, refreshToken)
 
       const nextPath = resolveNextPath()
       if (nextPath) {
@@ -129,16 +121,8 @@ export default function LoginForm({ switchHref }: { switchHref: string }) {
       const refreshToken = resData.refreshToken || resData.refresh_token
       const role = resData.user?.role || 'student'
 
-      if (accessToken) localStorage.setItem('accessToken', accessToken)
-      if (refreshToken) localStorage.setItem('refreshToken', refreshToken)
-      if (resData.user) {
-        localStorage.setItem('currentUser', JSON.stringify(resData.user))
-        login(resData.user as any, accessToken, refreshToken)
-        window.dispatchEvent(new Event('auth-change'))
-      } else {
-        login({ id: '', email: '', role: role as any }, accessToken, refreshToken)
-        window.dispatchEvent(new Event('auth-change'))
-      }
+      if (!accessToken || !refreshToken || !resData.user?.id) throw new Error('Phiên đăng nhập không đầy đủ.')
+      login(resData.user, accessToken, refreshToken)
 
       // Điều hướng thông minh theo vai trò (ưu tiên trang bị chặn trước đó)
       const nextPath = resolveNextPath()

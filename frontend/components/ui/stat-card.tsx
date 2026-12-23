@@ -31,23 +31,23 @@ export function StatCard({
   className,
 }: StatCardProps) {
   return (
-    <Card className={cn('flex items-center gap-3 p-4 sm:p-5', className)}>
+    <Card className={cn('flex min-w-0 items-start gap-2 p-2.5 sm:gap-2.5 sm:p-4', className)}>
       <span
         className={cn(
-          'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
+          'flex h-8 w-8 shrink-0 sm:h-10 sm:w-10 items-center justify-center rounded-xl',
           accentStyles[accent],
         )}
       >
-        <Icon className="h-5 w-5" />
+        <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-[13px] font-medium text-muted-foreground">
+        <p className="break-words text-xs font-medium text-muted-foreground">
           {label}
         </p>
         {loading ? (
           <Skeleton className="mt-1 h-6 w-16" />
         ) : (
-          <p className="mt-1 text-2xl font-bold tabular-nums leading-tight text-foreground">{value}</p>
+          <p className="mt-1 sm:mt-1.5 break-words text-base sm:text-xl font-bold tabular-nums leading-tight text-foreground">{value}</p>
         )}
       </div>
     </Card>

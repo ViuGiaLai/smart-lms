@@ -60,6 +60,8 @@ class QuizGenerator:
         lesson_id: Optional[int] = None,
         language: str = "vi",
         user_id: Optional[int] = None,
+        course_title: Optional[str] = None,
+        lesson_title: Optional[str] = None,
     ) -> QuizSet:
         """
         Sinh câu hỏi trắc nghiệm từ nội dung với cơ chế đa mô hình dự phòng (Cascading Multi-Model Fallback).
@@ -78,6 +80,8 @@ class QuizGenerator:
             num_questions=num_questions,
             difficulty=str(difficulty.value if hasattr(difficulty, "value") else difficulty),
             language=language,
+            course_title=course_title,
+            lesson_title=lesson_title,
             bloom_level=bloom_level,
         )
 

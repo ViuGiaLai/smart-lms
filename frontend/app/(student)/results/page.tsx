@@ -1,8 +1,11 @@
 'use client';
 
+import QuizAttemptReview from '@/components/course/QuizAttemptReview'
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { ReviewLessonLink } from '@/components/course/ReviewLessonLink';
+import { Suspense, useState } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import {
   Award,
   CheckCircle2,
@@ -10,11 +13,10 @@ import {
   GraduationCap,
   Percent,
   RefreshCw,
-  RotateCcw,
   Target,
   XCircle,
 } from 'lucide-react';
-import { studentApi } from '@/lib/api';
+import { useStudentFeed } from '@/lib/hooks/useStudentFeed';
 import { useAuth } from '@/lib/auth-context';
 import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
 import { Button } from '@/components/ui/button';
@@ -31,18 +33,23 @@ type ResultItem = {
   id: number | string;
   quizId?: string;
   quizTitle: string;
+  isRequired: boolean;
+  lessonId?: number | null;
   courseId?: string;
   courseTitle: string;
-  score: number;
+  score: number | null;
   passed: boolean;
+  pendingReview?: boolean;
+  feedback?: string;
   submittedAt?: string | null;
   totalQuestions?: number | null;
 };
 
-type StatusFilter = 'all' | 'passed' | 'failed';
+type StatusFilter = 'pending' | 'all' | 'passed' | 'failed';
 
 const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
   { value: 'all', label: 'Tất cả' },
+  { value: 'pending', label: 'Chờ chấm' },
   { value: 'passed', label: 'Đạt' },
   { value: 'failed', label: 'Chưa đạt' },
 ];
@@ -53,65 +60,23 @@ function toPercent(score: number) {
 }
 
 export default function ResultsPage() {
+  return <Suspense fallback={<PageSkeleton />}><ResultsBody /></Suspense>
+}
+
+function ResultsBody() {
+  const router = useRouter();
+  const target = useSearchParams().get('quiz') || '';
+  const quiz = /^[1-9]\d{0,9}$/.test(target) ? target : '';
   const { isAuthorized } = useRoleGuard(['student']);
   const { isLoading: authLoading } = useAuth();
-  const [results, setResults] = useState<ResultItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [courseFilter, setCourseFilter] = useState('all');
-
-  const loadResults = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await studentApi.getResults();
-      setResults(response.data?.data || []);
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Không thể tải kết quả học tập.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (isAuthorized && !authLoading) void loadResults();
-  }, [authLoading, isAuthorized]);
-
-  const summary = useMemo(() => {
-    if (results.length === 0) {
-      return { average: 0, passRate: 0, best: 0 };
-    }
-    const totalPercent = results.reduce((acc, item) => acc + toPercent(item.score), 0);
-    const best = results.reduce((acc, item) => Math.max(acc, toPercent(item.score)), 0);
-    const passed = results.filter((item) => item.passed).length;
-    return {
-      average: Math.round(totalPercent / results.length),
-      passRate: Math.round((passed / results.length) * 100),
-      best,
-    };
-  }, [results]);
-
-  const courses = useMemo(() => {
-    const map = new Map<string, string>();
-    results.forEach((item) => {
-      if (item.courseId) map.set(item.courseId, item.courseTitle);
-    });
-    return Array.from(map, ([id, title]) => ({ id, title }));
-  }, [results]);
-
-  const visibleResults = useMemo(
-    () =>
-      results.filter((item) => {
-        if (status === 'passed' && !item.passed) return false;
-        if (status === 'failed' && item.passed) return false;
-        if (courseFilter !== 'all' && item.courseId !== courseFilter) return false;
-        return true;
-      }),
-    [results, status, courseFilter],
-  );
-
-  const isFiltering = status !== 'all' || courseFilter !== 'all';
+  const feed = useStudentFeed<ResultItem>('results', {state: status, course: quiz ? undefined : courseFilter, quiz});
+  const {rows: visibleResults, problem: error, isLoading: loading, refetch: loadResults} = feed;
+  const courses = feed.first?.courses ?? [];
+  const summary = feed.first?.summary;
+  const total = summary?.total ?? 0;
+  const metric = (value?: number | null) => value == null ? '—' : toPercent(value) + '%';
 
   if (!isAuthorized || authLoading) {
     return <PageSkeleton />;
@@ -122,7 +87,7 @@ export default function ResultsPage() {
       <div className="mx-auto max-w-[1440px] space-y-4">
         <PageHeader
           title="Kết quả học tập"
-          description="Điểm số, trạng thái đạt và số câu của từng bài kiểm tra bạn đã nộp. Bấm “Làm lại” để ôn luyện ngay trên chính đề đó."
+          description={`Thống kê ${quiz ? 'đề đang xem' : courseFilter !== 'all' ? 'khóa học đã chọn' : 'tất cả khóa học'}. Thống kê gồm các lượt đã chấm, kể cả đề tự luyện. Điểm tổng kết khóa học chỉ dùng hoạt động bắt buộc.`}
           actions={[
             {
               label: 'Làm mới',
@@ -134,7 +99,7 @@ export default function ResultsPage() {
 
         {loading && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
               {[...Array(4)].map((_, i) => (
                 <Card key={i} className="p-5">
                   <Skeleton className="h-3 w-24" />
@@ -147,7 +112,7 @@ export default function ResultsPage() {
                 <div key={i} className="flex items-center justify-between gap-3 p-5">
                   <div className="space-y-2">
                     <Skeleton className="h-4 w-40" />
-                    <Skeleton className="h-3 w-64" />
+                    <Skeleton className="h-3 w-40 sm:w-64" />
                   </div>
                   <Skeleton className="h-9 w-16" />
                 </div>
@@ -160,27 +125,29 @@ export default function ResultsPage() {
           <ErrorState message={error} actionLabel="Thử lại" onAction={() => void loadResults()} />
         )}
 
-        {!loading && !error && results.length === 0 && (
+        {!loading && !error && total === 0 && (
           <EmptyState
             icon={<Award className="h-6 w-6" />}
-            title="Chưa có kết quả nào"
-            description="Nộp một bài kiểm tra trắc nghiệm để xem điểm và trạng thái đạt tại đây."
+            title={quiz || courseFilter !== 'all' ? "Không có kết quả phù hợp" : "Chưa có kết quả nào"}
+            description="Sau khi bạn nộp bài kiểm tra, kết quả sẽ hiện ở đây."
           >
-            <Button asChild size="sm" className="mt-1">
-              <Link href="/quizzes">Xem bài kiểm tra</Link>
-            </Button>
+            {quiz || courseFilter !== 'all' ? (
+              <Button size="sm" onClick={() => {setStatus('all');setCourseFilter('all');router.replace('/results')}}>Xem tất cả kết quả</Button>
+            ) : <Button asChild size="sm"><Link href="/quizzes">Xem bài kiểm tra</Link></Button>}
           </EmptyState>
         )}
 
-        {!loading && !error && results.length > 0 && (
+        {!loading && !error && total > 0 && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <StatCard icon={Award} label="Bài đã nộp" value={`${results.length} bài`} accent="violet" />
-              <StatCard icon={Percent} label="Điểm trung bình" value={`${summary.average}%`} accent="primary" />
-              <StatCard icon={Target} label="Tỉ lệ đạt" value={`${summary.passRate}%`} accent="emerald" />
-              <StatCard icon={CheckCircle2} label="Điểm cao nhất" value={`${summary.best}%`} accent="amber" />
+            <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
+              <StatCard icon={Award} label="Lượt nộp" value={`${total} lượt`} accent="violet" />
+              <StatCard icon={Percent} label="Điểm trung bình" value={metric(summary?.average)} accent="primary" />
+              <StatCard icon={Target} label="Tỉ lệ đạt" value={metric(summary?.passRate)} accent="emerald" />
+              <StatCard icon={CheckCircle2} label="Điểm cao nhất" value={metric(summary?.best)} accent="amber" />
             </div>
 
+      {quiz && <div className="flex flex-wrap items-center gap-3 text-sm">Đang xem lịch sử một đề
+        <Button variant="outline" size="sm" onClick={() => {setStatus('all');setCourseFilter('all');router.replace('/results')}}>Xem tất cả kết quả</Button></div>}
       <FilterWorkspace filters={<>
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -198,7 +165,7 @@ export default function ResultsPage() {
                 ))}
               </div>
 
-              {courses.length > 1 && (
+              {!quiz && courses.length > 1 && (
                 <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
                   <GraduationCap className="h-4 w-4" />
                   <span className="block">Lọc theo khóa học</span>
@@ -219,7 +186,7 @@ export default function ResultsPage() {
             </div>
       </>}>
 
-            {visibleResults.length === 0 ? (
+            {feed.updating ? <p role="status">Đang lọc kết quả…</p> : visibleResults.length === 0 ? (
               <EmptyState
                 icon={<Award className="h-6 w-6" />}
                 title="Không có bài nào khớp bộ lọc"
@@ -232,6 +199,7 @@ export default function ResultsPage() {
                   className="mt-1"
                   onClick={() => {
                     setStatus('all');
+                    if (quiz) router.replace('/results');
                     setCourseFilter('all');
                   }}
                 >
@@ -242,7 +210,7 @@ export default function ResultsPage() {
               <Card>
                 <CardContent className="divide-y divide-border p-0">
                   {visibleResults.map((result) => {
-                    const percent = toPercent(result.score);
+                    const percent = toPercent(result.score ?? 0);
                     return (
                       <div
                         key={result.id}
@@ -250,7 +218,8 @@ export default function ResultsPage() {
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="truncate font-bold text-foreground">{result.quizTitle}</h2>
+                            <h2 className="break-words font-bold text-foreground">{result.quizTitle}</h2>
+                            {result.isRequired === false && <span className="text-xs text-muted-foreground">Tự luyện · Không tính vào điểm tổng kết</span>}
                             {result.totalQuestions ? (
                               <Badge variant="secondary" className="shrink-0">
                                 {result.totalQuestions} câu
@@ -271,8 +240,9 @@ export default function ResultsPage() {
                           </p>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3 sm:gap-4">
-                          <div className="text-right">
+                        <div className="flex min-w-0 flex-wrap items-center gap-3 sm:justify-end sm:gap-4">
+                          {result.feedback && <p className="max-w-xs whitespace-pre-wrap break-words text-sm">{result.feedback}</p>}
+                          {result.pendingReview ? <Badge variant="secondary">Chờ chấm tự luận</Badge> : <div className="text-right">
                             <p
                               className={cn(
                                 'text-lg font-bold leading-tight',
@@ -294,18 +264,14 @@ export default function ResultsPage() {
                               )}
                               {result.passed ? 'Đạt' : 'Chưa đạt'}
                             </span>
-                          </div>
+                          </div>}
 
-                          {result.quizId && (
-                            <Button asChild variant="outline" size="sm">
-                              <Link
-                                href={`/quiz/${result.quizId}${result.courseId ? `?courseId=${result.courseId}` : ''}`}
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                Làm lại
-                              </Link>
-                            </Button>
+                          {result.lessonId && result.courseId && !result.pendingReview && !result.passed && (
+                            <ReviewLessonLink courseId={result.courseId} lessonId={result.lessonId} />
                           )}
+                          {result.quizId && <QuizAttemptReview id={result.id} title={result.quizTitle} date={result.submittedAt}/>}
+                          {result.quizId && <Link className="text-sm font-medium text-primary hover:underline"
+                            href={`/quiz/${result.quizId}?courseId=${result.courseId}`}>Thông tin đề</Link>}
                         </div>
                       </div>
                     );
@@ -314,11 +280,7 @@ export default function ResultsPage() {
               </Card>
             )}
 
-            {isFiltering && visibleResults.length > 0 && (
-              <p className="text-center text-xs text-muted-foreground">
-                Đang hiển thị {visibleResults.length}/{results.length} bài làm.
-              </p>
-            )}
+            {feed.hasNextPage && <Button disabled={feed.isFetching || feed.updating} variant="outline" onClick={() => void feed.fetchNextPage()}>Tải thêm kết quả</Button>}
       </FilterWorkspace>
           </>
         )}

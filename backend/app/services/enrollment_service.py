@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,19 @@ from app.models.user import User, UserRole
 
 async def ensure_enrollment(db: AsyncSession, user_id: int, course_id: int) -> Enrollment:
     """Tạo bản ghi ghi danh nếu chưa có. Idempotent."""
+    from app.services.completion import check_admission
+    course = await db.get(Course, course_id, with_for_update=True, populate_existing=True)
+    if not course:
+        raise HTTPException(404, "Không tìm thấy khóa học.")
+    existing = await db.scalar(select(Enrollment).where(Enrollment.course_id == course_id, Enrollment.user_id == user_id))
+    if existing:
+        return existing
+    await check_admission(db, user_id, course)
+    # A previously moderated course can switch to open, paid or invitation access.
+    from app.models.outcomes import EnrollmentRequest
+    await db.execute(update(EnrollmentRequest).where(
+        EnrollmentRequest.course_id == course_id, EnrollmentRequest.user_id == user_id,
+        EnrollmentRequest.state == "pending").values(state="approved", reviewed_at=func.now()))
     await db.execute(
         insert(Enrollment)
         .values(user_id=user_id, course_id=course_id)
@@ -53,7 +66,10 @@ async def require_course_access(
     if course.status != CourseStatus.published:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Khóa học chưa được xuất bản")
 
-    if course_id not in await enrolled_course_ids(db, user.id):
+    enrolled = await db.scalar(select(Enrollment.id).where(
+        Enrollment.user_id == user.id, Enrollment.course_id == course_id,
+    ).limit(1))
+    if enrolled is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn chưa đăng ký khóa học này")
 
     return course

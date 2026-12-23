@@ -1,6 +1,6 @@
 'use client'
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { coursesApi } from '@/lib/api'
 import { Course, CourseFilters, CourseProgress } from '@/types'
 
@@ -17,11 +17,13 @@ export const courseKeys = {
 
 // ===== Hooks =====
 
-export function useCourses(filters: CourseFilters = {}) {
+export function useCourses(filters: CourseFilters = {}, enabled = true) {
   return useQuery({
     queryKey: courseKeys.list(filters),
-    queryFn: async () => {
-      const response = await coursesApi.list(filters as Record<string, unknown>)
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const response = await coursesApi.list({ ...filters, ready: true }, signal)
       return response.data
     },
     staleTime: 5 * 60 * 1000, // 5 minutes

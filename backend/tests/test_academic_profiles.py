@@ -20,7 +20,7 @@ from app.models.user import User, UserRole
 pytestmark = pytest.mark.skipif(os.getenv("LMS_QA_DATABASE") != "1", reason="Requires an isolated PostgreSQL database")
 
 
-def test_academic_profile_lifecycle(monkeypatch, tmp_path):
+def test_instructor_profile_and_avatar(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
     monkeypatch.setattr(settings, "R2_ACCESS_KEY_ID", "")
     key = uuid4().hex
@@ -48,69 +48,10 @@ def test_academic_profile_lifecycle(monkeypatch, tmp_path):
         review = "/api/v1/admin/profile-change-requests"
         avatar = "/api/v1/auth/avatar"
         public = f"/api/v1/public/instructors/{teacher_id}"
-
-        def create(kind, suffix, parent=None):
-            response = client.post(catalog, headers=admin, json={
-                "kind": kind, "code": f"{key}-{suffix}", "name": f"Danh mục {suffix}", "parent_id": parent,
-            })
-            assert response.status_code == 201, response.text
-            return response.json()["data"]
-
-        def set_active(item, active):
-            return client.patch(f"{catalog}/items/{item['id']}", headers=admin,
-                                json={"code": item["code"], "name": item["name"], "active": active})
-
-        assert client.get(f"{catalog}/organization", headers=teacher).status_code == 403
-        assert client.get(review, headers=student).status_code == 403
-        school = create("organization", "1")
-        second = create("organization", "2")
-        faculty = create("faculty", "3", school["id"])
-        dept = create("department", "4", faculty["id"])
-        major = create("major", "5", faculty["id"])
-        topic = create("specialization", "6")
-        degree = create("degree", "7")
-        values = {"organization_id": school["id"], "faculty_id": faculty["id"], "department_id": dept["id"],
-                  "degree_id": degree["id"]}
-        assert client.post(catalog, headers=admin, json={"kind": "organization", "code": school["code"].upper(),
-                           "name": "Tên trùng mã"}).status_code == 409
-        assert client.get("/api/v1/catalog/academic/faculty", headers=teacher,
-                          params={"parent_id": second["id"]}).json()["data"] == []
-        assert set_active(school, False).status_code == 409
-        assert client.patch(profile, headers=teacher, json={
-            "name": "Giảng viên QA", "academic": {**values, "organization_id": second["id"]},
-        }).status_code == 422
-        assert client.patch(profile, headers=teacher, json={
-            "name": "Giảng viên QA", "academic": {**values, "major_id": major["id"]},
-        }).status_code == 422
-        response = client.patch(profile, headers=teacher, json={"name": "Giảng viên QA", "academic": values,
-                                "specialization_ids": [topic["id"]], "bio": "Giới thiệu", "is_public": True})
-        assert response.status_code == 200, response.text
-        assert response.json()["data"]["profile"]["university"] == "Tên đơn vị lịch sử"
-        preview = client.get(public).json()["data"]
-        assert preview["credentials"]["degree_id"] is None
-        assert [course["title"] for course in preview["courses"]] == ["Khóa công khai"]
-        assert not {"email", "institutional_code"} & preview.keys()
-
-        proposal = {"reason": "Xác minh hồ sơ giảng viên", "academic": values}
-        response = client.post("/api/v1/auth/profile-change-requests", headers=teacher, json=proposal)
-        assert response.status_code == 201, response.text
-        request_id = response.json()["id"]
-        assert client.post("/api/v1/auth/profile-change-requests", headers=teacher, json=proposal).status_code == 409
-        assert client.patch(f"{review}/{request_id}", headers=teacher, json={"decision": "approved"}).status_code == 403
-        response = client.patch(f"{review}/{request_id}", headers=admin,
-                                json={"decision": "approved", "institutional_code": "GV-QA-20"})
-        assert response.status_code == 200, response.text
-        assert client.get(public).json()["data"]["credentials"]["degree_id"] == degree["name"]
-        assert client.get(profile, headers=teacher).json()["data"]["institutional_code"] == "GV-QA-20"
-        assert client.patch(profile, headers=teacher, json={
-            "name": "Giảng viên QA", "academic": {"degree_id": None},
-        }).status_code == 409
-        assert set_active(topic, False).status_code == 200
-        assert client.get(profile, headers=teacher).json()["data"]["specialization_ids"] == [topic["id"]]
-        assert client.patch(profile, headers=student, json={
-            "name": "Học viên QA", "specialization_ids": [topic["id"]],
-        }).status_code == 422
-
+        assert client.get(catalog + "/organization", headers=admin).status_code == 404
+        assert client.get(review, headers=admin).status_code == 404
+        assert client.patch(profile, headers=teacher, json={"name":"Giảng viên QA","is_public":True}).status_code == 200
+        assert client.get(public).status_code == 200
         assert client.post(avatar, headers=teacher, files={"file": ("test.svg", b"<svg/>", "image/svg+xml")}).status_code == 415
         assert client.post(avatar, headers=teacher, files={"file": ("fake.png", b"not an image", "image/png")}).status_code == 422
         paths = []
@@ -162,12 +103,7 @@ def test_class_scope_and_verified_email_change(monkeypatch):
     with TestClient(app) as client:
         (course_id, paid_id), (admin, teacher, other, student) = client.portal.call(seed)
         catalog, classes, auth = "/api/v1/admin/academic-catalog", "/api/v1/classes", "/api/v1/auth"
-        year = client.post(catalog, headers=admin, json={"kind": "academic_year", "code": key, "name": "Năm học QA"})
-        assert year.status_code == 201, year.text
-        semester = client.post(catalog, headers=admin, json={"kind": "semester", "code": key, "name": "Học kỳ QA",
-                               "parent_id": year.json()["data"]["id"]})
-        assert semester.status_code == 201, semester.text
-        body = {"course_id": course_id, "semester_id": semester.json()["data"]["id"], "name": "Lớp QA",
+        body = {"course_id": course_id, "name": "Lớp QA",
                 "starts_on": "2026-01-01", "ends_on": "2099-12-31"}
         assert client.post(classes, headers=other, json=body).status_code == 403
         assert client.post(classes, headers=student, json=body).status_code == 403

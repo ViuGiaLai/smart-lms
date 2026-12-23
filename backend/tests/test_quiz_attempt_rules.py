@@ -54,8 +54,9 @@ def test_quiz_draft_is_versioned_and_closed_after_submission(monkeypatch):
     payload = QuizDraftRequest(attempt_token=session.token, version=0, answers={"9": "A"})
     assert asyncio.run(api.save_quiz_draft(7, payload, user, db)) == {"version": 1}
     assert session.draft_answers == {"9": "A"}
+    assert asyncio.run(api.save_quiz_draft(7, payload, user, db)) == {"version": 1}
     with pytest.raises(HTTPException) as stale:
-        asyncio.run(api.save_quiz_draft(7, payload, user, db))
+        asyncio.run(api.save_quiz_draft(7, payload.model_copy(update={"answers": {}}), user, db))
     assert stale.value.status_code == 409
     session.submission_id = 10
     with pytest.raises(HTTPException) as closed:

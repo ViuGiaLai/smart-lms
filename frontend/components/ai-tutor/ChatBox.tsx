@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Send, Sparkles, RefreshCw, AlertCircle, Bot, ShieldCheck, HelpCircle, Lightbulb, BookOpen, PenTool } from 'lucide-react';
+import { ArrowDown, X, Send, Sparkles, Square, Trash2, Bot, ShieldCheck, Lightbulb, BookOpen, PenTool } from 'lucide-react';
 import ChatMessage from './ChatMessage';
 import { useAIChat } from '@/lib/hooks/useAIChat';
 import { TutorMode } from '@/types';
@@ -11,6 +11,20 @@ interface ChatBoxProps {
   courseId?: string;
   lessonTitle?: string;
   initialPrompt?: string;
+  initialMode?: TutorMode;
+  video?: {
+    second?: number
+    label: string
+    explain?: string
+    hasMistake?: boolean
+    scope?: React.ReactNode
+    canPractice: boolean
+    panel?: React.ReactNode
+    openChat: () => void
+    practice: () => void
+  };
+  draftPrompt?: string;
+  selectionPrompt?: {text:string;token:number};
   /** Tua trình phát tới mốc trích dẫn khi người học bấm timestamp trong câu trả lời. */
   onClose?: () => void;
   onSeek?: (seconds: number) => void;
@@ -18,29 +32,54 @@ interface ChatBoxProps {
 
 export default function ChatBox({
   lessonId,
-  courseId = '1',
+  courseId = '',
   lessonTitle,
   initialPrompt,
+  initialMode = 'socratic',
+  draftPrompt,
+  video,
+  selectionPrompt,
   onClose,
   onSeek,
 }: ChatBoxProps) {
-  const [input, setInput] = useState('');
-  const [tutorMode, setTutorMode] = useState<TutorMode>('socratic');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [input, setInput] = useState(draftPrompt?.slice(0,4000) ?? '');
+  const [queued, setQueued] = useState('')
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const [showLatest, setShowLatest] = useState(false)
+  useEffect(() => {
+    const field = composer.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = Math.min(field.scrollHeight + 2, 144) + 'px'
+  }, [input])
+  const latestSelection = useRef(0)
+  useEffect(() => {
+    if (!selectionPrompt || selectionPrompt.token === latestSelection.current) return
+    latestSelection.current = selectionPrompt.token
+    if (input.trim()) setQueued(selectionPrompt.text)
+    else {
+      setInput(selectionPrompt.text)
+      composer.current?.focus()
+    }
+  }, [selectionPrompt, input])
+  const [tutorMode, setTutorMode] = useState<TutorMode>(initialMode);
 
-  const { messages, isStreaming, sendMessage, clearMessages } = useAIChat({
+  const { messages, isStreaming, isLoading, historyReady, error, sendMessage, clearMessages, stopReply, hasOlder, loadOlder } = useAIChat({
     courseId,
     lessonId,
     tutorMode,
+    videoSecond: video?.second,
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoPromptSentRef = useRef(false);
 
   useEffect(() => {
     const prompt = initialPrompt?.trim();
-    if (!prompt || autoPromptSentRef.current) return;
+    if (!historyReady || !prompt || autoPromptSentRef.current) return;
     autoPromptSentRef.current = true;
     sendMessage(prompt);
-  }, [initialPrompt, sendMessage]);
+  }, [initialPrompt, sendMessage, historyReady]);
 
   const quickPromptsByMode: Record<TutorMode, string[]> = {
     socratic: [
@@ -82,6 +121,10 @@ export default function ChatBox({
     ],
   };
 
+  const last = messages[messages.length - 1]
+  const excerptOnly = last?.metadata?.sources?.some(source => typeof source !== 'string' && source.source_type === 'literal_excerpt')
+  const retryQuestion = last?.role === 'assistant' && (last.content.startsWith('⚠️') || excerptOnly)
+    ? messages[messages.length - 2] : null
   const latestCompletedAssistantMessageId = [...messages]
     .reverse()
     .find(
@@ -92,30 +135,43 @@ export default function ChatBox({
         !message.content.trim().startsWith('⚠️'),
     )?.id;
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
+  const showingPanel = !!video?.panel
+  const followReply = useRef(true);
+  const prepend = useRef<{height:number; top:number} | null>(null)
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isStreaming]);
+    const list = messagesEndRef.current?.parentElement
+    if (!list || !prepend.current || isLoading) return
+    list.scrollTop = prepend.current.top + list.scrollHeight - prepend.current.height
+    prepend.current = null
+  }, [messages, isLoading])
+  useEffect(() => {
+    const list = messagesEndRef.current?.parentElement;
+    if (last?.isStreaming && !last.content) followReply.current = true;
+    if (list && followReply.current) list.scrollTop = list.scrollHeight;
+  }, [messages, isStreaming, last, historyReady, showingPanel]);
 
+  const busy = !historyReady || isLoading || isStreaming;
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isStreaming) return;
+    if (input.trim().length < 2 || busy) return;
+    video?.openChat();
+    followReply.current = true;
     sendMessage(input.trim());
     setInput('');
   };
 
   const handleQuickPrompt = (prompt: string) => {
-    if (isStreaming) return;
+    if (busy) return;
+    video?.openChat();
+    followReply.current = true;
     sendMessage(prompt);
   };
 
   return (
-    <div className="flex flex-col h-full bg-background border-l border-border font-sans">
+    <div className={video ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col h-full bg-background border-l border-border font-sans'}>
+      {video?.panel || <>
       {/* ── Header ── */}
-      <div className="px-4 py-2.5 bg-card border-b border-border flex items-center justify-between shrink-0 shadow-sm">
+      {!video && <div className="px-4 py-2.5 hero-surface border-b border-border flex items-center justify-between shrink-0 shadow-sm">
         <div className="flex items-center gap-2">
           <div className="flex h-9 w-9 items-center justify-center rounded-md bg-ai-600 text-white">
             <Bot className="w-4 h-4" />
@@ -133,38 +189,46 @@ export default function ChatBox({
 
         <div className="flex items-center">
         <button
-          onClick={clearMessages}
+          disabled={busy || !messages.length}
+          aria-label="Xóa lịch sử trò chuyện"
+          onClick={() => setConfirmClear(true)}
           title="Xóa lịch sử trò chuyện"
           className="text-muted-foreground hover:text-secondary-foreground hover:bg-muted p-1.5 rounded-lg transition"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
+          <Trash2 className="w-3.5 h-3.5" />
         </button>
         {onClose && <button type="button" aria-label="Đóng gia sư AI" onClick={onClose} className="rounded-lg p-2 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>}
         </div>
-      </div>
+      </div>}
 
+      {error && <p role="alert" className="p-2 text-xs text-destructive">{error}</p>}
+      {confirmClear && <div className="flex flex-wrap items-center gap-3 border-b p-3 text-sm" role="alert">
+        Xóa hội thoại của bài này?
+        <button className="font-medium text-primary" onClick={() => setConfirmClear(false)}>Hủy</button>
+        <button className="text-destructive" disabled={busy} onClick={() => {setConfirmClear(false); clearMessages()}}>Xóa hội thoại</button>
+      </div>}
       {/* ── Tutor Mode Selector (Socratic vs Direct vs Practice) ── */}
-      <div className="px-3 py-1.5 bg-muted border-b border-border flex items-center justify-between text-xs">
+      <div className="px-3 py-2 bg-card border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="text-xs sr-only">Chế độ:</span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setTutorMode('socratic')}
-            className={`px-2 py-0.5 rounded text-xs font-medium transition flex items-center gap-1 ${
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
               tutorMode === 'socratic'
-                ? 'bg-ai-600 text-white shadow-sm'
+                ? 'bg-accent text-accent-foreground shadow-sm'
                 : 'bg-card text-secondary-foreground hover:bg-muted'
             }`}
             title="Dạy theo tư duy: Gợi ý từng bước, hỏi ngược để học viên tự ngộ ra"
           >
-            <Lightbulb className="w-3 h-3" /> Gợi mở (Socratic)
+            <Lightbulb className="w-3 h-3" /> Gợi mở
           </button>
           <button
             type="button"
             onClick={() => setTutorMode('direct')}
-            className={`px-2 py-0.5 rounded text-xs font-medium transition flex items-center gap-1 ${
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
               tutorMode === 'direct'
-                ? 'bg-ai-600 text-white shadow-sm'
+                ? 'bg-accent text-accent-foreground shadow-sm'
                 : 'bg-card text-secondary-foreground hover:bg-muted'
             }`}
             title="Giải thích trực tiếp toàn diện"
@@ -174,9 +238,9 @@ export default function ChatBox({
           <button
             type="button"
             onClick={() => setTutorMode('practice')}
-            className={`px-2 py-0.5 rounded text-xs font-medium transition flex items-center gap-1 ${
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
               tutorMode === 'practice'
-                ? 'bg-ai-600 text-white shadow-sm'
+                ? 'bg-accent text-accent-foreground shadow-sm'
                 : 'bg-card text-secondary-foreground hover:bg-muted'
             }`}
             title="Luyện tập & bài tập tương tự"
@@ -184,40 +248,55 @@ export default function ChatBox({
             <PenTool className="w-3 h-3" /> Luyện tập
           </button>
         </div>
+        {video && <button type="button" aria-label="Xóa lịch sử trò chuyện" disabled={busy || !messages.length}
+        onClick={() => setConfirmClear(true)} className="ml-auto p-1 text-muted-foreground disabled:opacity-40">
+        <Trash2 size={15}/></button>}
       </div>
 
       {/* ── Anti-hallucination Badge ── */}
-      <div className="px-3.5 py-1.5 bg-ai-50/70 dark:bg-ai-950/60 border-b border-ai-100/60 dark:border-ai-800 flex items-center gap-1.5 text-xs text-ai-700 dark:text-ai-300 font-medium">
+      {!video && <div className="px-3.5 py-1.5 bg-ai-50/70 dark:bg-ai-950/60 border-b border-ai-100/60 dark:border-ai-800 flex items-center gap-1.5 text-xs text-ai-700 dark:text-ai-300 font-medium">
         <ShieldCheck className="w-3.5 h-3.5 text-ai-600 dark:text-ai-300 shrink-0" />
         <span className="truncate">
           {tutorMode === 'socratic'
-            ? 'Triết lý Socratic: Dạy theo tư duy · Không giải hộ'
-            : 'Bám sát học liệu bài học · Trích dẫn mốc thời gian'}
+            ? 'Gợi ý từng bước theo bài học'
+            : 'Ưu tiên học liệu của bài đang chọn'}
         </span>
-      </div>
-
+      </div>}
       {/* ── Messages Container ── */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-        {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-4 text-muted-foreground space-y-3">
+      <div className="relative min-h-0 flex-1">
+      <div className="scrollbar-slim h-full overflow-y-auto overscroll-contain p-3.5 space-y-3" onScroll={event => {
+        const list = event.currentTarget;
+        followReply.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+        setShowLatest(!followReply.current);
+      }}>
+        {hasOlder && <button type="button" disabled={busy}
+          className="block mx-auto rounded-full border px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-60"
+          onClick={() => {
+            const list = messagesEndRef.current?.parentElement
+            if (list) prepend.current = {height:list.scrollHeight, top:list.scrollTop}
+            followReply.current = false
+            void loadOlder()
+          }}>{isLoading ? 'Đang tải…' : 'Xem tin nhắn trước'}</button>}
+        {!historyReady ? <p role="status" className="p-4 text-sm">Đang mở hội thoại…</p> : messages.length === 0 ? (
+          <div className="min-h-full flex flex-col items-center justify-center text-center p-2 text-muted-foreground space-y-3">
             <div className="w-11 h-11 rounded-lg bg-ai-50 dark:bg-ai-950/60 text-ai-600 dark:text-ai-300 flex items-center justify-center shadow-inner">
               <Sparkles className="w-5 h-5" />
             </div>
             <div className="space-y-1">
               <p className="text-xs font-bold text-foreground">
-                {tutorMode === 'socratic' ? 'Gia sư Gợi mở Tư duy' : 'Gia sư Trực tiếp'}
+                {tutorMode === 'socratic' ? 'Cùng tìm cách giải' : 'Gia sư theo bài học'}
               </p>
               <p className="text-xs text-muted-foreground max-w-[260px] leading-relaxed">
                 {tutorMode === 'socratic'
                   ? 'Mình sẽ không giải hộ ngay mà đồng hành cùng bạn tìm ra gốc rễ vấn đề, gợi ý từng bước cho đến khi bạn tự giải được.'
-                  : 'Mình giải thích chi tiết dựa trên video, slide bài học và trích dẫn mốc thời gian chính xác.'}
+                  : 'Đặt câu hỏi về bài đang học. Mở nguồn bên dưới câu trả lời để đối chiếu với học liệu.'}
               </p>
             </div>
 
             {/* Quick Prompts tailored to active mode */}
             <div className="w-full space-y-1.5 pt-2">
               <p className="text-xs uppercase font-bold text-muted-foreground tracking-wider text-left">
-                Gợi ý câu hỏi:
+                Gợi ý câu hỏi
               </p>
               {quickPromptsByMode[tutorMode].map((qp, idx) => (
                 <button
@@ -226,7 +305,7 @@ export default function ChatBox({
                   className="w-full text-left text-xs bg-card hover:bg-ai-50 dark:hover:bg-ai-950/60 hover:text-ai-700 dark:hover:text-ai-300 hover:border-ai-300 border border-border text-secondary-foreground px-3 py-2 rounded-lg transition shadow-sm flex items-center gap-2 group"
                 >
                   <Sparkles className="w-3 h-3 text-ai-500 group-hover:scale-110 transition-transform shrink-0" />
-                  <span className="truncate">{qp}</span>
+                  <span>{qp}</span>
                 </button>
               ))}
             </div>
@@ -243,8 +322,19 @@ export default function ChatBox({
         )}
         <div ref={messagesEndRef} />
       </div>
+      {showLatest && <button type="button" className="soft-enter absolute bottom-2 right-4 flex items-center gap-1 rounded-full border bg-card px-3 py-2 text-xs font-medium text-primary shadow-lg" onClick={()=>{
+        const list = messagesEndRef.current?.parentElement
+        if (list) list.scrollTop = list.scrollHeight
+        followReply.current = true
+        setShowLatest(false)
+      }}><ArrowDown size={14}/>Tin mới nhất</button>}
+      </div>
 
-      {latestCompletedAssistantMessageId && !isStreaming && (
+      {retryQuestion?.role === 'user' && !busy && (
+        <button type="button" className="shrink-0 border-t border-border px-4 py-3 text-sm font-semibold text-primary hover:bg-muted"
+          onClick={() => handleQuickPrompt(retryQuestion.content)}>Gửi lại câu hỏi</button>
+      )}
+      {!video && !retryQuestion && latestCompletedAssistantMessageId && !isStreaming && (
         <div className="shrink-0 border-t border-ai-100 dark:border-ai-800 bg-ai-50/50 dark:bg-ai-950/60 px-3 py-2">
           <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-ai-700 dark:text-ai-300">
             <Sparkles className="h-3 w-3" /> Hỏi tiếp
@@ -264,37 +354,66 @@ export default function ChatBox({
         </div>
       )}
 
-      {/* ── Input Form ── */}
+      </>}
+      {queued && <div className="flex flex-wrap items-center gap-2 border-t p-2 text-xs">
+        <span>Giữ câu đang soạn?</span>
+        <button className="font-semibold text-primary" onClick={()=>setQueued('')}>Giữ lại</button>
+        <button className="font-semibold text-primary" onClick={()=>{setInput(queued);setQueued('')}}>Dùng câu hỏi về bài</button>
+      </div>}
       <form onSubmit={handleSubmit} className="p-3 bg-card border-t border-border shrink-0">
+        {video && <div className="mb-2.5 flex flex-wrap gap-1.5 text-xs font-medium">
+          {video.scope}
+          <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 hover:bg-muted disabled:opacity-50"
+            onClick={() => handleQuickPrompt(video.explain || (video.second !== undefined ? 'Giải thích ý chính của đoạn video này theo từng bước.' : 'Giải thích ý chính của bài học theo từng bước.'))}>
+            <Lightbulb size={14} className="text-primary"/>{video.hasMistake?'Phân tích lỗi':'Giải thích'}</button>
+          <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 hover:bg-muted disabled:opacity-50"
+            onClick={() => handleQuickPrompt(video.second !== undefined ? 'Cho một ví dụ cụ thể về nội dung trong đoạn video này.' : 'Cho một ví dụ cụ thể về nội dung bài học.')}>
+            <BookOpen size={14} className="text-primary"/>Cho ví dụ</button>
+          <button type="button" disabled={busy && !video.canPractice} onClick={()=>video.canPractice ? video.practice() :
+              handleQuickPrompt('Dựa trên nội dung đang học, đặt một câu hỏi yêu cầu tôi vận dụng kiến thức vào tình huống thực tế. Chờ tôi trả lời rồi nhận xét cách làm.')} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 hover:bg-muted">
+            <PenTool size={14} className="text-primary"/>{video.canPractice?'Luyện tập':'Vận dụng'}</button>
+        </div>}
         <div className="relative flex items-center">
-          <input
-            type="text"
+          <textarea
+            ref={composer}
+            rows={1}
+            onKeyDown={event=>{
+              if (event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229) {
+                event.preventDefault()
+                if (!busy) event.currentTarget.form?.requestSubmit()
+              }
+            }}
+            aria-label="Câu hỏi cho Gia sư AI" minLength={2} maxLength={4000}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
-              tutorMode === 'socratic'
-                ? 'Nhập câu hỏi hoặc bài tập bạn muốn được gợi mở...'
-                : 'Hỏi về nội dung slide hoặc video bài giảng...'
+              video ? video.label : tutorMode === 'socratic'
+                ? 'Bạn cần gợi ý gì?'
+                : 'Hỏi về bài học…'
             }
-            disabled={isStreaming}
-            className="w-full bg-muted text-foreground text-xs rounded-lg pl-3.5 pr-11 py-2.5 focus:outline-none focus:ring-2 focus:ring-ai-500 focus:bg-card transition"
+            disabled={!historyReady}
+            className="studio-search max-h-36 min-h-12 w-full resize-none border bg-card text-foreground text-base sm:text-sm rounded-2xl pl-3.5 pr-12 py-3.5 focus:outline-none focus:ring-2 focus:ring-ai-500 focus:bg-card transition"
           />
-          <button
-            type="submit"
-            disabled={!input.trim() || isStreaming}
-            className={`absolute right-1.5 p-1.5 rounded-lg transition ${
+          {isStreaming ? <button key="stop" type="button" onClick={stopReply} aria-label="Dừng trả lời"
+            className="absolute right-2 rounded-full bg-foreground p-2.5 text-background" title="Dừng trả lời">
+            <Square className="h-3.5 w-3.5 fill-current" />
+          </button> : <button
+            key="send" type="submit"
+            disabled={input.trim().length < 2 || busy}
+            className={`absolute right-2 p-2.5 rounded-full transition ${
               input.trim() && !isStreaming
-                ? 'bg-ai-600 text-white hover:bg-ai-700 shadow-sm'
+                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                 : 'text-slate-300 cursor-not-allowed'
             }`}
-            title="Gửi câu hỏi"
+            aria-label="Gửi câu hỏi" title="Gửi câu hỏi"
           >
             <Send className="w-3.5 h-3.5" />
-          </button>
+          </button>}
         </div>
-        <p className="text-xs text-muted-foreground mt-1.5 text-center">
-          Bấm mốc thời gian ở nguồn để xem lại đúng đoạn video
-        </p>
+        {isStreaming && <p className="sr-only" role="status">Đang trả lời. Bạn có thể dừng hoặc soạn câu tiếp theo.</p>}
+        {!video && onSeek && <p className="text-xs text-muted-foreground mt-1.5 text-center">
+          Chọn mốc thời gian trong nguồn để xem lại video
+        </p>}
       </form>
     </div>
   );

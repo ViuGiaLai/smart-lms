@@ -1,5 +1,6 @@
 'use client';
 
+import { lmsFetch } from '@/lib/session-request'
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { ChatMessage, ChatSourceRef } from '@/types';
 
@@ -7,6 +8,7 @@ interface UseAIChatOptions {
   courseId: string;
   lessonId?: string;
   sessionId?: string;
+  videoSecond?: number;
   tutorMode?: 'socratic' | 'direct' | 'practice';
 }
 
@@ -16,7 +18,11 @@ interface UseAIChatReturn {
   isStreaming: boolean;
   error: string | null;
   sendMessage: (content: string) => Promise<void>;
-  clearMessages: () => void;
+  clearMessages: () => Promise<void>;
+  stopReply: () => void;
+  hasOlder: boolean;
+  loadOlder: () => Promise<void>;
+  historyReady: boolean;
   currentSessionId: string | null;
 }
 
@@ -44,20 +50,19 @@ interface ServerChatMessage {
   feedback?: unknown;
 }
 
-/**
- * Tải hội thoại đã lưu ở backend (nguồn chính thức). Trả về `null` khi không
- * gọi được API để hook còn biết dùng bộ nhớ đệm localStorage.
- */
+type HistoryPage = { messages: ChatMessage[]; before: number | null }
+
 async function fetchServerHistory(
   courseId: string,
   lessonId: number,
   signal: AbortSignal,
-): Promise<ChatMessage[] | null> {
+  before?: number,
+): Promise<HistoryPage | null> {
   const token = getAccessToken();
   if (!token) return null;
   try {
-    const res = await fetch(
-      `${getApiBaseUrl()}/api/v1/ai-tutor/history?lesson_id=${lessonId}&limit=${MAX_SAVED_MESSAGES}`,
+    const res = await lmsFetch(
+      `${getApiBaseUrl()}/api/v1/ai-tutor/history?lesson_id=${lessonId}&limit=${MAX_SAVED_MESSAGES}${before ? `&before=${before}` : ''}`,
       {
         headers: { Authorization: `Bearer ${token}` },
         signal,
@@ -66,7 +71,7 @@ async function fetchServerHistory(
     if (!res.ok) return null;
     const payload = await res.json();
     const rows: ServerChatMessage[] = Array.isArray(payload?.data) ? payload.data : [];
-    return rows
+    const messages = rows
       .filter(
         (row) =>
           row &&
@@ -74,7 +79,7 @@ async function fetchServerHistory(
           typeof row.content === 'string' &&
           row.content.trim().length > 0,
       )
-      .map((row, index) => {
+      .map<ChatMessage>((row, index) => {
         const sources = Array.isArray(row.sources)
           ? (row.sources.filter((item) => item !== null && item !== undefined) as Array<
               string | ChatSourceRef
@@ -99,6 +104,7 @@ async function fetchServerHistory(
               : { courseId, lessonId: String(lessonId) },
         };
       });
+    return {messages, before: payload.nextBefore ?? null}
   } catch {
     return null;
   }
@@ -122,27 +128,6 @@ function getHistoryStorageKey(courseId: string, lessonId?: string): string | nul
   }
 }
 
-function readSavedMessages(storageKey: string | null): ChatMessage[] {
-  if (!storageKey || typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    const parsed = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (message): message is ChatMessage =>
-          message &&
-          (message.role === 'user' || message.role === 'assistant') &&
-          typeof message.content === 'string' &&
-          typeof message.id === 'string',
-      )
-      .slice(-MAX_SAVED_MESSAGES)
-      .map((message) => ({ ...message, isStreaming: false }));
-  } catch {
-    return [];
-  }
-}
-
 /**
  * Đọc lỗi thật từ Response của backend thay vì luôn báo "AI Service chưa sẵn sàng".
  * Backend trả JSON `{detail}` cho lỗi 401/403/404/422, hoặc SSE `{error}` khi AI lỗi.
@@ -158,7 +143,7 @@ async function readErrorMessage(response: Response): Promise<string> {
       if (typeof detail === 'string' && detail.trim()) return detail;
       if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg);
     } catch {
-      return text.trim().slice(0, 300);
+      return fallback;
     }
   } catch {
     /* không đọc được body: dùng thông báo mặc định */
@@ -169,6 +154,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 export function useAIChat({
   courseId,
   lessonId,
+  videoSecond,
   tutorMode = 'socratic',
 }: UseAIChatOptions): UseAIChatReturn {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -177,102 +163,124 @@ export function useAIChat({
   const [error, setError] = useState<string | null>(null);
   const [historyReady, setHistoryReady] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const storageKeyRef = useRef<string | null>(null);
+  const [before, setBefore] = useState<number | null>(null)
+  const historyController = useRef<AbortController | null>(null)
   // Đánh dấu người dùng đã thao tác (gửi/xóa) để phản hồi lịch sử đến muộn
   // không ghi đè nội dung đang hiển thị.
   const hasLocalActivityRef = useRef(false);
 
   // Khôi phục sau hydration để không tạo khác biệt HTML giữa server và client.
-  // PostgreSQL là nguồn chính; localStorage chỉ dùng khi API không phản hồi.
+  // Recheck enrollment server-side before displaying private chat history.
   useEffect(() => {
-    const storageKey = getHistoryStorageKey(courseId, lessonId);
-    storageKeyRef.current = storageKey;
+    setBefore(null)
     setHistoryReady(false);
-    setMessages(readSavedMessages(storageKey));
-    setHistoryReady(true);
+    setMessages([]);
+    setError(null);
+    setIsStreaming(false);
+    setIsLoading(false);
 
     const numericLessonId = Number(lessonId);
-    if (!Number.isInteger(numericLessonId) || numericLessonId <= 0) return;
+    if (!Number.isInteger(numericLessonId) || numericLessonId <= 0) {
+      setHistoryReady(true)
+      return
+    }
 
     hasLocalActivityRef.current = false;
     const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      controller.abort()
+      setError('Chưa tải được hội thoại trước. Bạn vẫn có thể đặt câu hỏi mới.')
+      setHistoryReady(true)
+    }, 7000)
     void fetchServerHistory(courseId, numericLessonId, controller.signal).then((serverMessages) => {
+      window.clearTimeout(timeout)
       if (controller.signal.aborted || hasLocalActivityRef.current) return;
-      // Nếu server hoàn toàn chưa có dữ liệu (hội thoại cũ trước khi lưu DB)
-      // thì giữ bộ nhớ đệm để người học không mất nội dung đã xem.
-      if (serverMessages && serverMessages.length > 0) {
-        setMessages(serverMessages);
-      }
+      if (!serverMessages) setError('Chưa tải được lịch sử trò chuyện.')
+      setMessages(serverMessages?.messages ?? [])
+      setBefore(serverMessages?.before ?? null)
+      setHistoryReady(true);
     });
 
-    return () => controller.abort();
+    return () => {
+      window.clearTimeout(timeout)
+      controller.abort()
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+      historyController.current?.abort()
+      historyController.current = null
+    };
   }, [courseId, lessonId]);
 
-  // Lưu tối đa 40 tin nhắn, chỉ sau khi AI hoàn thành. Không ghi token đang
-  // stream hoặc một câu hỏi đơn lẻ chưa nhận được phản hồi.
-  useEffect(() => {
-    const storageKey = storageKeyRef.current;
-    if (!historyReady || !storageKey || typeof window === 'undefined') return;
-
-    const completed = messages.filter((message) => !message.isStreaming);
-    const lastCompleted = completed[completed.length - 1];
-    const finishedConversation =
-      lastCompleted?.role === 'user' ? completed.slice(0, -1) : completed;
-
+  const loadOlder = useCallback(async () => {
+    if (!before || isLoading || isStreaming || historyController.current) return
+    const controller = new AbortController()
+    historyController.current = controller
+    setIsLoading(true)
+    setError(null)
+    const timer = window.setTimeout(() => controller.abort(), 12000)
     try {
-      if (finishedConversation.length === 0) {
-        window.localStorage.removeItem(storageKey);
-        return;
+      const page = await fetchServerHistory(courseId, Number(lessonId), controller.signal, before)
+      if (historyController.current !== controller) return
+      if (!page) setError('Không tải được tin nhắn cũ. Vui lòng thử lại.')
+      else {
+        setMessages(current => [...page.messages, ...current])
+        setBefore(page.before)
       }
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify(finishedConversation.slice(-MAX_SAVED_MESSAGES)),
-      );
-    } catch {
-      // Không làm gián đoạn việc học nếu trình duyệt chặn localStorage.
+    } finally {
+      window.clearTimeout(timer)
+      if (historyController.current === controller) {
+        historyController.current = null
+        setIsLoading(false)
+      }
     }
-  }, [historyReady, messages]);
+  }, [courseId, lessonId, isStreaming, isLoading, before])
 
-  const clearMessages = useCallback(() => {
-    hasLocalActivityRef.current = true;
-    setMessages([]);
-    setError(null);
+  const stopReply = useCallback(() => {
+    const active = abortControllerRef.current
+    if (!active) return
+    abortControllerRef.current = null
+    active.abort()
+    setMessages(rows => rows.map(row => row.isStreaming ? {
+      ...row, content: ('⚠️ Đã dừng trả lời.\n\n' + row.content).trim(), isStreaming: false
+    } : row))
+    setIsStreaming(false)
+    setIsLoading(false)
+  }, [])
+
+  const clearMessages = useCallback(async () => {
+    if (isStreaming || isLoading || !historyReady) return
+    const token = getAccessToken()
+    setIsLoading(true)
     try {
-      if (storageKeyRef.current && typeof window !== 'undefined') {
-        window.localStorage.removeItem(storageKeyRef.current);
-      }
+      const res = await lmsFetch(`${getApiBaseUrl()}/api/v1/ai-tutor/history?lesson_id=${Number(lessonId)}`, {
+        method: 'DELETE', headers: {Authorization: `Bearer ${token}`},
+        signal: AbortSignal.timeout(12000),
+      })
+      if (!res.ok) throw new Error()
+      hasLocalActivityRef.current = true
+      setMessages([])
+      setBefore(null)
+      const key = getHistoryStorageKey(courseId, lessonId)
+      if (key) { try { localStorage.removeItem(key) } catch {} }
+      setError(null)
     } catch {
-      // Trạng thái trên màn hình vẫn được xóa kể cả khi storage bị chặn.
+      setError('Chưa xóa được hội thoại. Vui lòng thử lại.')
+    } finally {
+      setIsLoading(false)
     }
-
-    // Xóa cả bản lưu ở backend để lần mở sau không khôi phục lại hội thoại.
-    const numericLessonId = Number(lessonId);
-    const token = getAccessToken();
-    if (!Number.isInteger(numericLessonId) || numericLessonId <= 0 || !token) return;
-    void fetch(
-      `${getApiBaseUrl()}/api/v1/ai-tutor/history?lesson_id=${numericLessonId}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      },
-    ).catch(() => {
-      // Mất mạng thì bản trên màn hình vẫn đã được xóa; lần sau mở sẽ thử lại.
-    });
-  }, [lessonId]);
+  }, [courseId, lessonId, isStreaming, isLoading, historyReady]);
 
   const sendMessage = useCallback(
     async (content: string) => {
       const numericLessonId = Number(lessonId);
-      if (!content.trim() || isStreaming) return;
+      if (content.trim().length < 2 || isStreaming || isLoading || !historyReady || abortControllerRef.current) return;
       if (!Number.isInteger(numericLessonId) || numericLessonId <= 0) {
         setError('Không xác định được bài học hiện tại. Vui lòng mở lại bài học rồi thử lại.');
         return;
       }
 
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      abortControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       hasLocalActivityRef.current = true;
 
       setIsLoading(true);
@@ -281,7 +289,7 @@ export function useAIChat({
       // Lịch sử gần nhất giúp AI hiểu câu hỏi tiếp nối ("nó", "ví dụ đó"...).
       // Chỉ gửi nội dung hội thoại, không gửi metadata/nguồn.
       const history = messages
-        .filter((message) => !message.isStreaming && message.content.trim())
+        .filter((message) => !message.isStreaming && message.content.trim() && !message.content.startsWith('⚠️'))
         .slice(-6)
         .map((message) => ({
           role: message.role,
@@ -310,6 +318,17 @@ export function useAIChat({
       };
       setMessages((prev) => [...prev, assistantMessage]);
 
+      // Render Markdown at most once per frame, even when a network packet
+      // carries many events. Always flush the last frame before final status.
+      let frame: number | undefined
+      let accumulated = ''
+      const flush = () => {
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        frame = undefined
+        if (controller.signal.aborted || !accumulated) return
+        const content = accumulated
+        setMessages(prev => prev.map(m => m.id === assistantMessageId ? {...m, content} : m))
+      }
       try {
         setIsLoading(false);
         setIsStreaming(true);
@@ -318,15 +337,12 @@ export function useAIChat({
         const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
         const numericCourseId = Number(courseId);
 
-        let accumulated = '';
-        let responseHandled = false;
+        let receivedEnd = false;
         let streamError: string | null = null;
 
         const appendText = (piece: string) => {
           accumulated += piece;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMessageId ? { ...m, content: accumulated } : m)),
-          );
+          if (frame === undefined) frame = requestAnimationFrame(flush);
         };
 
         const applySources = (rawSources: unknown) => {
@@ -355,18 +371,18 @@ export function useAIChat({
           const dataStr = line.slice(5).trim();
           if (!dataStr) return;
           if (dataStr === '[DONE]') {
-            responseHandled = true;
+            receivedEnd = true;
             return;
           }
           try {
             const parsed = JSON.parse(dataStr);
             if (parsed.done || parsed.type === 'done') {
-              responseHandled = true;
+              receivedEnd = true;
               return;
             }
             if (parsed.type === 'error' || parsed.error) {
               streamError = String(parsed.error || 'Trợ lý AI gặp lỗi không xác định.');
-              responseHandled = true;
+
               return;
             }
             if (parsed.type === 'message_saved' && typeof parsed.id === 'string') {
@@ -388,22 +404,22 @@ export function useAIChat({
               parsed.token || parsed.content || (parsed.type === 'chunk' ? parsed.content : null);
             if (textPiece) {
               appendText(String(textPiece));
-              responseHandled = true;
+
               return;
             }
             // Backend cũ trả thẳng {answer: "..."} (không streaming)
             if (typeof parsed.answer === 'string' && parsed.answer) {
               appendText(parsed.answer);
-              responseHandled = true;
+
             }
           } catch {
             // Không phải JSON: coi là văn bản thuần đã stream
             appendText(dataStr);
-            responseHandled = true;
+
           }
         };
 
-        const res = await fetch(`${apiUrl}/api/v1/ai-tutor/chat`, {
+        const res = await lmsFetch(`${apiUrl}/api/v1/ai-tutor/chat`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -411,6 +427,7 @@ export function useAIChat({
           },
           body: JSON.stringify({
             question: content.trim(),
+            ...(videoSecond === undefined ? {} : {video_second: Math.floor(videoSecond)}),
             // Không gửi course_id nếu client không có mã khóa hợp lệ: backend sẽ
             // đối chiếu với khóa thật của bài học, tránh gán nhầm ngữ cảnh.
             ...(Number.isInteger(numericCourseId) && numericCourseId > 0
@@ -420,7 +437,7 @@ export function useAIChat({
             tutor_mode: tutorMode,
             ...(history.length > 0 ? { chat_history: history } : {}),
           }),
-          signal: abortControllerRef.current?.signal,
+          signal: controller.signal,
         });
 
         if (!res.ok || !res.body) {
@@ -450,6 +467,9 @@ export function useAIChat({
           }
         }
 
+        if (controller.signal.aborted) return;
+        if (frame !== undefined) flush()
+        if (!receivedEnd && !streamError) streamError = 'Phản hồi bị gián đoạn. Hãy thử lại.';
         if (streamError) {
           setMessages((prev) =>
             prev.map((m) =>
@@ -457,37 +477,40 @@ export function useAIChat({
                 ? {
                     ...m,
                     content: accumulated.trim()
-                      ? `${accumulated}\n\n⚠️ ${streamError}`
+                      ? `⚠️ ${streamError}\n\n${accumulated}`
                       : `⚠️ ${streamError}`,
                   }
                 : m,
             ),
           );
-        } else if (!responseHandled) {
+        } else if (!accumulated.trim()) {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantMessageId && !m.content
+              m.id === assistantMessageId
                 ? { ...m, content: '⚠️ Trợ lý AI không trả về nội dung. Vui lòng thử lại.' }
                 : m,
             ),
           );
         }
       } catch (err: any) {
-        if (err?.name !== 'AbortError') {
-          setError('Không thể kết nối đến Trợ lý AI. Vui lòng thử lại.');
+        if (frame !== undefined) flush()
+        if (!controller.signal.aborted && err?.name !== 'AbortError') {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantMessageId && !m.content
+              m.id === assistantMessageId
                 ? {
                     ...m,
                     content:
-                      '⚠️ Không kết nối được tới Trợ lý AI. Kiểm tra backend (port 8000) và AI Service (port 8001).',
+                      `⚠️ Không kết nối được tới Gia sư AI. Vui lòng thử lại sau.\n\n${m.content}`,
                   }
                 : m,
             ),
           );
         }
       } finally {
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        if (controller.signal.aborted || abortControllerRef.current !== controller) return;
+        abortControllerRef.current = null;
         setMessages((prev) =>
           prev.map((m) => (m.id === assistantMessageId ? { ...m, isStreaming: false } : m)),
         );
@@ -495,7 +518,7 @@ export function useAIChat({
         setIsLoading(false);
       }
     },
-    [courseId, lessonId, tutorMode, isStreaming, messages],
+    [courseId, lessonId, videoSecond, tutorMode, isStreaming, isLoading, historyReady, messages],
   );
 
   return {
@@ -505,6 +528,10 @@ export function useAIChat({
     error,
     sendMessage,
     clearMessages,
+    stopReply,
+    hasOlder: before !== null,
+    loadOlder,
+    historyReady,
     currentSessionId: null,
   };
 }

@@ -12,6 +12,7 @@ class CourseClass(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    facilitator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     semester_id: Mapped[int] = mapped_column(ForeignKey("academic_catalog.id"))
     name: Mapped[str] = mapped_column(String(180))
     code: Mapped[str] = mapped_column(String(24), unique=True)
@@ -45,6 +46,7 @@ class ClassGradePolicy(Base):
 
     class_id: Mapped[int] = mapped_column(ForeignKey("course_classes.id", ondelete="CASCADE"), primary_key=True)
     weights: Mapped[dict] = mapped_column(JSON)
+    midterm_quiz_id: Mapped[int | None] = mapped_column(ForeignKey("quizzes.id", ondelete="SET NULL"))
     final_quiz_id: Mapped[int | None] = mapped_column(ForeignKey("quizzes.id", ondelete="SET NULL"))
 
 

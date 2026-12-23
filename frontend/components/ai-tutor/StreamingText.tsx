@@ -17,6 +17,7 @@ interface StreamingTextProps {
    * video tới đúng thời điểm. Không có callback (nguồn thuộc bài học khác) thì
    * giữ nguyên văn bản để tránh nút bấm không tác dụng.
    */
+  canSeek?: (seconds: number) => boolean;
   onTimestampSeek?: (seconds: number) => void;
 }
 
@@ -52,6 +53,7 @@ export default function StreamingText({
   renderMarkdown = true,
   inverted = false,
   onTimestampSeek,
+  canSeek,
 }: StreamingTextProps) {
   // Một số model chèn ngoặc full-width 【】 quanh mốc thời gian; chuẩn hóa để
   // trích dẫn hiển thị nhất quán dạng [00:12–00:38].
@@ -95,7 +97,8 @@ export default function StreamingText({
             // Link nội bộ do linkifyCitations tạo ra → tua video, không mở tab mới.
             if (href?.startsWith('#seek=')) {
               const seconds = Number(href.slice('#seek='.length));
-              if (Number.isFinite(seconds) && onTimestampSeek) {
+              if (!Number.isFinite(seconds) || !onTimestampSeek || (canSeek && !canSeek(seconds))) return <>{children}</>;
+              if (onTimestampSeek) {
                 return (
                   <button
                     type="button"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import logging
 from typing import AsyncGenerator
 
@@ -14,6 +15,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import engine, Base
+from app.services.lesson_review import review_worker
 import app.models  # ensure models are registered in Base.metadata
 from app.api.v1 import (
     auth,
@@ -30,6 +32,10 @@ from app.api.v1 import (
     ai_tutor,
     ai_quiz_gen,
     student,
+    self_study,
+    study_cards,
+    card_sets,
+    search,
     instructor,
     admin,
     public,
@@ -37,18 +43,27 @@ from app.api.v1 import (
     uploads,
     youtube,
     categories,
-    ai_discovery,
     grading,
     reviews,
     events,
     analytics,
-    checkout,
     curriculum,
     assignments,
     gradebook,
     support,
     notifications,
 )
+
+
+async def close_expired_attempts():
+    from app.core.database import AsyncSessionLocal
+    while True:
+        try:
+            async with AsyncSessionLocal.begin() as db:
+                await quiz_router.finish_due_sessions(db)
+        except Exception:
+            logging.getLogger(__name__).exception("Chưa thể nộp bản nháp hết giờ.")
+        await asyncio.sleep(15)
 
 
 @asynccontextmanager
@@ -87,8 +102,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as exc:  # pragma: no cover - không chặn khởi động
             logging.getLogger(__name__).warning("Không thể phục hồi học liệu kẹt: %s", exc)
 
-    yield
-    await engine.dispose()
+    reviews = asyncio.create_task(review_worker())
+    worker = asyncio.create_task(close_expired_attempts())
+    try:
+        yield
+    finally:
+        reviews.cancel()
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await reviews
+        with suppress(asyncio.CancelledError):
+            await worker
+        await engine.dispose()
 
 
 app = FastAPI(
@@ -125,6 +150,8 @@ app.add_middleware(
 async def add_security_headers(request: Request, call_next):
     """Gan cac header bao mat co ban cho moi phan hoi cua API."""
     response = await call_next(request)
+    if request.url.path.startswith(("/api/v1/student/self-study", "/api/v1/calendar", "/api/v1/search")):
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -150,6 +177,10 @@ app.include_router(quiz_router.standalone_router, prefix=prefix, tags=["Quizzes"
 app.include_router(progress_router.router, prefix=prefix, tags=["Progress"])
 app.include_router(ai_tutor.router,        prefix=prefix, tags=["AI Tutor"])
 app.include_router(ai_quiz_gen.router,     prefix=prefix, tags=["AI Quiz Gen"])
+app.include_router(self_study.router, prefix=prefix)
+app.include_router(study_cards.router, prefix=prefix)
+app.include_router(card_sets.router, prefix=prefix)
+app.include_router(search.router, prefix=prefix)
 app.include_router(student.router,         prefix=prefix, tags=["Student"])
 app.include_router(instructor.router,      prefix=prefix, tags=["Instructor"])
 app.include_router(admin.router,           prefix=prefix, tags=["Admin"])
@@ -157,13 +188,11 @@ app.include_router(documents.router,       prefix=prefix)
 app.include_router(uploads.router,         prefix=prefix, tags=["Uploads"])
 app.include_router(youtube.router,          prefix=prefix, tags=["YouTube Import"])
 app.include_router(categories.router,       prefix=prefix, tags=["Categories & Levels"])
-app.include_router(ai_discovery.router,     prefix=prefix, tags=["AI Discovery"])
 app.include_router(grading.router,          prefix=prefix, tags=["AI Essay Grading"])
 app.include_router(reviews.router,          prefix=prefix, tags=["Course Reviews"])
 app.include_router(events.router,           prefix=prefix, tags=["Learning Events"])
 app.include_router(events.feedback_router,  prefix=prefix)
 app.include_router(analytics.router,        prefix=prefix, tags=["Analytics"])
-app.include_router(checkout.router, prefix=prefix)
 app.include_router(curriculum.router, prefix=prefix)
 app.include_router(assignments.router, prefix=prefix)
 app.include_router(gradebook.router, prefix=prefix)

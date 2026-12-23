@@ -1,5 +1,8 @@
 'use client';
 
+import { useListPreference } from '@/lib/hooks/useListPreference'
+import { AdmissionRequests } from '@/components/course/AdmissionRequests'
+import { studyAction } from '@/lib/study-action'
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -35,7 +38,7 @@ export default function MyCoursesPage() {
   const [items, setItems] = useState<Enrollment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useListPreference<string>('my-courses.search', '');
 
   const loadCourses = async () => {
     setLoading(true);
@@ -57,10 +60,9 @@ export default function MyCoursesPage() {
   const sortedItems = useMemo(
     () =>
       [...items].sort((a, b) => {
-        // Khóa đang học dở lên trước, đã xong xuống cuối, cùng nhóm thì tiến độ cao trước.
-        const rank = (value: number) => (value >= 100 ? 2 : value > 0 ? 0 : 1);
-        const diff = rank(a.progress || 0) - rank(b.progress || 0);
-        return diff !== 0 ? diff : (b.progress || 0) - (a.progress || 0);
+        const rank = (e: Enrollment) => e.outcome?.nextActivity?.availability === 'resume' ? 0
+          : e.learningStatus === 'completed' ? 3 : e.learningStatus === 'not_started' ? 2 : 1;
+        return rank(a) - rank(b) || (b.progress || 0) - (a.progress || 0);
       }),
     [items],
   );
@@ -76,9 +78,9 @@ export default function MyCoursesPage() {
   }, [sortedItems, search]);
 
   const summary = useMemo(() => {
-    const completed = items.filter((item) => (item.progress || 0) >= 100).length;
+    const completed = items.filter((item) => item.learningStatus === 'completed').length;
     const inProgress = items.filter(
-      (item) => (item.progress || 0) > 0 && (item.progress || 0) < 100,
+      (item) => item.learningStatus === 'in_progress',
     ).length;
     const average =
       items.length > 0
@@ -107,6 +109,7 @@ export default function MyCoursesPage() {
           ]}
         />
 
+        <AdmissionRequests />
         {loading && (
           <div className="grid gap-4 md:grid-cols-2">
             {[...Array(4)].map((_, i) => (
@@ -138,11 +141,11 @@ export default function MyCoursesPage() {
 
         {!loading && !error && items.length > 0 && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
               <StatCard icon={BookOpen} label="Đã ghi danh" value={`${items.length} khóa`} accent="primary" />
-              <StatCard icon={TrendingUp} label="Đang học dở" value={`${summary.inProgress} khóa`} accent="violet" />
+              <StatCard icon={TrendingUp} label="Đang học" value={`${summary.inProgress} khóa`} accent="violet" />
               <StatCard icon={CheckCircle2} label="Đã hoàn thành" value={`${summary.completed} khóa`} accent="emerald" />
-              <StatCard icon={GraduationCap} label="Tiến độ trung bình" value={`${summary.average}%`} accent="amber" />
+              <StatCard icon={GraduationCap} label="Tiến độ bài học" value={`${summary.average}%`} accent="amber" />
             </div>
 
       <FilterWorkspace filters={<>
@@ -178,7 +181,8 @@ export default function MyCoursesPage() {
               <div className="grid gap-4 md:grid-cols-2">
                 {visibleItems.map((item) => {
                   const progress = Math.min(100, item.progress || 0);
-                  const isCompleted = progress >= 100;
+                  const next = studyAction(item);
+                  const isCompleted = item.learningStatus === 'completed';
                   const totalLessons = item.totalLessons || 0;
                   const completedLessons = item.completedLessons || 0;
                   return (
@@ -210,8 +214,11 @@ export default function MyCoursesPage() {
                         </div>
 
                         <p className="mt-3 text-xs text-muted-foreground">
-                          {completedLessons}/{totalLessons} bài học đã hoàn thành
+                          {completedLessons}/{totalLessons} bài bắt buộc đã học
                         </p>
+                        {next.hint && !isCompleted && (
+                          <p className="mt-1 text-xs text-muted-foreground">{next.hint}</p>
+                        )}
 
                         <div className="mt-2 flex items-center gap-3">
                           <ProgressBar value={progress} size="sm" className="flex-1" />
@@ -220,19 +227,19 @@ export default function MyCoursesPage() {
                           </span>
                         </div>
 
-                        <div className="mt-auto flex items-center justify-between gap-2 pt-4">
+                        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
                           <Button asChild variant="outline" size="sm" className="text-primary hover:bg-primary/10">
-                            <Link href={`/courses/${item.courseId}/learn`}>
+                            <Link href={next.href}>
                               <Play className="h-3.5 w-3.5" />
-                              {progress >= 100 ? 'Học lại' : progress > 0 ? 'Tiếp tục học' : 'Bắt đầu học'}
+                              {next.label}
                             </Link>
                           </Button>
 
-                          {isCompleted ? (
+                          {progress >= 100 || isCompleted ? (
                             <Button asChild variant="default" size="sm">
-                              <Link href={`/certificates/${item.courseId}`}>
+                              <Link href={next.href.startsWith('/certificates/') ? `/courses/${item.courseId}/learn` : `/certificates/${item.courseId}`}>
                                 <Award className="h-3.5 w-3.5" />
-                                Chứng chỉ
+                                {next.href.startsWith('/certificates/') ? 'Ôn lại' : 'Điều kiện'}
                               </Link>
                             </Button>
                           ) : (

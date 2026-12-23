@@ -1,3 +1,5 @@
+from app.models.organization import Organization, OrganizationMember, OrganizationPost
+from app.models.study_card import StudyCard
 from app.models.user import User
 from app.models.learning_bank import BankQuestion, BankQuestionVersion, LibraryAsset, LibraryVersion
 from app.models.academic import AcademicCatalogItem, AcademicProfile, AcademicProfileTopic, ProfileChangeRequest, UserAvatarObject
@@ -26,6 +28,8 @@ from app.models.ai_feedback import AiMessageFeedback
 from app.models.checkout import DemoOrder, DemoPayment
 
 __all__ = [
+    "Organization", "OrganizationMember", "OrganizationPost",
+    "StudyCard",
     "User",
     "Course",
     "CourseStatus",
@@ -52,3 +56,5 @@ __all__ = [
     "DemoOrder",
     "DemoPayment",
 ]
+
+from app.models.outcomes import Attendance, Certificate, EnrollmentRequest

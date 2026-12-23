@@ -38,7 +38,7 @@ from app.schemas.user import UserCreate, UserResponse, Token, LoginRequest
 from app.core.security import decode_token
 from app.services.audit_service import record_change
 from app.api.v1.notifications import notify
-from app.api.v1.academic import AcademicFields, populate_profile, update_academic_profile
+from app.api.v1.academic import populate_profile, update_academic_profile
 
 router = APIRouter(prefix="/auth")
 email_change_limiter = SlidingWindowRateLimiter(lambda: settings.LOGIN_RATE_LIMIT_PER_MINUTE)
@@ -444,7 +444,6 @@ class ProfilePatch(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     bio: str = Field("", max_length=1000)
     learning_goal: str = Field("", max_length=500)
-    academic: AcademicFields | None = None
     specialization_ids: list[int] | None = Field(default=None, max_length=20)
     is_public: bool | None = None
 
@@ -455,7 +454,7 @@ async def update_profile(payload: ProfilePatch, current_user: User = Depends(get
     await db.refresh(current_user, with_for_update=True)
     if "learning_goal" in payload.model_fields_set and current_user.role != UserRole.student:
         raise HTTPException(422, "Mục tiêu học tập chỉ dùng cho học viên.")
-    await update_academic_profile(db, current_user, payload.academic, payload.specialization_ids, payload.is_public)
+    await update_academic_profile(db, current_user, payload.specialization_ids, payload.is_public)
     current_user.name = payload.name
     current_user.profile_fields = {
         **(current_user.profile_fields or {}),

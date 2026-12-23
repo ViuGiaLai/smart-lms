@@ -13,7 +13,11 @@ class QuestionOption(BaseModel):
 
 
 # ── Quiz Question ─────────
+QuestionKind = Literal["single", "multiple", "boolean", "fill", "short", "essay"]
+
+
 class QuizQuestionBase(BaseModel):
+    kind: QuestionKind = "single"
     question_text: str
     options: list[QuestionOption]
     correct_answer: str
@@ -26,16 +30,22 @@ class QuizQuestionCreate(QuizQuestionBase):
     def validate_multiple_choice(self):
         if not self.question_text.strip():
             raise ValueError("Nội dung câu hỏi không được rỗng")
-        if len(self.options) != 4:
-            raise ValueError("Mỗi câu hỏi phải có đúng 4 phương án")
-        keys = [option.key.strip().upper() for option in self.options]
-        if keys != ["A", "B", "C", "D"]:
-            raise ValueError("Phương án phải có khóa A, B, C, D theo đúng thứ tự")
-        if any(not option.text.strip() for option in self.options):
-            raise ValueError("Nội dung phương án không được rỗng")
-        if self.correct_answer.strip().upper() not in keys:
-            raise ValueError("Đáp án đúng phải là A, B, C hoặc D")
-        if self.explanation is None or not self.explanation.strip():
+        self.correct_answer = self.correct_answer.strip()
+        if self.kind in {"fill", "short", "essay"}:
+            self.options = []
+            if self.kind == "essay":
+                self.correct_answer = ""
+            elif not self.correct_answer or len(self.correct_answer) > 500:
+                raise ValueError("Nhập đáp án mẫu dài tối đa 500 ký tự.")
+            return self
+        expected = ["A", "B"] if self.kind == "boolean" else ["A", "B", "C", "D"]
+        if [opt.key for opt in self.options] != expected or any(not opt.text.strip() for opt in self.options):
+            raise ValueError("Vui lòng nhập đủ các phương án theo thứ tự.")
+        keys = set(self.correct_answer.upper().split(","))
+        if not keys <= set(expected) or (len(keys) > 1) != (self.kind == "multiple"):
+            raise ValueError("Cần chọn đúng số đáp án cho loại câu hỏi.")
+        self.correct_answer = ",".join(sorted(keys))
+        if not (self.explanation or "").strip():
             raise ValueError("Lời giải thích không được rỗng")
         return self
 
@@ -48,6 +58,7 @@ class QuizQuestionResponse(QuizQuestionBase):
 
 
 class QuizStudentQuestionResponse(BaseModel):
+    kind: QuestionKind = "single"
     id: int
     quiz_id: int
     question_text: str
@@ -59,6 +70,8 @@ class QuizStudentQuestionResponse(BaseModel):
 
 # ── Quiz ────────
 class QuizBase(BaseModel):
+    max_attempts: int | None = Field(None, ge=1, le=100)
+    shuffle: bool = False
     lesson_id: int | None = None
     title: str = Field(..., min_length=1, max_length=512)
     description: str | None = None
@@ -74,6 +87,8 @@ class QuizCreate(QuizBase):
 
 
 class QuizUpdate(BaseModel):
+    max_attempts: int | None = Field(None, ge=1, le=100)
+    shuffle: bool = False
     lesson_id: int | None = None
     title: str | None = Field(None, min_length=1, max_length=512)
     description: str | None = None
@@ -84,6 +99,7 @@ class QuizUpdate(BaseModel):
 
 
 class QuizResponse(QuizBase):
+    is_required: bool = True
     id: int
     course_id: int
     is_ai_generated: bool
@@ -93,7 +109,17 @@ class QuizResponse(QuizBase):
     model_config = {"from_attributes": True}
 
 
+class AttemptStatus(BaseModel):
+    availability: Literal["open", "resume", "upcoming", "closed", "pending", "exhausted", "finalizing", "unavailable"]
+    used: int
+    server_time: datetime
+    action_at: datetime | None
+
+
 class QuizStudentResponse(QuizBase):
+    is_required: bool = True
+    attempt_status: AttemptStatus | None = None
+    question_count: int = 0
     id: int
     course_id: int
     is_ai_generated: bool
@@ -127,10 +153,12 @@ class QuizQuestionResult(BaseModel):
 
 
 class QuizSubmissionResponse(BaseModel):
+    pending_review: bool = False
+    feedback: str | None = None
     id: int
     quiz_id: int
     user_id: int
-    score: float
+    score: float | None
     passed: bool
     answers: dict[str, Any]
     submitted_at: datetime
@@ -159,6 +187,7 @@ class AIQuizGenRequest(BaseModel):
 
 
 class AIQuizGenPreviewRequest(BaseModel):
+    lesson_id: int | None = None
     topic: str
     num_questions: int = Field(5, ge=1, le=30)
     difficulty: DifficultyLiteral = "medium"

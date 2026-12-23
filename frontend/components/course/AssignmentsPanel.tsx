@@ -1,8 +1,11 @@
 'use client'
 
+import { useQueryClient } from '@tanstack/react-query'
+import { confirmAction } from '@/components/ui/action-dialog'
 import { ActionFeedback } from '@/components/ui/workspace-action'
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '@/lib/api'
+import { useAuth } from '@/lib/auth-context'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/empty-state'
 
@@ -14,12 +17,14 @@ interface Assignment {
   title: string
   instructions: string
   due_at: string | null
+  late_until?: string | null
   max_attempts: number
   max_score: number
 }
 interface Submission {
   id: number
   attempt: number
+  latest_id?: number
   content: string | null
   repository_url: string | null
   student_name: string
@@ -38,10 +43,17 @@ function readError(error: unknown) {
   return typeof detail === 'string' ? detail : 'Chưa thực hiện được thao tác. Kiểm tra dữ liệu và thử lại.'
 }
 
-export function AssignmentsPanel({ courseId, classId, teaching = false, locked = false, initialAssignmentId }: { courseId: string; classId?: number; teaching?: boolean; locked?: boolean; initialAssignmentId?: number }) {
+export function AssignmentsPanel({ courseId, classId, teaching = false, locked = false, initialAssignmentId, focusSubmission }: { courseId: string; classId?: number; teaching?: boolean; locked?: boolean; initialAssignmentId?: number; focusSubmission?: number }) {
+  const { user } = useAuth()
+  const cache = useQueryClient()
   const [rubric, setRubric] = useState<Criterion[]>([])
   const [items, setItems] = useState<Assignment[]>([])
   const [activeId, setActiveId] = useState<number | null>(initialAssignmentId ?? null)
+  const [newest, setNewest] = useState<number>()
+  const focus = newest ?? (activeId === initialAssignmentId ? focusSubmission : undefined)
+  const [loadedId, setLoadedId] = useState<number | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [loadError, setLoadError] = useState('')
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [nextBefore, setNextBefore] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -52,6 +64,36 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
   const [reload, setReload] = useState(0)
   const url = `/api/v1/courses/${courseId}/assignments`
   const current = items.find((item) => item.id === activeId)
+  useEffect(() => {
+    setNewest(undefined)
+    setActiveId(initialAssignmentId ?? null)
+    setError('')
+    setNotice('')
+  }, [initialAssignmentId, focusSubmission, courseId, classId])
+
+  useEffect(() => {
+    if (loading || (!newest && (!initialAssignmentId || activeId !== initialAssignmentId))) return
+    const target = focus && loadedId === activeId ? document.getElementById('submission-' + focus) : null
+    const panel = target || document.getElementById('assignments')
+    panel?.scrollIntoView({block: 'start'})
+  }, [loading, loadedId, activeId, initialAssignmentId, focus, newest])
+
+  const draftKey = user && current && !teaching ? `assignment:${user.id}:${current.id}` : ''
+  const [draft, setDraft] = useState({key: '', content: '', repository_url: ''})
+  const [draftError, setDraftError] = useState(false)
+  useEffect(() => {
+    if (!draftKey) return
+    try {
+      const data = JSON.parse(sessionStorage.getItem(draftKey) || '{}')
+      setDraft({key: draftKey, content: data.content || '', repository_url: data.repository_url || ''})
+      setDraftError(false)
+    } catch { setDraft({key: draftKey, content: '', repository_url: ''}); setDraftError(true) }
+  }, [draftKey])
+  function writeDraft(name: string, value: string) {
+    const next = {...draft, [name]: value}
+    setDraft(next)
+    try { sessionStorage.setItem(draftKey, JSON.stringify(next)); setDraftError(false) } catch { setDraftError(true) }
+  }
 
   useEffect(() => {
     let active = true
@@ -65,20 +107,23 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
   }, [url, reload, classId])
 
   useEffect(() => {
-    if (activeId === null) return
+    if (!current) return
     let active = true
+    setLoadError('')
+    setLoadedId(null)
     setSubmissions([])
     setNextBefore(null)
     setSubmissionsLoading(true)
-    api.get(`${url}/${activeId}/submissions`).then(({ data }) => {
+    api.get(`${url}/${current.id}/submissions`, {params: {focus}}).then(({ data }) => {
       if (active) {
+        setLoadedId(current.id)
         setSubmissions(data.data)
         setNextBefore(data.nextBefore)
       }
-    }).catch((reason) => { if (active) setError(readError(reason)) })
+    }).catch((reason) => { if (active) setLoadError(readError(reason)) })
       .finally(() => { if (active) setSubmissionsLoading(false) })
     return () => { active = false }
-  }, [url, activeId])
+  }, [url, current, focus, retry])
 
   async function run(action: () => Promise<void>, success = '') {
     if (busy) return
@@ -88,7 +133,13 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
     try {
       await action()
       setNotice(success)
+      if (success) {
+        for (const key of teaching ? ['instructor-dashboard-stats','class-gradebook'] : ['student','courses']) {
+          void cache.invalidateQueries({queryKey: [key]})
+        }
+      }
     } catch (reason) {
+      if ((reason as {response?: {status?:number}})?.response?.status === 409) setRetry(n => n + 1)
       setError(readError(reason))
     } finally {
       setBusy(false)
@@ -103,6 +154,7 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
       const due = input.get('due_at')
       const { data } = await api.post<Assignment>(url, {
         rubric: rubric.length ? rubric : null, class_id: classId, title: input.get('title'), instructions: input.get('instructions'),
+        late_until: input.get('late_until') ? new Date(String(input.get('late_until'))).toISOString() : null,
         due_at: due ? new Date(String(due)).toISOString() : null,
         max_attempts: Number(input.get('max_attempts')), max_score: Number(input.get('max_score')),
       })
@@ -136,6 +188,7 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
               </div>)}
               {rubric.length < 10 && <Button type="button" variant="outline" size="sm" onClick={() => setRubric(items => [...items, { name: '', max_score: 1 }])}>Thêm tiêu chí</Button>}
             </fieldset>
+            <label className="block text-sm">Cho nộp muộn đến (tùy chọn)<input className={field} name="late_until" type="datetime-local" /></label>
             <label className="block text-sm">Hạn nộp theo giờ thiết bị<input className={field} name="due_at" type="datetime-local" /></label>
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="block text-sm">Số lần nộp<input className={field} type="number" name="max_attempts" defaultValue={1} min={1} max={10} required /></label>
@@ -148,51 +201,73 @@ export function AssignmentsPanel({ courseId, classId, teaching = false, locked =
       {loading ? <p role="status" className="text-sm">Đang tải bài tập…</p> : !error && items.length === 0 && <p className="text-sm text-muted-foreground">Khóa học chưa có bài tập.</p>}
       {items.length > 0 && (
         <label className="block text-sm">Chọn bài tập
-          <select className={field} disabled={busy} value={activeId ?? ''} onChange={(event) => { setActiveId(Number(event.target.value)); setError(''); setNotice('') }}>
+          <select className={field} disabled={busy} value={activeId ?? ''} onChange={(event) => { setNewest(undefined); setActiveId(Number(event.target.value)); setError(''); setNotice('') }}>
             <option value="" disabled>Chọn bài để xem yêu cầu</option>
             {items.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>
         </label>
       )}
+      {!loading && !error && activeId && !current && <p role="alert">Bài tập không còn khả dụng. Hãy chọn bài khác.</p>}
+      {loadError && <ErrorState message={loadError} actionLabel="Tải lại bài nộp" onAction={() => setRetry(n => n + 1)} />}
       {current && (
         <div className="space-y-4">
           <p className="whitespace-pre-wrap break-words text-sm">{current.instructions}</p>
-          <p className="text-sm text-muted-foreground">{current.due_at ? `Hạn nộp ${date(current.due_at)}` : 'Không đặt hạn nộp'} · ${current.max_attempts} lượt · ${current.max_score} điểm</p>
-          {!teaching && !submissionsLoading && submissions.length < current.max_attempts && (!current.due_at || Date.parse(current.due_at) > Date.now()) && (
-            <form key={current.id} className="space-y-3" onSubmit={(event) => {
+          <p className="text-sm text-muted-foreground">{current.due_at ? `Hạn nộp ${date(current.due_at)}` : 'Không đặt hạn nộp'} · {current.max_attempts} lượt · {current.max_score} điểm</p>
+          {current.late_until && <p className="text-sm">Cho phép nộp muộn đến {date(current.late_until)}</p>}
+          {!teaching && draftKey === draft.key && loadedId === current.id && (submissions.length >= current.max_attempts ?
+            <p className="text-sm font-medium">Bạn đã dùng hết lượt nộp.</p> :
+            current.due_at && Date.parse(current.late_until || current.due_at) <= Date.now() ?
+            <p className="text-sm font-medium">Đã hết hạn nộp bài.</p> : (
+            <form key={current.id} className="space-y-3" onSubmit={async (event) => {
               event.preventDefault()
               const form = event.currentTarget
               const input = new FormData(form)
+              if (submissions.length && !await confirmAction('Nộp lại bài? Hệ thống sẽ dùng lần nộp mới nhất để tính điểm.')) return
               void run(async () => {
                 const { data } = await api.post<Submission>(`${url}/${current.id}/submissions`, {
+                  expected_attempt: submissions.length + 1,
                   content: input.get('content') || null, repository_url: input.get('repository_url') || null,
                 })
-                setSubmissions((previous) => [data, ...previous])
+                setSubmissions((previous) => [data, ...previous.map(row => ({...row, latest_id:data.id}))])
+                setDraft({key: draftKey, content: '', repository_url: ''})
+                try { sessionStorage.removeItem(draftKey) } catch { setDraftError(true) }
                 form.reset()
               }, 'Đã nộp bài.')
             }}>
-              <label className="block text-sm">Nội dung bài nộp<textarea className={field} rows={3} name="content" maxLength={12000} /></label>
-              <label className="block text-sm">Liên kết mã nguồn (HTTPS)<input className={field} name="repository_url" type="url" maxLength={1024} /></label>
-              <Button type="submit" disabled={busy}>Nộp bài</Button>
+              {submissions.length > 0 && <p className="rounded-lg bg-muted px-3 py-2 text-sm">
+                Đã nộp {submissions.length}/{current.max_attempts} lượt · {submissions[0].score == null ? 'Chờ chấm' : 'Điểm lần mới nhất '+submissions[0].score+'/'+current.max_score}
+              </p>}
+              <label className="block text-sm">Nội dung bài nộp<textarea className={field} rows={3} name="content" disabled={busy} value={draft.content} onChange={e => writeDraft('content', e.target.value)} maxLength={12000} /></label>
+              <label className="block text-sm">Liên kết mã nguồn (HTTPS)<input className={field} name="repository_url" disabled={busy} value={draft.repository_url} onChange={e => writeDraft('repository_url', e.target.value)} type="url"  maxLength={1024} /></label>
+              <p className="text-xs text-muted-foreground">{draftError ? 'Không lưu được nháp trên trình duyệt.' : 'Tự lưu nháp trong thẻ trình duyệt này.'}</p>
+              <Button type="submit" disabled={busy || !(draft.content.trim() || draft.repository_url.trim())}>{submissions.length ? 'Nộp lại' : 'Nộp bài'}</Button>
             </form>
-          )}
-          {submissionsLoading ? <p role="status" className="text-sm">Đang tải bài nộp…</p> : submissions.length === 0 && <p className="text-sm text-muted-foreground">Chưa có bài nộp.</p>}
-          {submissions.map((submission) => (
-            <article key={submission.id} className="space-y-2 rounded-lg border border-border p-3 text-sm">
-              <h3 className="font-semibold">{teaching ? `${submission.student_name} · ` : ''}Lần ${submission.attempt} · ${date(submission.submitted_at)}</h3>
+          ))}
+          {submissionsLoading ? <p role="status" className="text-sm">Đang tải bài nộp…</p> : loadedId === current.id && submissions.length === 0 && <p className="text-sm text-muted-foreground">Chưa có bài nộp.</p>}
+          {loadedId === current.id && submissions.map((submission) => (
+            <article key={submission.id} id={'submission-' + submission.id} data-focus={submission.id === focus} className="scroll-mt-28 space-y-2 rounded-lg border border-border p-3 text-sm data-[focus=true]:border-primary">
+              <h3 className="font-semibold">{teaching ? `${submission.student_name} · ` : ''}Lần {submission.attempt} · {date(submission.submitted_at)}{current.due_at && Date.parse(submission.submitted_at) > Date.parse(current.due_at) && ' · Nộp muộn'}</h3>
               {submission.content && <p className="whitespace-pre-wrap break-words">{submission.content}</p>}
               {submission.repository_url && <a href={submission.repository_url} target="_blank" rel="noopener noreferrer" className="break-all underline">Mở liên kết mã nguồn</a>}
-              <p>{submission.score === null ? 'Chờ chấm' : `Điểm ${submission.score}/${current.max_score}`}</p>
+              {submission.latest_id && submission.latest_id !== submission.id ?
+                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                  <span>Bản cũ · Không tính vào tổng kết{submission.score != null && ' · Điểm '+submission.score+'/'+current.max_score}</span>
+                  {teaching && <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+                    const target = document.getElementById("submission-"+submission.latest_id)
+                    if (target) target.scrollIntoView({block:"start"})
+                    else setNewest(submission.latest_id)
+                  }}>Mở lần nộp mới nhất</Button>}
+                </div> : <p>{submission.score === null ? 'Chờ chấm' : `Điểm ${submission.score}/${current.max_score}`}</p>}
               {submission.feedback && <p className="whitespace-pre-wrap break-words">{submission.feedback}</p>}
               {current.rubric && submission.rubric_scores && <ul className="text-muted-foreground">
                 {current.rubric.map((criterion, index) => <li key={criterion.name}>{criterion.name} · {submission.rubric_scores?.[index]}/{criterion.max_score}</li>)}
               </ul>}
-              {teaching && !locked && <GradeEditor assignment={current} submission={submission} url={url} busy={busy} run={run}
+              {teaching && !locked && (!submission.latest_id || submission.latest_id === submission.id) && <GradeEditor assignment={current} submission={submission} url={url} busy={busy} run={run}
                 onChange={data => setSubmissions(items => items.map(item => item.id === data.id ? { ...item, ...data } : item))} />}
             </article>
           ))}
           {nextBefore !== null && <Button variant="outline" disabled={busy} onClick={() => void run(async () => {
-            const { data } = await api.get(`${url}/${current.id}/submissions`, { params: { before: nextBefore } })
+            const { data } = await api.get(`${url}/${current.id}/submissions`, { params: { before: nextBefore, focus } })
             setSubmissions((previous) => [...previous, ...data.data])
             setNextBefore(data.nextBefore)
           })}>Tải thêm bài nộp</Button>}
@@ -233,6 +308,7 @@ function GradeEditor({ assignment, submission, url, busy, run, onChange }: {
     if (source?.getAttribute('value') === 'publish') setConfirm(input)
     else void grade(input, false)
   }}>
+    <fieldset disabled={busy || !!confirm} className="space-y-2">
     {assignment.rubric ? assignment.rubric.map((criterion, index) => <label key={criterion.name} className="block">
       {criterion.name}<input className={field} name="criterion" type="number" min={0} max={criterion.max_score} required
         defaultValue={submission.draft_grade?.rubric_scores?.[index] ?? submission.rubric_scores?.[index] ?? ''} />
@@ -252,8 +328,9 @@ function GradeEditor({ assignment, submission, url, busy, run, onChange }: {
           setSuggestion(data.feedback ?? 'AI chưa cung cấp nhận xét.')
         })}>Gợi ý nhận xét bằng AI</Button>}
     </div>
+    </fieldset>
     {confirm && <div className="flex flex-wrap items-center gap-2 rounded border border-border p-3">
-      <p>Gửi điểm và nhận xét cho học viên?</p>
+      <p>Công bố {assignment.rubric ? confirm.getAll('criterion').reduce<number>((sum, n) => sum + Number(n), 0) : Number(confirm.get('score'))}/{assignment.max_score} điểm và nhận xét cho {submission.student_name} (lần {submission.attempt})?</p>
       <Button type="button" variant="ghost" disabled={busy} onClick={() => setConfirm(null)}>Hủy</Button>
       <Button type="button" disabled={busy} onClick={() => void grade(confirm, true)}>Xác nhận</Button>
     </div>}

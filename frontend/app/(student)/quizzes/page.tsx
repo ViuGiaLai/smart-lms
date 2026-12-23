@@ -1,8 +1,10 @@
 'use client';
 
+import { useListPreference } from '@/lib/hooks/useListPreference'
+import { elapsedTime } from '@/lib/course-duration';
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -15,7 +17,7 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import { studentApi } from '@/lib/api';
+import { useStudentFeed } from '@/lib/hooks/useStudentFeed';
 import { useAuth } from '@/lib/auth-context';
 import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
 import { Button } from '@/components/ui/button';
@@ -33,98 +35,43 @@ type QuizItem = {
   title: string;
   description?: string | null;
   questionCount?: number;
+  isRequired?: boolean;
+  opensAt?: string | null;
+  closesAt?: string | null;
+  maxAttempts?: number | null;
   timeLimit?: number | null;
   passScore?: number | null;
   isAiGenerated?: boolean;
   courseId: string;
   courseTitle: string;
+  attempt?: Attempt | null;
+  active: boolean;
+  deadline?: string | null;
 };
 
-type ResultItem = {
-  quizId?: string;
-  score: number;
-  passed: boolean;
-};
+type Attempt = { best: number | null; passed: boolean; count: number; pending: boolean };
 
-type Attempt = { best: number; passed: boolean; count: number };
-
-function formatTimeLimit(seconds?: number | null) {
-  if (!seconds || seconds <= 0) return null;
-  const minutes = Math.round(seconds / 60);
-  return minutes >= 1 ? `${minutes} phút` : `${seconds} giây`;
-}
 
 export default function QuizzesPage() {
   const { isAuthorized } = useRoleGuard(['student']);
   const { isLoading: authLoading } = useAuth();
-  const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
-  const [attempts, setAttempts] = useState<Record<string, Attempt>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [courseFilter, setCourseFilter] = useState('all');
-
-  const loadQuizzes = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      // Lấy đề và kết quả đã nộp song song — trang không cần chờ 2 vòng.
-      const [quizRes, resultRes] = await Promise.allSettled([
-        studentApi.getQuizzes(),
-        studentApi.getResults(),
-      ]);
-
-      if (quizRes.status === 'rejected') throw quizRes.reason;
-
-      setQuizzes(quizRes.value.data?.data || []);
-
-      const attemptMap: Record<string, Attempt> = {};
-      if (resultRes.status === 'fulfilled') {
-        (resultRes.value.data?.data || []).forEach((item: ResultItem) => {
-          if (!item.quizId) return;
-          const score = Math.round((Number(item.score) || 0) * 100);
-          const existing = attemptMap[item.quizId];
-          attemptMap[item.quizId] = {
-            best: existing ? Math.max(existing.best, score) : score,
-            passed: Boolean(existing?.passed || item.passed),
-            count: (existing?.count || 0) + 1,
-          };
-        });
-      }
-      setAttempts(attemptMap);
-    } catch (err: any) {
-      setError(
-        err?.response?.data?.detail ||
-          'Không thể tải bài kiểm tra của các khóa học đã đăng ký.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (isAuthorized && !authLoading) void loadQuizzes();
-  }, [authLoading, isAuthorized]);
-
-  const courses = useMemo(() => {
-    const map = new Map<string, string>();
-    quizzes.forEach((quiz) => map.set(quiz.courseId, quiz.courseTitle));
-    return Array.from(map, ([id, title]) => ({ id, title }));
-  }, [quizzes]);
-
-  const visibleQuizzes = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-    return quizzes.filter((quiz) => {
-      if (courseFilter !== 'all' && quiz.courseId !== courseFilter) return false;
-      if (!keyword) return true;
-      return `${quiz.title} ${quiz.courseTitle}`.toLowerCase().includes(keyword);
-    });
-  }, [quizzes, search, courseFilter]);
-
-  const completedCount = useMemo(
-    () => quizzes.filter((quiz) => attempts[String(quiz.id)]?.passed).length,
-    [quizzes, attempts],
-  );
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const [search, setSearch] = useListPreference<string>('quizzes.search', '');
+  const [courseFilter, setCourseFilter] = useListPreference<string>('quizzes.courseFilter', 'all');
+  const [state, setState] = useListPreference<string>('quizzes.state', 'all');
+  const feed = useStudentFeed<QuizItem>('quizzes', {search, course: courseFilter, state});
+  const {isLoading: loading, problem: error, refetch: loadQuizzes, rows: visibleQuizzes} = feed;
+  const courses = feed.first?.courses ?? [];
+  const total = feed.first?.total ?? 0;
+  const completedCount = feed.first?.passed ?? 0;
+  const waitingForGrade = visibleQuizzes.some(q => q.active && q.deadline && Date.parse(q.deadline) <= now);
+  useEffect(() => {
+    if (waitingForGrade && !document.hidden) void loadQuizzes({cancelRefetch:false});
+  }, [now, waitingForGrade, loadQuizzes]);
 
   if (!isAuthorized || authLoading) {
     return <PageSkeleton />;
@@ -135,11 +82,11 @@ export default function QuizzesPage() {
       <div className="mx-auto max-w-[1440px] space-y-4">
         <PageHeader
           title="Bài kiểm tra"
-          description="Toàn bộ đề trắc nghiệm thuộc các khóa học bạn đã ghi danh, kèm điểm cao nhất bạn từng đạt cho mỗi đề."
+          description="Ưu tiên lượt đang làm và đề sắp đến hạn. Thời gian hiển thị theo giờ Việt Nam."
           badges={
-            quizzes.length > 0
+            total > 0
               ? [
-                  { label: `${quizzes.length} đề`, variant: 'info' },
+                  { label: `${total} đề`, variant: 'info' },
                   { label: `${completedCount} đã đạt`, variant: 'success' },
                 ]
               : undefined
@@ -169,7 +116,7 @@ export default function QuizzesPage() {
           <ErrorState message={error} actionLabel="Thử lại" onAction={() => void loadQuizzes()} />
         )}
 
-        {!loading && !error && quizzes.length === 0 && (
+        {!loading && !error && total === 0 && (
           <EmptyState
             icon={<ClipboardCheck className="h-6 w-6" />}
             title="Chưa có bài kiểm tra"
@@ -181,14 +128,14 @@ export default function QuizzesPage() {
           </EmptyState>
         )}
 
-        {!loading && !error && quizzes.length > 0 && (
+        {!loading && !error && total > 0 && (
           <>
       <FilterWorkspace filters={<>
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative w-full sm:max-w-sm">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  value={search}
+                  value={search} maxLength={90}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder="Tìm đề theo tên hoặc khóa học..."
                   className="h-10 pl-9 text-sm"
@@ -196,7 +143,17 @@ export default function QuizzesPage() {
                 />
               </div>
 
-              {courses.length > 1 && (
+              <select aria-label="Trạng thái đề" value={state} onChange={event => setState(event.target.value)}
+                className="h-10 rounded-lg border border-input bg-background px-3 text-sm">
+                <option value="all">Tất cả đề</option>
+                <option value="active">Đang làm</option>
+                <option value="available">Có thể bắt đầu</option>
+                <option value="upcoming">Sắp mở</option>
+                <option value="pending">Chờ chấm</option>
+                <option value="passed">Đã đạt</option>
+                <option value="closed">Đã đóng hoặc hết lượt</option>
+              </select>
+              {(courses.length > 1 || courseFilter!=='all') && (
                 <label className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
                   <span className="block">Lọc theo khóa học</span>
                   <select
@@ -213,10 +170,12 @@ export default function QuizzesPage() {
                   </select>
                 </label>
               )}
+              {(search || state!=='all' || courseFilter!=='all') && <Button size="sm" variant="ghost"
+                onClick={()=>{setState('all');setSearch('');setCourseFilter('all')}}>Xóa bộ lọc</Button>}
             </div>
       </>}>
 
-            {visibleQuizzes.length === 0 ? (
+            {feed.updating ? <p role="status">Đang tìm đề…</p> : visibleQuizzes.length === 0 ? (
               <EmptyState
                 icon={<Search className="h-6 w-6" />}
                 title="Không tìm thấy đề phù hợp"
@@ -229,6 +188,7 @@ export default function QuizzesPage() {
                   className="mt-1"
                   onClick={() => {
                     setSearch('');
+                    setState('all');
                     setCourseFilter('all');
                   }}
                 >
@@ -238,9 +198,13 @@ export default function QuizzesPage() {
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {visibleQuizzes.map((quiz) => {
-                  const attempt = attempts[String(quiz.id)];
+                  const attempt = quiz.attempt;
+                  const expired = quiz.active && quiz.deadline && Date.parse(quiz.deadline) <= now;
+                  const closed = quiz.closesAt && Date.parse(quiz.closesAt) <= now;
+                  const waiting = quiz.opensAt && Date.parse(quiz.opensAt) > now;
+                  const exhausted = quiz.maxAttempts && (attempt?.count ?? 0) >= quiz.maxAttempts;
                   const passScore = Math.round((quiz.passScore ?? 0.6) * 100);
-                  const timeLimit = formatTimeLimit(quiz.timeLimit);
+                  const timeLimit = quiz.timeLimit ? elapsedTime(quiz.timeLimit) : null;
                   return (
                     <Card key={`${quiz.courseId}-${quiz.id}`} className="flex flex-col">
                       <CardContent className="flex flex-1 flex-col gap-3 p-5">
@@ -253,14 +217,14 @@ export default function QuizzesPage() {
                               {quiz.title}
                             </h2>
                           </div>
-                          {attempt?.passed ? (
+                          {quiz.active && !expired && !closed ? <Badge variant="info">Đang làm</Badge> : attempt?.passed ? (
                             <Badge variant="success" className="shrink-0">
                               <CheckCircle2 className="h-3 w-3" />
                               Đã đạt
                             </Badge>
                           ) : attempt ? (
                             <Badge variant="warning" className="shrink-0">
-                              Chưa đạt
+                              {attempt.pending ? "Chờ chấm" : "Chưa đạt"}
                             </Badge>
                           ) : (
                             <Award className="h-5 w-5 shrink-0 text-ai-500" />
@@ -276,7 +240,7 @@ export default function QuizzesPage() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge variant="secondary">
                             <HelpCircle className="h-3 w-3" />
-                            {quiz.questionCount ?? 0} câu
+                            {quiz.isRequired === false ? 'Tự luyện · ' : 'Bắt buộc · '}{quiz.questionCount ?? 0} câu
                           </Badge>
                           {timeLimit && (
                             <Badge variant="secondary">
@@ -303,13 +267,18 @@ export default function QuizzesPage() {
                               attempt?.passed ? 'text-emerald-600 dark:text-emerald-300' : 'text-muted-foreground',
                             )}
                           >
-                            {attempt
-                              ? `Điểm cao nhất ${attempt.best}% · ${attempt.count} lần làm`
-                              : 'Bạn chưa làm đề này'}
+                            {quiz.active ? expired ? "Đang cập nhật kết quả" : "Lượt đang làm" : attempt
+                              ? `${attempt.best == null ? 'Chờ chấm' : 'Điểm cao nhất ' + Math.round(attempt.best * 100) + '%'} · ${attempt.count}${quiz.maxAttempts ? '/' + quiz.maxAttempts : ''} lượt`
+                              : quiz.maxAttempts ? `Tối đa ${quiz.maxAttempts} lượt` : 'Bạn chưa làm đề này'}
+                            {(quiz.deadline || quiz.closesAt) && !expired && !closed && !waiting && <span className="block font-normal">Hạn {new Date(quiz.deadline || quiz.closesAt!).toLocaleString('vi-VN', {timeZone:'Asia/Ho_Chi_Minh'})}</span>}
+                            {attempt && <Link className="mt-1 block text-primary hover:underline" href={`/results?quiz=${quiz.id}`}>Xem kết quả</Link>}
                           </p>
-                          <Button asChild variant={attempt ? 'outline' : 'default'} size="sm">
+                          {waiting && quiz.opensAt ? <span className="text-xs">Mở lúc {new Date(quiz.opensAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}</span>
+                          : closed || expired || exhausted || attempt?.pending || !quiz.questionCount ? <div className="text-right text-xs">
+                            <span>{closed ? 'Đã đóng' : expired ? 'Hết giờ' : !quiz.questionCount ? 'Chưa có câu hỏi' : attempt?.pending ? 'Chờ chấm' : 'Hết lượt'}</span>
+                          </div> : <Button asChild variant={attempt ? 'outline' : 'default'} size="sm">
                             <Link href={`/quiz/${quiz.id}?courseId=${quiz.courseId}`}>
-                              {attempt ? (
+                              {quiz.active ? "Tiếp tục" : attempt ? (
                                 <>
                                   <RotateCcw className="h-3.5 w-3.5" />
                                   Làm lại
@@ -321,7 +290,7 @@ export default function QuizzesPage() {
                                 </>
                               )}
                             </Link>
-                          </Button>
+                          </Button>}
                         </div>
                       </CardContent>
                     </Card>
@@ -329,6 +298,7 @@ export default function QuizzesPage() {
                 })}
               </div>
             )}
+            {feed.hasNextPage && <Button disabled={feed.isFetching || feed.updating} variant="outline" onClick={() => void feed.fetchNextPage()}>Tải thêm đề</Button>}
       </FilterWorkspace>
           </>
         )}

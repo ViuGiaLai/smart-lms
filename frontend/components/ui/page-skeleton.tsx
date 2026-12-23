@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 export function PageSkeleton({ cards = 4 }: { cards?: number }) {
   return (
     <main className="px-4 py-8 sm:px-6 lg:px-8" aria-busy="true" aria-live="polite">
+      <div aria-hidden className="fixed inset-x-0 top-0 z-[60] h-0.5 overflow-hidden"><div className="progress-sweep" /></div>
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="space-y-2">
           <Skeleton className="h-7 w-56" />

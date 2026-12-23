@@ -6,7 +6,7 @@ SmartTutor LMS - AI Service Configuration
 import os
 from typing import List, Any
 import json
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator, model_validator
 
 
@@ -120,10 +120,7 @@ class Settings(BaseSettings):
     # ---- Whisper (Speech-to-Text) ----
     WHISPER_MODEL: str = "base"  # tiny | base | small | medium | large
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = True
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True)
 
 
 # Singleton instance - import và dùng ở mọi nơi

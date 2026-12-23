@@ -73,6 +73,7 @@ export interface DiscoveryJobItem {
 }
 
 export interface TopicMasteryItem {
+  lessonId?: number | null
   lastAssessedAt?: string
   topicName: string
   masteryScore: number
@@ -202,6 +203,20 @@ export interface CourseListItem {
 }
 
 // ===== Enrollment =====
+export type CourseActivity = {
+  id: number
+  title: string
+  kind: 'lesson' | 'assignment' | 'quiz' | 'class'
+  state: 'missing' | 'pending' | 'graded' | 'passed' | 'failed' | 'unattempted' | 'unfinished' | 'published' | 'unpublished'
+  availability?: 'resume' | 'study' | 'open' | 'late' | 'upcoming' | 'pending' | 'finalizing' | 'closed' | 'exhausted' | 'unavailable' | 'unpublished' | 'published' | 'done'
+  actionAt?: string | null
+  attempts?: number
+  maxAttempts?: number | null
+  score?: number | null
+  maximum?: number
+  threshold?: number
+}
+
 export interface Enrollment {
   id: string
   userId: string
@@ -213,6 +228,7 @@ export interface Enrollment {
   completedLessons?: number
   totalLessons?: number
   lastAccessedAt?: string
+  outcome?: {nextActivity?: CourseActivity | null; isComplete: boolean; isEligible: boolean; reasons: string[]; grade?: number | null; certificateEnabled: boolean}
   learningStatus?: 'not_started' | 'in_progress' | 'completed'
   certificateUrl?: string
 }
@@ -385,6 +401,8 @@ export interface CreateSectionData {
 
 // ===== Dashboard =====
 export interface StudentDashboardStats {
+  weekActivity?: boolean[]
+  todayIndex?: number
   totalEnrolled: number
   totalCompleted: number
   totalInProgress: number

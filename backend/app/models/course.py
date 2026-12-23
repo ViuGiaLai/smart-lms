@@ -38,7 +38,18 @@ class Course(Base):
     instructor_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    @property
+    def needs_approval(self) -> bool:
+        # Preserve existing access. Former paid courses require manual admission.
+        return not self.is_internal and (self.approval_required or bool(self.price))
+
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), nullable=False)
+    certificate_enabled: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    minimum_grade: Mapped[int] = mapped_column(Integer, server_default="5")
+    enrollment_limit: Mapped[int | None]
+    enrollment_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approval_required: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    prerequisite_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"))
     is_internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     thumbnail: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status: Mapped[CourseStatus] = mapped_column(

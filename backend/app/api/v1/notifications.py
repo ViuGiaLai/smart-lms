@@ -17,9 +17,11 @@ def notify(db: AsyncSession, user_id: int, title: str, href: str) -> None:
 
 
 @router.get("")
-async def inbox(before: int | None = Query(None, gt=0), user: User = Depends(get_current_active_user),
+async def inbox(before: int | None = Query(None, gt=0), unread: bool = False, user: User = Depends(get_current_active_user),
                 db: AsyncSession = Depends(get_db)):
     query = select(Notification).where(Notification.user_id == user.id).order_by(Notification.id.desc()).limit(26)
+    if unread:
+        query = query.where(Notification.read_at.is_(None))
     if before is not None:
         query = query.where(Notification.id < before)
     entries = list(await db.scalars(query))
@@ -52,4 +54,14 @@ async def mark_read(notification_id: int, user: User = Depends(get_current_activ
         raise HTTPException(404, "Không tìm thấy thông báo.")
     if row.read_at is None:
         row.read_at = datetime.now(timezone.utc)
+    return {"success": True}
+
+@router.patch("/{notification_id}/unread")
+async def mark_unread(notification_id: int, user: User = Depends(get_current_active_user),
+                      db: AsyncSession = Depends(get_db)):
+    changed = await db.scalar(update(Notification).where(
+        Notification.id == notification_id, Notification.user_id == user.id,
+    ).values(read_at=None).returning(Notification.id))
+    if changed is None:
+        raise HTTPException(404, "Không tìm thấy thông báo.")
     return {"success": True}

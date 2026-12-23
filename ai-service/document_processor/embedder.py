@@ -138,8 +138,8 @@ class GeminiEmbedder:
             result = genai.embed_content(**kwargs)
             return result["embedding"]
         except Exception as e:
-            logger.error("Gemini embedding API failed", error=str(e))
-            raise RuntimeError(f"Gemini embedding API lỗi: {e}") from e
+            logger.error("Gemini embedding API failed", failure=type(e).__name__)
+            raise RuntimeError("Không thể tạo embedding cho học liệu. Vui lòng thử lại.") from e
 
     def _embed_batch_sync(self, texts: List[str], task_type: str) -> List[List[float]]:
         """Đồng bộ: batch embedding qua Gemini API. Lỗi thì báo lỗi rõ ràng."""
@@ -158,8 +158,8 @@ class GeminiEmbedder:
                 return [embeddings]
             return embeddings
         except Exception as e:
-            logger.error("Gemini batch embedding API failed", error=str(e), num_texts=len(texts))
-            raise RuntimeError(f"Gemini batch embedding API lỗi: {e}") from e
+            logger.error("Gemini batch embedding API failed", failure=type(e).__name__, num_texts=len(texts))
+            raise RuntimeError("Không thể tạo embedding cho học liệu. Vui lòng thử lại.") from e
 
 
 class OpenAIEmbedder:

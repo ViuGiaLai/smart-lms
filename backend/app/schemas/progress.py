@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 class ProgressUpdate(BaseModel):
     percent_complete: float = Field(..., ge=0.0, le=100.0)
-    last_position: int = Field(0, ge=0)
+    last_position: int = Field(0, ge=0, le=2_147_483_647)
 
 
 class ProgressResponse(BaseModel):

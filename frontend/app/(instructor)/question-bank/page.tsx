@@ -19,7 +19,8 @@ const levels = { remember: 'Ghi nhớ', understand: 'Hiểu', apply: 'Vận dụ
   evaluate: 'Đánh giá', create: 'Sáng tạo' }
 const statuses = { draft: 'Bản nháp', approved: 'Đã duyệt', archived: 'Lưu trữ' }
 const panel = 'space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5'
-type Content = { question_text: string; explanation: string; options: { key: string; text: string }[]; correct_answer: string }
+const kinds = { single: 'Một đáp án', multiple: 'Nhiều đáp án', boolean: 'Đúng / Sai', fill: 'Điền khuyết', short: 'Trả lời ngắn', essay: 'Tự luận' }
+type Content = { kind?: keyof typeof kinds; question_text: string; explanation: string; options: { key: string; text: string }[]; correct_answer: string }
 type Question = {
   id: number; course_id: number; course_title: string; section_id?: number; difficulty: keyof typeof difficulties
   bloom: keyof typeof levels; status: keyof typeof statuses; shared: boolean; tags: string[]; version: number
@@ -57,7 +58,7 @@ export default function QuestionBank() {
     await cache.invalidateQueries({ queryKey: ['question-bank'] })
   }
   return <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-5 lg:p-6">
-    <PageHeader title="Ngân hàng câu hỏi" description="Quản lý câu hỏi trắc nghiệm và tái sử dụng câu hỏi đã duyệt trong đề kiểm tra." />
+    <PageHeader title="Ngân hàng câu hỏi" description="Quản lý câu hỏi và bài tự luận và tái sử dụng câu hỏi đã duyệt trong đề kiểm tra." />
     <div className="flex flex-wrap gap-2">
       <Button onClick={() => { setNotice(''); setEdited('new') }}>Thêm câu hỏi</Button>
       <Button variant="outline" disabled={!selected.length} onClick={() => { setNotice(''); setCreating(true) }}>Tạo đề từ câu đã chọn ({selected.length})</Button>
@@ -95,7 +96,7 @@ export default function QuestionBank() {
               event.target.checked ? [...previous, row] : previous.filter((item) => item.id !== row.id))} />
           <span className="whitespace-pre-wrap break-words font-medium">{row.content.question_text}</span>
         </label>
-        <p className="text-xs text-muted-foreground">{row.course_title} · {difficulties[row.difficulty]} · {levels[row.bloom]} · {statuses[row.status]} · v{row.version}{row.shared ? ' · Dùng chung' : ''}</p>
+        <p className="text-xs text-muted-foreground">{row.course_title} · {kinds[row.content.kind || 'single']} · {difficulties[row.difficulty]} · {levels[row.bloom]} · {statuses[row.status]} · v{row.version}{row.shared ? ' · Dùng chung' : ''}</p>
         {row.tags.length > 0 && <p className="text-xs text-muted-foreground">{row.tags.join(' · ')}</p>}
         {row.can_edit && <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => { setNotice(''); setEdited(row) }}>Chỉnh sửa</Button>
@@ -140,6 +141,8 @@ function History({ id }: { id: number }) {
 
 function QuestionEditor({ item, close, saved }: { item?: Question; close: () => void; saved: () => Promise<void> }) {
   const [course, setCourse] = useState<CourseChoice | undefined>(item && { id: String(item.course_id), title: item.course_title })
+  const [kind, setKind] = useState<keyof typeof kinds>(item?.content.kind || 'single')
+  const choices = kind === 'boolean' ? ['A', 'B'] : ['single', 'multiple'].includes(kind) ? keys : []
   const [section, setSection] = useState(item?.section_id ? String(item.section_id) : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -152,8 +155,8 @@ function QuestionEditor({ item, close, saved }: { item?: Question; close: () => 
       difficulty: form.get('difficulty'), bloom: form.get('bloom'), status: form.get('status'), shared: form.has('shared'),
       tags: Array.from(new Set(String(form.get('tags')).split(',').map((tag) => tag.trim()).filter(Boolean))),
       source: item?.source ?? 'manual',
-      content: { question_text: form.get('question'), explanation: form.get('explanation'), correct_answer: form.get('answer'),
-        options: keys.map((key) => ({ key, text: form.get(key) })) } }
+      content: { kind, question_text: form.get('question'), explanation: form.get('explanation'), correct_answer: form.getAll('answer').join(','),
+        options: choices.map((key) => ({ key, text: kind === 'boolean' ? (key === 'A' ? 'Đúng' : 'Sai') : form.get(key) })) } }
     try {
       if (item) await api.put(`${endpoint}/${item.id}`, payload)
       else await api.post(endpoint, payload)
@@ -170,11 +173,22 @@ function QuestionEditor({ item, close, saved }: { item?: Question; close: () => 
     <label className="block space-y-1 text-sm font-medium">Nội dung câu hỏi
       <textarea className={fieldClass} name="question" rows={3} required maxLength={4000} defaultValue={item?.content.question_text} />
     </label>
-    <div className="grid gap-2 sm:grid-cols-2">{keys.map((key) => <label key={key} className="space-y-1 text-sm font-medium">Phương án {key}
-      <input className={fieldClass} name={key} required maxLength={1000} defaultValue={item?.content.options.find((option) => option.key === key)?.text} />
-    </label>)}</div>
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-      {[['answer', 'Đáp án đúng', Object.fromEntries(keys.map((key) => [key, key])), item?.content.correct_answer],
+    <label className="block text-sm font-medium">Loại câu hỏi
+      <select className={fieldClass} value={kind} onChange={e => setKind(e.target.value as keyof typeof kinds)}>
+        {Object.entries(kinds).map(([k,label]) => <option key={k} value={k}>{label}</option>)}
+      </select>
+    </label>
+    {choices.length > 0 ? <fieldset key={kind} className="space-y-2 text-sm"><legend>Chọn {kind === 'multiple' ? 'ít nhất hai phương án đúng' : 'một phương án đúng'}</legend>
+      {choices.map(key => <div key={key} className="flex items-center gap-2">
+        <label className="flex items-center gap-2"><input type={kind === 'multiple' ? 'checkbox' : 'radio'} name="answer" value={key}
+          required={kind !== 'multiple'} defaultChecked={item?.content.correct_answer.split(',').includes(key)}/>{kind === 'boolean' ? (key === 'A' ? 'Đúng' : 'Sai') : key}</label>
+        {kind !== 'boolean' && <input aria-label={'Phương án ' + key} className={fieldClass} name={key} required maxLength={1000} defaultValue={item?.content.options.find(o => o.key === key)?.text}/>}
+      </div>)}</fieldset> : kind === 'essay' ? <p className="text-sm">Giảng viên chấm theo thang 10 sau khi học viên nộp bài.</p> :
+        <label className="block text-sm">Đáp án mẫu (bỏ qua hoa thường và khoảng trắng thừa)
+          <input className={fieldClass} name="answer" maxLength={500} required defaultValue={item?.content.correct_answer}/>
+        </label>}
+    <div className="grid gap-2 sm:grid-cols-3">
+      {[
         ['difficulty', 'Độ khó', difficulties, item?.difficulty], ['bloom', 'Bloom', levels, item?.bloom],
         ['status', 'Trạng thái', statuses, item?.status]].map(([name, label, choices, value]) =>
         <label className="space-y-1 text-sm font-medium" key={String(name)}>{String(label)}
@@ -210,10 +224,16 @@ function QuizFromBank({ questions, close, saved }: { questions: Question[]; clos
     try {
       await api.post(`/api/v1/courses/${course?.id}/quizzes`, { title: form.get('title'), lesson_id: Number(form.get('lesson')) || null,
         opens_at: iso('opens'), closes_at: iso('closes'), time_limit: Number(form.get('minutes')) * 60 || null,
+        max_attempts: Number(form.get('attempts')) || null, shuffle: form.has('shuffle'), pass_score: Number(form.get('pass')) / 100,
         bank_question_ids: questions.map((item) => item.id) })
       await saved()
     } catch (error) { setError(apiMessage(error)) } finally { setBusy(false) }
   }}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="text-sm">Lượt thi tối đa<input type="number" name="attempts" min={1} max={100} className={fieldClass} placeholder="Không giới hạn"/></label>
+      <label className="text-sm">Điểm đạt (%)<input type="number" name="pass" min={0} max={100} defaultValue={60} required className={fieldClass}/></label>
+      <label className="text-sm sm:col-span-2"><input type="checkbox" name="shuffle"/> Trộn câu hỏi và phương án theo từng lượt thi</label>
+    </div>
     <ul className="list-disc space-y-1 break-words pl-5 text-sm">{questions.map((question) => <li key={question.id}>{question.content.question_text}</li>)}</ul>
     <TeachingCourseSelect value={course} onChange={setCourse} />
     <label className="block space-y-1 text-sm font-medium">Bài học<select key={course?.id} className={fieldClass} name="lesson">

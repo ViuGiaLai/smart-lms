@@ -1,5 +1,9 @@
 'use client';
 
+import { quizSourceText, readQuizPreview, questionIssue } from '@/lib/quiz-preview'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { FilePicker } from '@/components/ui/file-picker'
+import { lmsFetch } from '@/lib/session-request'
 import { confirmAction } from '@/components/ui/action-dialog'
 import { ActionFeedback, Reveal } from '@/components/ui/workspace-action'
 import React, { useEffect, useRef, useState } from 'react';
@@ -26,7 +30,7 @@ import {
   UploadCloud,
   Loader2,
 } from 'lucide-react';
-import { coursesApi, categoriesApi, educationLevelsApi, aiDiscoveryApi } from '@/lib/api';
+import { coursesApi, categoriesApi, educationLevelsApi } from '@/lib/api';
 import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -50,6 +54,7 @@ interface LessonDraft {
   duration: number; // minutes
   videoUrl: string;
   resourcesUrl: string;
+  description: string;
   transcript: string;
   documentFiles?: File[];
   videoFile?: File;
@@ -99,75 +104,172 @@ const PRESET_THUMBNAILS = [
   },
 ];
 
+function LocalVideoPreview({ file }: { file: File }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const url = URL.createObjectURL(file);
+    element.src = url;
+    return () => { element.removeAttribute('src'); URL.revokeObjectURL(url); };
+  }, [file]);
+  return <video ref={ref} controls preload="metadata" playsInline className="aspect-video w-full rounded-lg bg-black" />;
+}
+
+// Scoped to the signed-in QueryClient. Files and unpublished lessons never
+// enter localStorage, and switching accounts creates a different client.
+interface EditorDraft {
+  activeStep: 1 | 2 | 3
+  viewMode: 'wizard' | 'all-in-one'
+  title: string
+  slug: string
+  description: string
+  level: string
+  isInternal: boolean
+  statusVal: 'published' | 'draft'
+  thumbnail: string
+  outcomes: string[]
+  newOutcome: string
+  prerequisites: string[]
+  newPrereq: string
+  categoryId: number | null
+  educationLevelId: number | null
+  gradeLabel: string
+  proficiencyLevel: string
+  targetAudience: string
+  language: string
+  lessons: LessonDraft[]
+  activeLessonIndex: number
+  showAddLessonForm: boolean
+  newLessonTitle: string
+  newLessonDuration: string
+  videoSource: 'url'|'file'
+  newLessonVideoUrl: string
+  newLessonResourcesUrl: string
+  newLessonBody: string
+  newLessonTranscript: string
+  newLessonDocumentFiles: File[]
+  newLessonVideoFile: File | undefined
+  editingDraftLessonIndex: number | null
+  processUploadsInBackground: boolean
+  quizzes: QuizDraft[]
+  selectedLessonForQuiz: number
+  numQuizQuestions: number
+  quizDifficulty: string
+}
+const drafts = new WeakMap<QueryClient, EditorDraft>()
+
 export default function CreateCoursePage() {
-  const { isAuthorized } = useRoleGuard(['instructor', 'admin']);
+  const {isAuthorized} = useRoleGuard(['instructor'])
+  const client = useQueryClient()
+  const [revision, reset] = useState(0)
+  if (!isAuthorized) return <PageSkeleton/>
+  return <CourseEditor key={revision} client={client} reset={()=>reset(n=>n+1)}/>
+}
+
+function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
+  const [previous] = useState(()=>drafts.get(client))
+  const [showRecovery,setShowRecovery] = useState(!!previous)
+  const redirect = useRef<number>()
   const router = useRouter();
 
   // Wizard active step: 1 = Khóa học, 2 = Video & Slide, 3 = AI Quiz Studio
-  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
+  const [activeStep, setActiveStep] = useState<1 | 2 | 3>(previous?.activeStep ?? 1);
   // View mode: 'wizard' (từng bước) hoặc 'all-in-one' (hiển thị toàn bộ 3 phần trên 1 trang)
-  const [viewMode, setViewMode] = useState<'wizard' | 'all-in-one'>('wizard');
+  const [viewMode, setViewMode] = useState<'wizard' | 'all-in-one'>(previous?.viewMode ?? 'wizard');
 
+  // When all sections are open, keep the right preview and highlighted step
+  // in sync with the section under the toolbar without moving keyboard focus.
+  useEffect(()=>{
+    if (viewMode!=='all-in-one') return
+    let frame = 0
+    const update = ()=>{
+      frame=0
+      const atEnd = window.innerHeight+window.scrollY >= document.documentElement.scrollHeight-3
+      const step = ([3,2,1] as const).find(n=>(document.getElementById('section-step-'+n)?.getBoundingClientRect().top??Infinity) <= 180)
+      setActiveStep(atEnd ? 3 : step ?? 1)
+    }
+    const schedule = ()=>{if(!frame)frame=requestAnimationFrame(update)}
+    window.addEventListener('scroll',schedule,{passive:true})
+    window.addEventListener('resize',schedule)
+    schedule()
+    return ()=>{
+      window.removeEventListener('scroll',schedule)
+      window.removeEventListener('resize',schedule)
+      cancelAnimationFrame(frame)
+    }
+  },[viewMode])
   // ── Step 1: Course Meta (Khởi tạo rỗng, không hardcode) ──
-  const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('');
-  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
-  const [level, setLevel] = useState('beginner');
-  const [isFree, setIsFree] = useState(true);
-  const [isInternal, setIsInternal] = useState(false);
-  const [price, setPrice] = useState('');
-  const [statusVal, setStatusVal] = useState<'published' | 'draft'>('draft');
-  const [thumbnail, setThumbnail] = useState(PRESET_THUMBNAILS[0].url);
+  const [title, setTitle] = useState(previous?.title ?? '');
+  const [slug, setSlug] = useState(previous?.slug ?? '');
+  const [description, setDescription] = useState(previous?.description ?? '');
+
+  const [level, setLevel] = useState(previous?.level ?? 'beginner');
+  const [isInternal, setIsInternal] = useState(previous?.isInternal ?? false);
+  const [statusVal, setStatusVal] = useState<'published' | 'draft'>(previous?.statusVal ?? 'draft');
+  const [thumbnail, setThumbnail] = useState(previous?.thumbnail ?? PRESET_THUMBNAILS[0].url);
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [coverError, setCoverError] = useState('');
   const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const [outcomes, setOutcomes] = useState<string[]>([]);
-  const [newOutcome, setNewOutcome] = useState('');
-  const [prerequisites, setPrerequisites] = useState<string[]>([]);
-  const [newPrereq, setNewPrereq] = useState('');
+  const [outcomes, setOutcomes] = useState<string[]>(previous?.outcomes ?? []);
+  const [newOutcome, setNewOutcome] = useState(previous?.newOutcome ?? '');
+  const [prerequisites, setPrerequisites] = useState<string[]>(previous?.prerequisites ?? []);
+  const [newPrereq, setNewPrereq] = useState(previous?.newPrereq ?? '');
 
   // ── Multi-domain & Multi-level states (Master Spec Section III & IV) ──
-  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [categoryId, setCategoryId] = useState<number | null>(previous?.categoryId ?? null);
   const [categoriesTree, setCategoriesTree] = useState<any[]>([]);
-  const [educationLevelId, setEducationLevelId] = useState<number | null>(null);
+  const [educationLevelId, setEducationLevelId] = useState<number | null>(previous?.educationLevelId ?? null);
   const [educationLevels, setEducationLevels] = useState<any[]>([]);
-  const [gradeLabel, setGradeLabel] = useState('');
-  const [proficiencyLevel, setProficiencyLevel] = useState('Trung cấp');
-  const [targetAudience, setTargetAudience] = useState('Học viên');
-  const [language, setLanguage] = useState('vi');
+  const [gradeLabel, setGradeLabel] = useState(previous?.gradeLabel ?? '');
+  const [proficiencyLevel, setProficiencyLevel] = useState(previous?.proficiencyLevel ?? 'Trung cấp');
+  const [targetAudience, setTargetAudience] = useState(previous?.targetAudience ?? 'Học viên');
+  const [language, setLanguage] = useState(previous?.language ?? 'vi');
 
-  // ── AI Course Builder Assistant State ──
-  const [showAiBuilder, setShowAiBuilder] = useState(false);
-  const [aiTopic, setAiTopic] = useState('');
-  const [aiLevel, setAiLevel] = useState('Chuyên ngành (Năm 3 - 4)');
-  const [aiDomain, setAiDomain] = useState('Khoa Công nghệ Thông tin');
-  const [aiAudience, setAiAudience] = useState('Học viên');
-  const [isAiBuilding, setIsAiBuilding] = useState(false);
-  const [aiBlueprintResult, setAiBlueprintResult] = useState<any | null>(null);
+  const category = categoriesTree.flatMap(p => [p, ...(p.children || [])])
+    .find(item => Number(item.id) === categoryId)?.name ?? ''
+  const categoryOptions = <>
+    <option value="">Chọn lĩnh vực</option>
+    {categoriesTree.map((p) => (
+      <optgroup key={p.id} label={p.name}>
+        <option value={p.id}>{p.name} (Chung)</option>
+        {p.children?.map((ch: any) => (
+          <option key={ch.id} value={ch.id}>&nbsp;&nbsp;↳ {ch.name}</option>
+        ))}
+      </optgroup>
+    ))}
+  </>
+  const levelOptions = <>
+    <option value="">Chọn cấp học</option>
+    {educationLevels.map((lvl) => (
+      <option key={lvl.id} value={lvl.id}>{lvl.name} ({lvl.code})</option>
+    ))}
+  </>
+
 
   // ── Step 2: Lessons Management ──
-  const [lessons, setLessons] = useState<LessonDraft[]>([]);
-  const [activeLessonIndex, setActiveLessonIndex] = useState(0);
+  const [lessons, setLessons] = useState<LessonDraft[]>(previous?.lessons ?? []);
+  const [activeLessonIndex, setActiveLessonIndex] = useState(previous?.activeLessonIndex ?? 0);
 
   // Form thêm bài học mới
-  const [showAddLessonForm, setShowAddLessonForm] = useState(false);
-  const [newLessonTitle, setNewLessonTitle] = useState('');
-  const [newLessonDuration, setNewLessonDuration] = useState('45');
-  const [newLessonVideoUrl, setNewLessonVideoUrl] = useState('');
-  const [newLessonResourcesUrl, setNewLessonResourcesUrl] = useState('');
-  const [newLessonTranscript, setNewLessonTranscript] = useState('');
-  const [newLessonDocumentFiles, setNewLessonDocumentFiles] = useState<File[]>([]);
-  const [newLessonVideoFile, setNewLessonVideoFile] = useState<File | undefined>();
-  const [editingDraftLessonIndex, setEditingDraftLessonIndex] = useState<number | null>(null);
-  const [processUploadsInBackground, setProcessUploadsInBackground] = useState(true);
+  const [showAddLessonForm, setShowAddLessonForm] = useState(previous?.showAddLessonForm ?? false);
+  const [newLessonTitle, setNewLessonTitle] = useState(previous?.newLessonTitle ?? '');
+  const [newLessonDuration, setNewLessonDuration] = useState(previous?.newLessonDuration ?? '45');
+  const [videoSource,setVideoSource] = useState<'url'|'file'>(previous?.videoSource ?? 'url')
+  const [newLessonVideoUrl, setNewLessonVideoUrl] = useState(previous?.newLessonVideoUrl ?? '');
+  const [newLessonResourcesUrl, setNewLessonResourcesUrl] = useState(previous?.newLessonResourcesUrl ?? '');
+  const [newLessonBody, setNewLessonBody] = useState(previous?.newLessonBody ?? '');
+  const [newLessonTranscript, setNewLessonTranscript] = useState(previous?.newLessonTranscript ?? '');
+  const [newLessonDocumentFiles, setNewLessonDocumentFiles] = useState<File[]>(previous?.newLessonDocumentFiles ?? []);
+  const [newLessonVideoFile, setNewLessonVideoFile] = useState<File | undefined>(previous?.newLessonVideoFile);
+  const [editingDraftLessonIndex, setEditingDraftLessonIndex] = useState<number | null>(previous?.editingDraftLessonIndex ?? null);
+  const [processUploadsInBackground, setProcessUploadsInBackground] = useState(previous?.processUploadsInBackground ?? true);
 
   // ── Step 3: AI Quiz Studio ──
-  const [quizzes, setQuizzes] = useState<QuizDraft[]>([]);
-  const [selectedLessonForQuiz, setSelectedLessonForQuiz] = useState<number>(0);
-  const [numQuizQuestions, setNumQuizQuestions] = useState<number>(3);
-  const [quizDifficulty, setQuizDifficulty] = useState<string>('Medium');
+  const [quizzes, setQuizzes] = useState<QuizDraft[]>(previous?.quizzes ?? []);
+  const [selectedLessonForQuiz, setSelectedLessonForQuiz] = useState<number>(previous?.selectedLessonForQuiz ?? 0);
+  const [numQuizQuestions, setNumQuizQuestions] = useState<number>(previous?.numQuizQuestions ?? 3);
+  const [quizDifficulty, setQuizDifficulty] = useState<string>(previous?.quizDifficulty ?? 'Medium');
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
 
   // Submission & UI States
@@ -176,75 +278,53 @@ export default function CreateCoursePage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const dirty = !savedCourseId && !!(title || description || categoryId || educationLevelId || gradeLabel ||
+    proficiencyLevel !== 'Trung cấp' || language !== 'vi' || newLessonDuration !== '45' ||
+    level !== 'beginner' || targetAudience !== 'Học viên' || isInternal || statusVal !== 'draft' ||
+    thumbnail !== PRESET_THUMBNAILS[0].url || outcomes.length || prerequisites.length || newOutcome || newPrereq ||
+    lessons.length || quizzes.length || newLessonTitle || newLessonBody || newLessonTranscript ||
+    newLessonDocumentFiles.length || newLessonVideoFile || newLessonVideoUrl || newLessonResourcesUrl)
+  useEffect(()=>{
+    if (!dirty) {drafts.delete(client);return}
+    drafts.set(client,{
+      activeStep, viewMode, title, slug, description, level, isInternal, statusVal, thumbnail,
+      outcomes, newOutcome, prerequisites, newPrereq, categoryId, educationLevelId, gradeLabel,
+      proficiencyLevel, targetAudience, language, lessons, activeLessonIndex, showAddLessonForm,
+      newLessonTitle, newLessonDuration, videoSource, newLessonVideoUrl, newLessonResourcesUrl,
+      newLessonBody, newLessonTranscript, newLessonDocumentFiles, newLessonVideoFile,
+      editingDraftLessonIndex, processUploadsInBackground, quizzes, selectedLessonForQuiz,
+      numQuizQuestions, quizDifficulty
+    })
+  })
+  useEffect(()=>{
+    if (!dirty && !isSubmitting) return
+    const warn = (event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
+    window.addEventListener('beforeunload',warn)
+    return ()=>window.removeEventListener('beforeunload',warn)
+  },[dirty,isSubmitting])
+  const mounted = useRef(true)
+  useEffect(()=>{
+    mounted.current = true
+    return ()=>{
+      mounted.current = false
+      window.clearTimeout(redirect.current)
+    }
+  },[])
+
   // Gợi ý danh mục lấy từ dữ liệu thật trong DB thay vì hardcode ở client.
   useEffect(() => {
     let isMounted = true;
-    if (typeof window !== 'undefined') {
-      const p = new URLSearchParams(window.location.search);
-      if (p.get('mode') === 'ai') setShowAiBuilder(true);
-    }
     categoriesApi.getTree().then((res) => {
       if (isMounted) setCategoriesTree(res.data?.data?.tree || []);
     }).catch(() => { if (isMounted) setErrorMsg('Chưa tải được danh mục hoặc cấp học. Hãy mở lại trang trước khi soạn.'); });
     educationLevelsApi.getAll().then((res) => {
       if (isMounted) setEducationLevels(res.data?.data || []);
     }).catch(() => { if (isMounted) setErrorMsg('Chưa tải được danh mục hoặc cấp học. Hãy mở lại trang trước khi soạn.'); });
-    coursesApi
-      .getCategories({ status: 'all' })
-      .then((res) => {
-        const names = (res.data?.data || [])
-          .map((item: { name?: string }) => item?.name?.trim())
-          .filter((name: string | undefined): name is string => Boolean(name));
-        if (isMounted) setCategoryOptions(names);
-      })
-      .catch(() => {});
     return () => {
       isMounted = false;
     };
   }, []);
 
-  const handleRunAiBuilder = async () => {
-    if (!aiTopic.trim()) return;
-    setIsAiBuilding(true);
-    setErrorMsg('');
-    try {
-      const res = await aiDiscoveryApi.discover({
-        topic: aiTopic.trim(),
-        target_level: aiLevel,
-        domain_category: aiDomain,
-        target_audience: aiAudience,
-      });
-      const bp = res.data?.data?.blueprint;
-      if (bp) {
-        setAiBlueprintResult(bp);
-        // Tự động điền vào Course Form
-        setTitle(bp.course_title || aiTopic);
-        setDescription(bp.description || '');
-        setCategory(bp.domain || aiDomain);
-        setGradeLabel(bp.grade_label || aiLevel);
-        setTargetAudience(bp.target_audience || aiAudience);
-        setProficiencyLevel(bp.proficiency_level || 'Trung cấp');
-        if (bp.outcomes) setOutcomes(bp.outcomes);
-        if (bp.prerequisites) setPrerequisites(bp.prerequisites);
-        if (bp.lessons && bp.lessons.length > 0) {
-          const mappedLessons: LessonDraft[] = bp.lessons.map((l: any, idx: number) => ({
-            id: `lesson-ai-${Date.now()}-${idx}`,
-            title: l.title,
-            duration: Math.round((l.duration || 1800) / 60),
-            videoUrl: l.video_url || '',
-            resourcesUrl: l.resources_url || '',
-            transcript: l.transcript_summary || '',
-          }));
-          setLessons(mappedLessons);
-        }
-        setSuccessMsg(`AI đã khám phá và tự động thiết kế khóa học: "${bp.course_title || aiTopic}" kèm ${bp.lessons?.length || 0} bài học!`);
-      }
-    } catch (err: any) {
-      setErrorMsg(err?.response?.data?.detail || 'Không thể sinh khóa học qua AI.');
-    } finally {
-      setIsAiBuilding(false);
-    }
-  };
 
   // Hàm trích xuất YouTube Embed URL
   const getYouTubeEmbedUrl = (url: string) => {
@@ -263,7 +343,7 @@ export default function CreateCoursePage() {
       .replace(/[^a-z0-9\s-]/g, '')
       .trim()
       .replace(/\s+/g, '-');
-    setSlug(generatedSlug);
+    setSlug(generatedSlug.slice(0,255).replace(/-+$/, ''));
   };
 
   // Tải ảnh bìa lên Cloudinary qua backend (ký phía máy chủ, không lộ API secret).
@@ -299,7 +379,7 @@ export default function CreateCoursePage() {
   // Thêm / Xóa Chuẩn đầu ra
   const handleAddOutcome = () => {
     if (!newOutcome.trim()) return;
-    setOutcomes([...outcomes, newOutcome.trim()]);
+    setOutcomes(Array.from(new Set([...outcomes, newOutcome.trim()])));
     setNewOutcome('');
   };
 
@@ -310,7 +390,7 @@ export default function CreateCoursePage() {
   // Thêm / Xóa Tiền quyết
   const handleAddPrereq = () => {
     if (!newPrereq.trim()) return;
-    setPrerequisites([...prerequisites, newPrereq.trim()]);
+    setPrerequisites(Array.from(new Set([...prerequisites, newPrereq.trim()])));
     setNewPrereq('');
   };
 
@@ -321,9 +401,11 @@ export default function CreateCoursePage() {
   // Thêm bài học mới vào danh sách
   const clearLessonForm = () => {
     setNewLessonTitle('');
+    setVideoSource('url');
     setNewLessonVideoUrl('');
     setNewLessonDuration('45');
     setNewLessonResourcesUrl('');
+    setNewLessonBody('');
     setNewLessonTranscript('');
     setNewLessonDocumentFiles([]);
     setNewLessonVideoFile(undefined);
@@ -331,20 +413,11 @@ export default function CreateCoursePage() {
     setShowAddLessonForm(false);
   };
 
-  const handleAddNewLesson = (e: React.FormEvent) => {
-    e.preventDefault();
+  const commitLesson = () => {
     if (!newLessonTitle.trim()) return;
 
-    const newLesson: LessonDraft = {
-      id: `lesson-${Date.now()}`,
-      title: newLessonTitle.trim(),
-      duration: parseInt(newLessonDuration, 10) || 45,
-      videoUrl: newLessonVideoUrl.trim(),
-      resourcesUrl: newLessonResourcesUrl.trim(),
-      transcript: newLessonTranscript.trim(),
-      documentFiles: newLessonDocumentFiles,
-      videoFile: newLessonVideoFile,
-    };
+    const newLesson = buildPendingLesson();
+    if (!newLesson) return;
 
     if (editingDraftLessonIndex !== null) {
       setLessons((items) => items.map((item, index) => index === editingDraftLessonIndex ? { ...newLesson, id: item.id } : item));
@@ -356,15 +429,28 @@ export default function CreateCoursePage() {
     }
     clearLessonForm();
     setActiveLessonIndex(editingDraftLessonIndex ?? lessons.length);
+    setSelectedLessonForQuiz(editingDraftLessonIndex ?? lessons.length);
+    setErrorMsg('')
+    return true
   };
 
-  const handleEditDraftLesson = (index: number) => {
+  const canLeaveEditor = async () => {
+    if (!showAddLessonForm) return true;
+    if (!(newLessonTitle || newLessonBody || newLessonVideoFile || newLessonTranscript || newLessonResourcesUrl || newLessonVideoUrl || newLessonDocumentFiles.length)) return true;
+    return confirmAction('Bỏ các thay đổi chưa lưu trong bài đang soạn?');
+  };
+
+  const handleEditDraftLesson = async (index: number) => {
+    if (editingDraftLessonIndex === index) { document.getElementById('lesson-title')?.focus(); return; }
+    if (!await canLeaveEditor()) return;
     const lesson = lessons[index];
     if (!lesson) return;
     setNewLessonTitle(lesson.title);
     setNewLessonDuration(String(lesson.duration));
+    setVideoSource(lesson.videoFile?'file':'url')
     setNewLessonVideoUrl(lesson.videoUrl);
     setNewLessonResourcesUrl(lesson.resourcesUrl);
+    setNewLessonBody(lesson.description || '');
     setNewLessonTranscript(lesson.transcript);
     setNewLessonDocumentFiles(lesson.documentFiles || []);
     setNewLessonVideoFile(lesson.videoFile);
@@ -390,14 +476,18 @@ export default function CreateCoursePage() {
     setSelectedLessonForQuiz(nextIndex);
   };
 
-  // AI Sinh bộ câu hỏi trắc nghiệm từ bài học qua AI Service thật
+  const quizLesson = lessons[selectedLessonForQuiz]
+  const quizSource = [quizLesson?.description?.trim(),quizLesson?.transcript?.trim()].filter(Boolean).join('\n')
+  const replacingQuiz = quizzes.some(item=>item.lessonIndex===selectedLessonForQuiz)
+  // Files are uploaded after creating the course. Preview uses only draft text.
   const handleAiGenerateQuizForLesson = async () => {
     if (lessons.length === 0) {
       setErrorMsg('Vui lòng thêm ít nhất một bài học ở Bước 2 trước khi tạo Quiz.');
       return;
     }
-    const targetLesson = lessons[selectedLessonForQuiz] || lessons[0];
-    if (!targetLesson) return;
+    const targetLesson = quizLesson
+    if (!targetLesson || !quizSource || isGeneratingQuiz) return
+    if (replacingQuiz && !await confirmAction('Tạo lại đề sẽ thay các câu hỏi đã soạn cho bài này khi có kết quả mới. Tiếp tục?')) return
 
     setIsGeneratingQuiz(true);
     setErrorMsg('');
@@ -405,15 +495,9 @@ export default function CreateCoursePage() {
       const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
-      const promptTopic = [
-        targetLesson.title,
-        targetLesson.resourcesUrl ? `Tài liệu slide: ${targetLesson.resourcesUrl}` : '',
-        targetLesson.transcript ? targetLesson.transcript.slice(0, 30000) : '',
-      ]
-        .filter(Boolean)
-        .join('. ');
+      const promptTopic = quizSourceText(targetLesson.title + '\n' + quizSource)
 
-      const res = await fetch(`${apiUrl}/api/v1/ai-quiz-gen/preview`, {
+      const res = await lmsFetch(`${apiUrl}/api/v1/ai-quiz-gen/preview`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -428,34 +512,12 @@ export default function CreateCoursePage() {
 
       if (res.ok) {
         const data = await res.json();
-        const mappedQuestions: QuizQuestionDraft[] = (data.questions || []).map((q: any, idx: number) => {
-          const rawOptions: any[] = Array.isArray(q.options) ? q.options.slice(0, 4) : [];
-          const originalKeys = rawOptions.map((opt, optIdx) =>
-            typeof opt === 'object' && opt?.key ? String(opt.key).toUpperCase() : String.fromCharCode(65 + optIdx),
-          );
-          const rawCorrect = String(q.correct_option || q.correct_answer || 'A').toUpperCase();
-          const correctIdx = originalKeys.indexOf(rawCorrect);
-          const mappedOptions = ['A', 'B', 'C', 'D'].map((key, optIdx) => {
-            const opt = rawOptions[optIdx];
-            return {
-              key,
-              text: opt === undefined ? '' : typeof opt === 'object' ? String(opt?.text ?? '') : String(opt),
-            };
-          });
-
-          return {
-            question_number: idx + 1,
-            question_text: q.question_text || q.question || `Câu hỏi ${idx + 1}: ${targetLesson.title}`,
-            options: mappedOptions,
-            correct_option: String.fromCharCode(65 + (correctIdx >= 0 ? correctIdx : 0)),
-            explanation: String(q.explanation || '').trim(),
-          };
-        });
+        const mappedQuestions = readQuizPreview(data.questions)
 
         const newQuizDraft: QuizDraft = {
           lessonIndex: selectedLessonForQuiz,
           lessonTitle: targetLesson.title,
-          title: `Bộ trắc nghiệm AI: ${targetLesson.title}`,
+          title: ('Trắc nghiệm: '+targetLesson.title).slice(0,512),
           passScore: 0.6,
           questions: mappedQuestions,
         };
@@ -471,10 +533,10 @@ export default function CreateCoursePage() {
         });
       } else {
         const errJson = await res.json().catch(() => null);
-        setErrorMsg(errJson?.detail || 'Không thể sinh câu hỏi qua AI lúc này. Vui lòng thử lại sau.');
+        setErrorMsg(typeof errJson?.detail==='string' ? errJson.detail : 'Chưa thể tạo đề. Kiểm tra nội dung bài học rồi thử lại.');
       }
     } catch (err: any) {
-      setErrorMsg('Lỗi kết nối AI: ' + (err.message || 'Vui lòng kiểm tra lại kết nối.'));
+      setErrorMsg(err.message || 'Chưa tạo được đề. Hãy thử lại.');
     } finally {
       setIsGeneratingQuiz(false);
     }
@@ -529,26 +591,28 @@ export default function CreateCoursePage() {
     });
   };
 
-  const handleAddCustomQuestion = (quizIdx: number) => {
-    setQuizzes((prev) => {
-      const updated = structuredClone(prev);
-      const currentQuestions = updated[quizIdx].questions;
-      const newQ: QuizQuestionDraft = {
-        question_number: currentQuestions.length + 1,
-        question_text: '',
-        options: [
-          { key: 'A', text: '' },
-          { key: 'B', text: '' },
-          { key: 'C', text: '' },
-          { key: 'D', text: '' },
-        ],
-        correct_option: 'A',
-        explanation: '',
-      };
-      updated[quizIdx].questions.push(newQ);
-      return updated;
-    });
-  };
+  function appendQuestion(quizIndex: number) {
+    if (!quizLesson && quizIndex < 0) return
+    const current = quizzes[quizIndex]
+    const target = current ? quizIndex : quizzes.length
+    const number = (current?.questions.length ?? 0) + 1
+    const question: QuizQuestionDraft = {
+      question_number:number, question_text:'', explanation:'', correct_option:'',
+      options: Array.from('ABCD', key => ({key, text:''})),
+    }
+    if (current) {
+      setQuizzes(items => items.map((item,i) => i === target
+        ? {...item,questions:[...item.questions,question]} : item))
+    } else {
+      setQuizzes(items => [...items, {
+        lessonIndex:selectedLessonForQuiz, lessonTitle:quizLesson.title,
+        title:('Trắc nghiệm: ' + quizLesson.title).slice(0,512),
+        passScore:0.6, questions:[question]
+      }])
+    }
+    setErrorMsg('')
+    goToStep(3, 'quiz-' + target + '-' + (number-1) + '-text')
+  }
 
   // Chuyển bài học đang soạn trong form thành bản nháp để không bị mất khi lưu khóa học
   const buildPendingLesson = (): LessonDraft | null => {
@@ -556,81 +620,124 @@ export default function CreateCoursePage() {
     return {
       id: `lesson-${Date.now()}`,
       title: newLessonTitle.trim(),
-      duration: parseInt(newLessonDuration, 10) || 45,
-      videoUrl: newLessonVideoUrl.trim(),
+      duration: Number(newLessonDuration),
+      videoUrl: videoSource==='url' ? newLessonVideoUrl.trim() : '',
       resourcesUrl: newLessonResourcesUrl.trim(),
+      description: newLessonBody.trim(),
       transcript: newLessonTranscript.trim(),
       documentFiles: newLessonDocumentFiles,
-      videoFile: newLessonVideoFile,
+      videoFile: videoSource==='file' ? newLessonVideoFile : undefined,
     };
   };
 
   // Kiểm tra dữ liệu đề trắc nghiệm trước khi ghi để tránh tạo khóa học dở dang
-  const validateQuizDrafts = (): string | null => {
-    for (const quiz of quizzes) {
-      if (!quiz.questions.length) return 'Hãy thêm câu hỏi hoặc xóa đề trống trước khi lưu.';
-      for (let i = 0; i < quiz.questions.length; i++) {
-        const q = quiz.questions[i];
-        const label = `Câu ${i + 1} của "${quiz.title}"`;
-        if (!q.question_text.trim()) return `${label} chưa có nội dung câu hỏi.`;
-        if (q.options.length !== 4) return `${label} phải có đúng 4 đáp án A, B, C, D.`;
-        if (q.options.some((o) => !o.text.trim())) return `${label} còn đáp án trống.`;
-        if (!q.explanation.trim()) return `${label} chưa có giải thích đáp án.`;
+  function firstQuizIssue() {
+    for (let index = 0; index < quizzes.length; index++) {
+      const quiz = quizzes[index]
+      if (!quiz.questions.length) return {field:'add-question-'+index, message:'Thêm câu hỏi hoặc xóa đề trống trước khi lưu.'}
+      for (let number = 0; number < quiz.questions.length; number++) {
+        const question = quiz.questions[number]
+        const issue = questionIssue(question)
+        if (issue) return {
+          field:'quiz-'+index+'-'+number+'-'+issue.field,
+          message:'Bài '+(quiz.lessonIndex+1)+' · Câu '+(number+1)+' · '+issue.message,
+        }
       }
     }
-    return null;
-  };
+    return null
+  }
 
-  // ── HOÀN TẤT VÀ LƯU TOÀN BỘ VÀO CƠ SỞ DỮ LIỆU POSTGRESQL ──
+  const quizIssue = firstQuizIssue()
+
+  function checkLessonInput() {
+    if (!showAddLessonForm) return true
+    const invalid = (field:string,message:string) => {
+      setErrorMsg(message)
+      goToStep(2,field)
+      return false
+    }
+    if (!newLessonTitle.trim()) {
+      return !(newLessonBody || newLessonVideoUrl || newLessonVideoFile || newLessonResourcesUrl ||
+        newLessonTranscript || newLessonDocumentFiles.length || editingDraftLessonIndex !== null) ||
+        invalid('lesson-title','Nhập tên bài đang soạn hoặc hủy bài trước khi tiếp tục.')
+    }
+    if (!Number.isSafeInteger(Number(newLessonDuration)) || Number(newLessonDuration)<1)
+      return invalid('lesson-duration','Nhập thời lượng bài học theo số phút nguyên dương.')
+    for (const [field,value] of [['lesson-video',videoSource==='url' ? newLessonVideoUrl : ''],['lesson-resources',newLessonResourcesUrl]]) {
+      if (!value.trim()) continue
+      try {
+        if (['https:', 'http:'].includes(new URL(value.trim()).protocol)) continue
+      } catch {}
+      return invalid(field,'Nhập liên kết đầy đủ bắt đầu bằng https:// hoặc http://.')
+    }
+    return true
+  }
+
+  function goToStep(step: 1 | 2 | 3, field?: string) {
+    if (step===3 && showAddLessonForm && viewMode==='wizard') {
+      if (!checkLessonInput()) return
+      if (newLessonTitle.trim()) commitLesson()
+    }
+    setActiveStep(step)
+    if (step===2 && lessons.length===0 && activeStep!==2) setShowAddLessonForm(true)
+    requestAnimationFrame(() => {
+      const target = (field && document.getElementById(field)) || document.getElementById('section-step-' + step)
+      if (!target) return
+      if (field) target.focus({preventScroll:true})
+      target.scrollIntoView({block:field?'center':'start'})
+    })
+  }
+
+  const saveLabel = isSubmitting ? 'Đang lưu…' : savedCourseId ? 'Mở khóa học đã tạo'
+    : statusVal === 'draft' ? 'Lưu bản nháp' : 'Gửi xuất bản'
+  const busy = isSubmitting || isGeneratingQuiz || isUploadingCover
+
   const handleMasterSubmit = async () => {
-    if (isSubmitting || isGeneratingQuiz) return;
+    if (busy) return;
+    setSuccessMsg('')
     if (savedCourseId) {
       router.push('/courses/' + savedCourseId + '/manage');
       return;
     }
 
     if (!title.trim()) {
-      setActiveStep(1);
-      setErrorMsg('Vui lòng nhập tên khóa học ở Bước 1.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      goToStep(1, 'course-title');
+      setErrorMsg('Nhập tên khóa học để lưu bản nháp.');
       return;
     }
 
-    if (!isFree && (!price.trim() || Number(price) <= 0)) {
-      setActiveStep(1);
-      setErrorMsg('Vui lòng nhập học phí hợp lệ (lớn hơn 0) hoặc chọn Miễn phí.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+    if (statusVal === 'published') {
+      const missing = !description.trim() ? ['course-description','Bổ sung mô tả trước khi gửi xuất bản.']
+        : !categoryId ? ['course-category','Chọn lĩnh vực khóa học trước khi gửi xuất bản.']
+        : !educationLevelId ? ['education-level','Chọn cấp học trước khi gửi xuất bản.'] : null
+      if (missing) {
+        goToStep(1, missing[0])
+        setErrorMsg(missing[1])
+        return
+      }
     }
 
-    const pendingLesson = buildPendingLesson();
-    if (showAddLessonForm && !pendingLesson && (editingDraftLessonIndex !== null || newLessonVideoFile || newLessonTranscript || newLessonResourcesUrl || newLessonVideoUrl || newLessonDocumentFiles.length)) {
-      setActiveStep(2);
-      setErrorMsg('Hãy nhập tên bài đang soạn hoặc hủy bài trước khi lưu khóa học.');
-      return;
-    }
+    if (!checkLessonInput()) return
+    const pendingLesson = buildPendingLesson()
     const lessonsToSave = !pendingLesson ? lessons : editingDraftLessonIndex === null
       ? [...lessons, pendingLesson]
       : lessons.map((lesson, index) => index === editingDraftLessonIndex ? { ...pendingLesson, id: lesson.id } : lesson);
 
-    const quizError = validateQuizDrafts();
-    if (quizError) {
-      setActiveStep(3);
-      setErrorMsg(quizError);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+    if (quizIssue) {
+      goToStep(3,quizIssue.field)
+      setErrorMsg(quizIssue.message)
+      return
     }
 
-    if (lessonsToSave.length === 0) {
-      setActiveStep(2);
-      setErrorMsg(
-        showAddLessonForm
-          ? 'Bài học đang soạn chưa có tiêu đề. Vui lòng nhập tiêu đề rồi bấm "Lưu bài học".'
-          : 'Vui lòng thêm ít nhất một bài học ở Bước 2 trước khi lưu.',
-      );
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+    if (lessonsToSave.length === 0 && statusVal === 'published') {
+      setShowAddLessonForm(true)
+      goToStep(2, 'lesson-title')
+      setErrorMsg('Thêm ít nhất một bài để gửi xuất bản. Bạn có thể lưu bản nháp trước.')
+      return
     }
+    if (statusVal === 'published' && !await confirmAction(
+      'Gửi “'+title.trim()+'” để kiểm tra điều kiện xuất bản? Khóa học đủ điều kiện sẽ được chuyển duyệt hoặc xuất bản theo cấu hình.'
+    )) return
 
     if (pendingLesson) {
       setLessons(lessonsToSave);
@@ -675,8 +782,8 @@ export default function CreateCoursePage() {
       const coursePayload = {
         title: title.trim(),
         slug: slug.trim() || undefined,
-        description: description.trim() || 'Khóa học đào tạo trực tuyến chuẩn chất lượng tích hợp Gia sư AI 24/7.',
-        category: category.trim() || 'Đa lĩnh vực',
+        description: description.trim(),
+        category: category || undefined,
         level,
         category_id: categoryId,
         education_level_id: educationLevelId,
@@ -684,14 +791,13 @@ export default function CreateCoursePage() {
         proficiency_level: proficiencyLevel.trim() || undefined,
         target_audience: targetAudience.trim() || undefined,
         language: language || 'vi',
-        price: isFree ? 0 : Number(price) || 0,
         is_internal: isInternal,
         thumbnail: thumbnail.trim(),
         // Khóa học luôn được tạo ở trạng thái nháp: backend chỉ cho xuất bản
         // khi bài học và học liệu đã được lưu/trích xuất xong.
         status: 'draft' as const,
-        outcomes: outcomes.map((item) => item.trim()).filter(Boolean),
-        prerequisites: prerequisites.map((item) => item.trim()).filter(Boolean),
+        outcomes: Array.from(new Set([...outcomes, newOutcome.trim()].filter(Boolean))),
+        prerequisites: Array.from(new Set([...prerequisites, newPrereq.trim()].filter(Boolean))),
       };
 
       const courseRes = await coursesApi.createCourse(coursePayload);
@@ -701,6 +807,7 @@ export default function CreateCoursePage() {
         throw new Error('Không nhận được mã ID khóa học từ máy chủ');
       }
       createdCourseId = newCourseId;
+      drafts.delete(client)
       setSavedCourseId(Number(newCourseId));
       setSuccessMsg(`Đã tạo khóa học #${newCourseId}. Đang lưu ${lessonsToSave.length} bài học...`);
 
@@ -709,7 +816,7 @@ export default function CreateCoursePage() {
       for (let i = 0; i < lessonsToSave.length; i++) {
         const les = lessonsToSave[i];
         setSuccessMsg(`Đã tạo khóa học #${newCourseId}. Đang lưu bài ${i + 1}/${lessonsToSave.length}: ${les.title}`);
-        const lessonResponse = await fetch(`${apiUrl}/api/v1/courses/${newCourseId}/lessons`, {
+        const lessonResponse = await lmsFetch(`${apiUrl}/api/v1/courses/${newCourseId}/lessons`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -719,7 +826,8 @@ export default function CreateCoursePage() {
             title: les.title,
             order_index: i + 1,
             duration: les.duration * 60,
-            video_url: les.videoUrl,
+            description: les.description,
+            video_url: les.videoFile ? undefined : les.videoUrl,
             transcript: les.transcript,
             resources_url: les.resourcesUrl,
           }),
@@ -735,7 +843,7 @@ export default function CreateCoursePage() {
           setSuccessMsg(`Đang tải video cho bài ${i + 1}/${lessonsToSave.length}: ${les.videoFile.name}`);
           const formData = new FormData();
           formData.append('file', les.videoFile);
-          formData.append('run_in_background', String(processUploadsInBackground));
+          if (les.transcript) formData.append('transcript', les.transcript);
           const uploadResult = await uploadWithProgress(
             `${apiUrl}/api/v1/courses/${newCourseId}/lessons/${lessonId}/documents/video`,
             formData,
@@ -768,7 +876,7 @@ export default function CreateCoursePage() {
       for (const quiz of quizzes) {
         if (quiz.questions && quiz.questions.length > 0) {
           setSuccessMsg(`Đang lưu bộ đề: ${quiz.title}`);
-          const quizResponse = await fetch(`${apiUrl}/api/v1/courses/${newCourseId}/quizzes`, {
+          const quizResponse = await lmsFetch(`${apiUrl}/api/v1/courses/${newCourseId}/quizzes`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -807,7 +915,7 @@ export default function CreateCoursePage() {
       let finalStatus = 'draft';
       if (statusVal === 'published' && queuedUploads === 0) {
         setSuccessMsg('Đang kiểm tra điều kiện xuất bản khóa học...');
-        const publishResponse = await fetch(`${apiUrl}/api/v1/courses/${newCourseId}/publish`, {
+        const publishResponse = await lmsFetch(`${apiUrl}/api/v1/courses/${newCourseId}/publish`, {
           method: 'PATCH',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
@@ -830,9 +938,9 @@ export default function CreateCoursePage() {
             ? 'Đã xuất bản khóa học.'
             : finalStatus === 'in_review'
               ? 'Đã gửi khóa học để quản trị viên duyệt.'
-              : 'Đã lưu bản nháp, bài giảng và bài kiểm tra.',
+              : 'Đã lưu bản nháp. Bạn có thể tiếp tục soạn trong phần quản lý khóa học.',
       );
-      setTimeout(() => {
+      if (mounted.current) redirect.current = window.setTimeout(() => {
         router.push(`/courses/${newCourseId}/manage`);
       }, 1200);
     } catch (err: any) {
@@ -857,25 +965,33 @@ export default function CreateCoursePage() {
     }
   };
 
-  if (!isAuthorized) {
-    return <PageSkeleton />;
-  }
-
-  const currentLessonPreview = lessons[activeLessonIndex] || lessons[0];
-  const activeYoutubeEmbed = currentLessonPreview ? getYouTubeEmbedUrl(currentLessonPreview.videoUrl) : '';
+  const previewIndex = showAddLessonForm ? editingDraftLessonIndex ?? lessons.length : activeLessonIndex;
+  const currentLessonPreview = showAddLessonForm ? {
+    title: newLessonTitle.trim(), description: newLessonBody.trim(), duration: Number(newLessonDuration),
+    videoFile: videoSource==='file' ? newLessonVideoFile : undefined, videoUrl: videoSource==='url' ? newLessonVideoUrl.trim() : '', resourcesUrl: newLessonResourcesUrl.trim(),
+    transcript: newLessonTranscript.trim(), documentFiles: newLessonDocumentFiles,
+  } : lessons[previewIndex];
+  const activeYoutubeEmbed = currentLessonPreview && !currentLessonPreview.videoFile ? getYouTubeEmbedUrl(currentLessonPreview.videoUrl) : '';
 
   return (
-    <div className="pb-28 font-sans text-foreground">
-      {/* ── Toolbar: Chế độ hiển thị & Lưu khóa học ── */}
-      <div className="hero-surface border-b border-border">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-6">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-bold tracking-tight text-foreground">
-              Tạo Khóa học & Soạn Đề thi AI
-            </h1>
-            <Badge variant="info">Studio</Badge>
-          </div>
-
+    <div className="course-editor pb-12 font-sans text-foreground">
+      <div className="border-b bg-card lg:sticky lg:top-16 lg:z-20">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <h1 className="text-lg font-bold tracking-tight lg:sr-only xl:not-sr-only">Tạo khóa học</h1>
+          <nav aria-label="Các bước soạn khóa học" className="flex flex-wrap items-center gap-1">
+            {(['Thông tin','Bài giảng','Kiểm tra'] as const).map((label,i)=>{
+              const step = (i+1) as 1|2|3
+              const done = step===1 ? title.trim() && description.trim() && categoryId && educationLevelId
+                : step===2 ? lessons.length>0 : quizzes.length>0 && !quizIssue
+              return <button type="button" key={label} disabled={busy} onClick={()=>goToStep(step)}
+                aria-current={activeStep===step?'step':undefined}
+                className="flex min-h-10 items-center gap-2 rounded-xl px-2.5 text-[13px] font-semibold text-muted-foreground transition-colors hover:bg-muted aria-[current=step]:bg-accent aria-[current=step]:text-accent-foreground">
+                <span className={cn('grid h-6 w-6 place-items-center rounded-full text-xs',activeStep===step?'bg-primary text-primary-foreground':'bg-muted text-foreground')}>
+                  {activeStep!==step && done ? <Check size={14} aria-label="Đã nhập"/> : step}
+                </span>{label}
+              </button>
+            })}
+          </nav>
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Chế độ hiển thị">
               <Button
@@ -883,7 +999,7 @@ export default function CreateCoursePage() {
                 variant="ghost"
                 size="sm"
                 aria-pressed={viewMode === 'wizard'}
-                onClick={() => setViewMode('wizard')}
+                disabled={busy} onClick={() => {setViewMode('wizard');goToStep(activeStep)}}
                 className={cn(
                   'h-7 rounded-md px-2.5',
                   viewMode === 'wizard' ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground',
@@ -896,7 +1012,7 @@ export default function CreateCoursePage() {
                 variant="ghost"
                 size="sm"
                 aria-pressed={viewMode === 'all-in-one'}
-                onClick={() => setViewMode('all-in-one')}
+                disabled={busy} onClick={() => {setViewMode('all-in-one');goToStep(activeStep)}}
                 className={cn(
                   'h-7 rounded-md px-2.5',
                   viewMode === 'all-in-one' ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground',
@@ -909,23 +1025,32 @@ export default function CreateCoursePage() {
             <Button
               size="sm"
               onClick={handleMasterSubmit}
-              disabled={isSubmitting || isGeneratingQuiz}
+              disabled={busy}
               variant="success"
               className="shrink-0"
             >
               <CheckCircle2 />
-              {isSubmitting ? 'Đang lưu...' : savedCourseId ? 'Mở khóa học đã tạo' : 'Lưu khóa học'}
+              {saveLabel}
             </Button>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-6">
+      <main className="mx-auto max-w-[1440px] px-4 pt-5 sm:px-6">
         {/* ── BĂNG BANNER TIẾN TRÌNH 3 BƯỚC (WIZARD PIPELINE HERO) ── */}
 
 
-        {/* Thông báo Alert */}
+        {showRecovery && dirty && !isSubmitting && <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-primary/25 bg-accent p-3 text-[13px] text-accent-foreground">
+          <span className="flex-1">Đã khôi phục nội dung trong thẻ này. Hãy lưu bản nháp trước khi tải lại hoặc đóng thẻ.</span>
+          <button type="button" className="font-semibold underline" onClick={()=>setShowRecovery(false)}>Tiếp tục soạn</button>
+          <Button type="button" size="sm" variant="outline" onClick={async()=>{
+            if (await confirmAction('Bỏ nội dung đang soạn trong thẻ này và bắt đầu khóa học mới?')) {
+              drafts.delete(client)
+              reset()
+            }
+          }}>Soạn mới</Button>
+        </div>}
         {errorMsg && <ActionFeedback error message={errorMsg} />}
         {isSubmitting && successMsg && <ActionFeedback key={successMsg} message={successMsg} />}
         {errorMsg && (
@@ -942,105 +1067,11 @@ export default function CreateCoursePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,28%)]">
           {/* ================= CỘT TRÁI: NỘI DUNG 3 BƯỚC (8 COLS) ================= */}
-          <div className="space-y-8 lg:col-span-8">
-            {/* ── AI COURSE BUILDER & DISCOVERY BANNER (Master Spec Section Bổ sung) ── */}
-            <Card className="rounded-lg border-brand-300 bg-gradient-to-r from-brand-50/70 dark:from-brand-950/60 via-card to-brand-50/30 dark:to-brand-950/60 shadow-sm">
-              <CardContent className="p-5">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
-                      <Wand2 className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-foreground">Tạo khóa học bằng AI</h3>
-                        <Badge variant="success" className="text-xs font-bold">Khám phá thông minh</Badge>
-                      </div>
-                      <p className="mt-0.5 text-xs text-secondary-foreground">
-                        Nhập chủ đề bất kỳ , AI sẽ tự tìm học liệu, video bài giảng YouTube và thiết lập khóa học cho bạn duyệt!
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={showAiBuilder ? 'outline' : 'default'}
-                    onClick={() => setShowAiBuilder(!showAiBuilder)}
-                    className="shrink-0 text-xs font-semibold gap-1.5"
-                  >
-                    <Wand2 className="w-3.5 h-3.5" />
-                    {showAiBuilder ? 'Đóng AI Builder' : 'Dùng AI Sinh Khóa học'}
-                  </Button>
-                </div>
-
-                {showAiBuilder && (
-                  <div className="mt-4 pt-4 border-t border-brand-200/80 dark:border-brand-800 space-y-3.5">
-                    <div className="grid gap-3 sm:grid-cols-4">
-                      <div className="sm:col-span-2">
-                        <Label className="text-xs font-semibold">Chủ đề đào tạo muốn AI xây dựng *</Label>
-                        <Input
-                          value={aiTopic}
-                          onChange={(e) => setAiTopic(e.target.value)}
-                          placeholder="VD: Toán cao cấp & Giải tích, Lập trình Fullstack Next.js/FastAPI, Tiếng Anh chuyên ngành IT..."
-                          className="mt-1 text-xs bg-card"
-                        />
-                      </div>
-                      <div>
-                        <Label className="text-xs font-semibold">Lĩnh vực</Label>
-                        <select
-                          value={aiDomain}
-                          onChange={(e) => setAiDomain(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-9"
-                        >
-                          <option value="Khoa Công nghệ Thông tin">Khoa Công nghệ Thông tin</option>
-                          <option value="Khoa Ngoại ngữ">Khoa Ngoại ngữ</option>
-                          <option value="Khoa Quản trị - Kinh tế">Khoa Quản trị - Kinh tế</option>
-                          <option value="Khoa Khoa học Cơ bản & Đại cương">Khoa Khoa học Cơ bản & Đại cương</option>
-                          <option value="Khoa Kỹ thuật - Tự động hóa">Khoa Kỹ thuật - Tự động hóa</option>
-                          <option value="Kỹ năng Bổ trợ & Hướng nghiệp ĐH Đông Á">Kỹ năng Bổ trợ & Hướng nghiệp</option>
-                        </select>
-                      </div>
-                      <div>
-                        <Label className="text-xs font-semibold">Cấp học</Label>
-                        <select
-                          value={aiLevel}
-                          onChange={(e) => setAiLevel(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-input bg-card p-2 text-xs font-medium h-9"
-                        >
-                          <option value="Đại cương (Năm 1 - 2)">Đại cương (Năm 1 - 2)</option>
-                          <option value="Cơ sở ngành (Năm 2 - 3)">Cơ sở ngành (Năm 2 - 3)</option>
-                          <option value="Chuyên ngành (Năm 3 - 4)">Chuyên ngành (Năm 3 - 4)</option>
-                          <option value="Đồ án & Khóa luận tốt nghiệp">Đồ án & Khóa luận tốt nghiệp</option>
-                          <option value="Chuẩn đầu ra & Chứng chỉ nghề">Chuẩn đầu ra & Chứng chỉ nghề</option>
-                          <option value="Sau đại học & Nghiên cứu">Sau đại học & Nghiên cứu</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isAiBuilding || !aiTopic.trim()}
-                        onClick={handleRunAiBuilder}
-                        className="text-xs font-semibold gap-1.5 px-4"
-                      >
-                        <Sparkles className={`w-3.5 h-3.5 ${isAiBuilding ? 'animate-spin' : ''}`} />
-                        {isAiBuilding ? 'AI đang tìm kiếm & thiết kế...' : 'Khám phá & Điền tự động vào Form'}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-
-            {/* ══════════════════════════════════════════════════════════════════════
-                BƯỚC 1: THÔNG TIN KHÓA HỌC
-               ══════════════════════════════════════════════════════════════════════ */}
+          <fieldset className="min-w-0 space-y-5" disabled={isSubmitting || isGeneratingQuiz || !!savedCourseId}>
             {(viewMode === 'all-in-one' || activeStep === 1) && (
-              <section id="section-step-1" className="scroll-mt-32 space-y-6">
+              <section id="section-step-1" className="scroll-mt-36 space-y-4">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
@@ -1048,15 +1079,13 @@ export default function CreateCoursePage() {
                         1
                       </div>
                       <div>
-                        <CardTitle>Thông tin Định danh Khóa học</CardTitle>
+                        <CardTitle>Thông tin khóa học</CardTitle>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Tiêu đề, mô tả và chuẩn đầu ra sư phạm theo khung đánh giá
+                          Nhập tên để lưu nháp. Bổ sung mô tả, lĩnh vực, cấp học và bài giảng trước khi gửi xuất bản.
                         </p>
                       </div>
                     </div>
-                    <Badge variant="info" className="px-3 py-1 text-xs">
-                      <Sparkles /> AI Engine Ready
-                    </Badge>
+
                   </CardHeader>
 
                   <CardContent className="space-y-5 pt-5">
@@ -1065,31 +1094,19 @@ export default function CreateCoursePage() {
                         Tên khóa học <span className="text-destructive">*</span>
                       </Label>
                       <Input
-                        id="course-title"
+                        id="course-title" maxLength={512}
                         required
                         value={title}
                         onChange={(e) => handleTitleChange(e.target.value)}
-                        placeholder="Ví dụ: Lập trình Python & Phát triển Ứng dụng AI Thông minh"
+                        placeholder="Ví dụ: Python cho người mới bắt đầu"
                         className="font-semibold"
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="course-slug">Đường dẫn tĩnh (Slug)</Label>
-                      <Input
-                        id="course-slug"
-                        value={slug}
-                        readOnly
-                        placeholder="Tự động sinh từ tên khóa học..."
-                        className="cursor-default bg-muted font-mono text-xs text-muted-foreground"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Slug được hệ thống sinh tự động từ tên khóa học khi lưu.
-                      </p>
-                    </div>
+                    {slug && <p className="break-all text-xs text-muted-foreground">Đường dẫn dự kiến · /courses/{slug}</p>}
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="course-description">Mô tả tổng quan học phần</Label>
+                      <Label htmlFor="course-description">Mô tả khóa học</Label>
                       <Textarea
                         id="course-description"
                         rows={3}
@@ -1101,31 +1118,16 @@ export default function CreateCoursePage() {
 
                     <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-3">
                       <div className="space-y-1.5">
-                        <Label htmlFor="course-category">Danh mục / Lĩnh vực</Label>
+                        <Label htmlFor="course-category">Lĩnh vực khóa học</Label>
                         <select
                           id="course-category"
                           value={categoryId ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value ? Number(e.target.value) : null;
-                            setCategoryId(val);
-                            if (val) {
-                              const found = categoriesTree.flatMap(p => [p, ...(p.children || [])]).find(c => c.id === val);
-                              if (found) setCategory(found.name);
-                            }
-                          }}
-                          className="w-full rounded-lg border border-input bg-background p-2 text-xs font-semibold h-10"
+                          onChange={e=>setCategoryId(Number(e.target.value)||null)}
+                          className="w-full rounded-lg border border-input bg-card px-2 text-sm h-10"
                         >
-                          <option value="">(Chọn lĩnh vực đào tạo)</option>
-                          {categoriesTree.map((p) => (
-                            <optgroup key={p.id} label={p.name}>
-                              <option value={p.id}>{p.name} (Chung)</option>
-                              {p.children?.map((ch: any) => (
-                                <option key={ch.id} value={ch.id}>&nbsp;&nbsp;↳ {ch.name}</option>
-                              ))}
-                            </optgroup>
-                          ))}
+                          {categoryOptions}
                         </select>
-                        <p className="text-xs text-muted-foreground">Lĩnh vực chuẩn hóa cho hệ thống AI.</p>
+
                       </div>
 
                       <div className="space-y-1.5">
@@ -1134,14 +1136,11 @@ export default function CreateCoursePage() {
                           id="education-level"
                           value={educationLevelId ?? ''}
                           onChange={(e) => setEducationLevelId(e.target.value ? Number(e.target.value) : null)}
-                          className="w-full rounded-lg border border-input bg-background p-2 text-xs font-semibold h-10"
+                          className="w-full rounded-lg border border-input bg-card px-2 text-sm h-10"
                         >
-                          <option value="">(Chọn cấp học)</option>
-                          {educationLevels.map((lvl) => (
-                            <option key={lvl.id} value={lvl.id}>{lvl.name} ({lvl.code})</option>
-                          ))}
+                          {levelOptions}
                         </select>
-                        <p className="text-xs text-muted-foreground">Đại cương, Cơ sở ngành, Chuyên ngành, Đồ án...</p>
+
                       </div>
 
                       <div className="space-y-1.5">
@@ -1150,10 +1149,10 @@ export default function CreateCoursePage() {
                           id="grade-label"
                           value={gradeLabel}
                           onChange={(e) => setGradeLabel(e.target.value)}
-                          placeholder="VD: Năm 1 - Đại cương, Năm 3 - Chuyên ngành, Chuẩn B1/TOEIC..."
+                          placeholder="Ví dụ: Năm 1, B1"
                           className="font-semibold text-xs h-10"
                         />
-                        <p className="text-xs text-muted-foreground">Hiển thị trực tiếp cho học viên.</p>
+
                       </div>
                     </div>
 
@@ -1165,7 +1164,7 @@ export default function CreateCoursePage() {
                           value={targetAudience}
                           onChange={(e) => setTargetAudience(e.target.value)}
                           placeholder="Sinh viên năm 1-2, Sinh viên chuyên ngành CNTT, Sinh viên làm đồ án..."
-                          className="text-xs h-10"
+                          className="text-sm h-10"
                         />
                       </div>
 
@@ -1176,68 +1175,20 @@ export default function CreateCoursePage() {
                             <SelectValue placeholder="Chọn cấp độ" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="beginner">Cơ bản (Beginner)</SelectItem>
-                            <SelectItem value="intermediate">Trung cấp (Intermediate)</SelectItem>
-                            <SelectItem value="advanced">Nâng cao (Advanced)</SelectItem>
+                            <SelectItem value="beginner">Cơ bản</SelectItem>
+                            <SelectItem value="intermediate">Trung cấp</SelectItem>
+                            <SelectItem value="advanced">Nâng cao</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label>Hình thức ghi danh</Label>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={isFree && !isInternal ? 'default' : 'outline'}
-                            aria-pressed={isFree && !isInternal}
-                            onClick={() => {
-                              setIsFree(true);
-                              setIsInternal(false);
-                              setPrice('');
-                            }}
-                            className="flex-1"
-                          >
-                            Miễn phí
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={!isFree ? 'default' : 'outline'}
-                            aria-pressed={!isFree}
-                            onClick={() => { setIsFree(false); setIsInternal(false); }}
-                            className="flex-1"
-                          >
-                            Bổ trợ (Demo)
-                          </Button>
-                          <Button type="button" size="sm" variant={isInternal ? 'default' : 'outline'} aria-pressed={isInternal}
-                            onClick={() => { setIsInternal(true); setIsFree(true); setPrice(''); }} className="flex-1">
-                            Nội bộ
-                          </Button>
-                        </div>
-                        {isInternal && <p className="text-sm text-muted-foreground">Giảng viên ghi danh sinh viên sau khi khóa học được xuất bản.</p>}
-
-                        {!isFree && (
-                          <div className="space-y-1.5 pt-1.5">
-                            <Label htmlFor="course-price" className="text-muted-foreground">
-                              Học phí (VNĐ)
-                            </Label>
-                            <Input
-                              id="course-price"
-                              type="text"
-                              inputMode="numeric"
-                              value={price}
-                              onChange={(e) => setPrice(e.target.value.replace(/[^\d]/g, '').slice(0, 12))}
-                              placeholder="Nhập học phí, ví dụ: 499000"
-                              className="font-semibold"
-                            />
-                            <p className="text-xs text-muted-foreground">
-                              {price && Number(price) > 0
-                                ? `${Number(price).toLocaleString('vi-VN')} đ`
-                                : 'Bạn tự quyết định mức học phí.'}
-                            </p>
-                          </div>
-                        )}
+                        <Label htmlFor="enrollment-type">Ghi danh</Label>
+                        <select id="enrollment-type" className="block h-10 w-full rounded-lg border border-input px-3" value={isInternal?'internal':'open'} onChange={event=>setIsInternal(event.target.value==='internal')}>
+                          <option value="open">Mở ghi danh</option>
+                          <option value="internal">Chỉ theo lớp</option>
+                        </select>
+                        {isInternal && <p className="text-xs text-muted-foreground">Giảng viên ghi danh học viên theo lớp.</p>}
                       </div>
                     </div>
 
@@ -1247,10 +1198,10 @@ export default function CreateCoursePage() {
                         <p className="text-xs text-muted-foreground">
                           {statusVal === 'published'
                             ? 'Hệ thống sẽ kiểm tra học liệu trước khi công khai khóa học.'
-                            : 'Khóa học được lưu nháp, chỉ bạn nhìn thấy.'}
+                            : 'Bản nháp chưa hiển thị cho học viên.'}
                         </p>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"
                           size="sm"
@@ -1267,7 +1218,7 @@ export default function CreateCoursePage() {
                           aria-pressed={statusVal === 'draft'}
                           onClick={() => setStatusVal('draft')}
                         >
-                          Lưu nháp
+                          Bản nháp
                         </Button>
                       </div>
                     </div>
@@ -1276,7 +1227,7 @@ export default function CreateCoursePage() {
 
                 {/* Chọn Ảnh Thumbnail */}
                 <Card className="rounded-lg">
-                  <CardContent className="space-y-4 p-6 sm:p-7">
+                  <CardContent className="space-y-4 p-6 sm:p-5">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
                         Ảnh bìa khóa học
@@ -1319,16 +1270,16 @@ export default function CreateCoursePage() {
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                       {PRESET_THUMBNAILS.map((preset) => (
                         <Button
-                          key={preset.name}
+                          key={preset.name} aria-pressed={thumbnail===preset.url} title={preset.name}
                           type="button"
                           variant="outline"
                           onClick={() => setThumbnail(preset.url)}
                           className={cn(
-                            'h-auto w-full flex-col items-stretch gap-0 whitespace-normal rounded-lg p-2 text-left font-normal',
+                            'h-auto min-w-0 w-full flex-col items-stretch gap-0 whitespace-normal rounded-xl p-1.5 text-left font-normal',
                             thumbnail === preset.url && 'border-primary bg-primary/5 ring-2 ring-primary/20',
                           )}
                         >
-                          <div className="relative mb-1.5 aspect-video w-full overflow-hidden rounded-lg bg-muted">
+                          <div className="relative mb-1.5 aspect-video w-full shrink-0 overflow-hidden rounded-lg bg-muted">
                             <Image
                               src={preset.url}
                               alt={preset.name}
@@ -1342,7 +1293,7 @@ export default function CreateCoursePage() {
                               </div>
                             )}
                           </div>
-                          <p className="truncate text-xs font-bold text-foreground">{preset.name}</p>
+                          <p className="px-1 pb-1 text-xs font-semibold leading-5 text-foreground">{preset.category}</p>
                         </Button>
                       ))}
                     </div>
@@ -1351,7 +1302,7 @@ export default function CreateCoursePage() {
 
                 {/* Chuẩn đầu ra & Tiên quyết */}
                 <Card className="rounded-lg">
-                  <CardContent className="space-y-6 p-6 sm:p-7">
+                  <CardContent className="space-y-6 p-6 sm:p-5">
                     <div>
                       <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-foreground">
                         Học viên sẽ đạt được gì?
@@ -1384,6 +1335,13 @@ export default function CreateCoursePage() {
                       </div>
                       <div className="mt-3 flex gap-2">
                         <Input
+                          aria-label="Chuẩn đầu ra"
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              handleAddOutcome()
+                            }
+                          }}
                           value={newOutcome}
                           onChange={(e) => setNewOutcome(e.target.value)}
                           placeholder="Thêm chuẩn đầu ra mới..."
@@ -1397,7 +1355,7 @@ export default function CreateCoursePage() {
 
                     <div className="border-t border-border pt-4">
                       <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-foreground">
-                        Yêu cầu tiên quyết (Prerequisites)
+                        Kiến thức đầu vào
                       </h3>
                       <div className="space-y-2">
                         {prerequisites.length === 0 ? (
@@ -1427,6 +1385,13 @@ export default function CreateCoursePage() {
                       </div>
                       <div className="mt-3 flex gap-2">
                         <Input
+                          aria-label="Kiến thức đầu vào"
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              handleAddPrereq()
+                            }
+                          }}
                           value={newPrereq}
                           onChange={(e) => setNewPrereq(e.target.value)}
                           placeholder="Thêm yêu cầu tiên quyết..."
@@ -1442,11 +1407,8 @@ export default function CreateCoursePage() {
 
                 {viewMode === 'wizard' && (
                   <div className="flex justify-end pt-2">
-                    <Button type="button" onClick={() => {
-                      setActiveStep(2)
-                      requestAnimationFrame(() => document.getElementById('section-step-2')?.scrollIntoView({ block: 'start' }))
-                    }}>
-                      <span>Bước 2: Video & Slide</span>
+                    <Button type="button" onClick={() => goToStep(2)}>
+                      <span>Soạn bài giảng</span>
                       <ArrowRight />
                     </Button>
                   </div>
@@ -1458,7 +1420,7 @@ export default function CreateCoursePage() {
                 BƯỚC 2: QUẢN LÝ BÀI GIẢNG & IMPORT VIDEO/SLIDE
                ══════════════════════════════════════════════════════════════════════ */}
             {(viewMode === 'all-in-one' || activeStep === 2) && (
-              <section id="section-step-2" className="scroll-mt-32 space-y-6">
+              <section id="section-step-2" className="scroll-mt-36 space-y-4">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
@@ -1466,28 +1428,24 @@ export default function CreateCoursePage() {
                         2
                       </div>
                       <div>
-                        <CardTitle>Quản lý Bài giảng & Import Video/Slide</CardTitle>
+                        <CardTitle>Bài giảng và tài liệu</CardTitle>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Dán link YouTube (xem trước Focus Player), nạp tài liệu Slide PDF cho pgvector và đồng bộ
-                          Transcript
+                          Thêm video, nội dung bài học và tệp đính kèm.
                         </p>
                       </div>
                     </div>
 
-                    <Button type="button" variant="success" size="sm" onClick={() => {
-                      if (showAddLessonForm) document.getElementById('lesson-title')?.focus();
-                      else setShowAddLessonForm(true);
-                    }}>
-                      <Plus /> Thêm Bài học mới
-                    </Button>
+                    {!showAddLessonForm && <Button type="button" variant="success" size="sm" onClick={() => setShowAddLessonForm(true)}>
+                      <Plus /> Thêm bài học
+                    </Button>}
                   </CardHeader>
 
                   <CardContent className="space-y-5 pt-5">
                     {/* Form thêm bài học mới */}
                     {showAddLessonForm && (
                       <Reveal focus key={editingDraftLessonIndex ?? 'new'}><form
-                        onSubmit={handleAddNewLesson}
-                        className="space-y-4 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/60 p-5"
+                        onSubmit={e=>{e.preventDefault();if (checkLessonInput() && commitLesson()) goToStep(2)}}
+                        className="space-y-4"
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-semibold uppercase tracking-wider text-emerald-900 dark:text-emerald-300">
@@ -1497,7 +1455,7 @@ export default function CreateCoursePage() {
                             type="button"
                             variant="ghost"
                             size="sm"
-                            onClick={clearLessonForm}
+                            onClick={async () => { if (await canLeaveEditor()) clearLessonForm(); }}
                             className="text-muted-foreground"
                           >
                             Hủy
@@ -1510,18 +1468,18 @@ export default function CreateCoursePage() {
                               Tiêu đề bài học <span className="text-destructive">*</span>
                             </Label>
                             <Input
-                              id="lesson-title"
+                              id="lesson-title" maxLength={512}
                               required
                               value={newLessonTitle}
                               onChange={(e) => setNewLessonTitle(e.target.value)}
-                              placeholder="Ví dụ: Bài 3: Xây dựng RAG Pipeline với LangChain và pgvector"
+                              placeholder="Ví dụ: Bài 3 – Thực hành lọc dữ liệu"
                               className="font-semibold"
                             />
                           </div>
                           <div className="space-y-1.5">
                             <Label htmlFor="lesson-duration">Thời lượng (phút)</Label>
                             <Input
-                              id="lesson-duration"
+                              id="lesson-duration" required min={1} step={1}
                               type="number"
                               value={newLessonDuration}
                               onChange={(e) => setNewLessonDuration(e.target.value)}
@@ -1530,92 +1488,85 @@ export default function CreateCoursePage() {
                           </div>
                         </div>
 
-                        {/* Video: một nguồn chính, hoặc URL hoặc tệp tải lên. */}
-                        <div className="grid gap-3 rounded-md border border-border bg-card p-3 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                          <Label htmlFor="lesson-video" className="flex items-center gap-1.5">
-                            <Video className="h-3.5 w-3.5 text-primary" />
-                            Liên kết video (YouTube hoặc MP4 có URL)
-                          </Label>
-                          <Input
-                            id="lesson-video"
-                            type="url"
-                            value={newLessonVideoUrl}
-                            onChange={(e) => setNewLessonVideoUrl(e.target.value)}
-                            placeholder="https://www.youtube.com/watch?v=..."
-                            className="font-mono text-xs"
-                          />
+                        <div className="space-y-1.5">
+                          <Label htmlFor="lesson-body">Nội dung bài đọc</Label>
+                          <Textarea id="lesson-body" rows={5} value={newLessonBody} onChange={event => setNewLessonBody(event.target.value)}
+                            placeholder="Viết nội dung bài học, ví dụ hoặc hướng dẫn thực hành…" />
+                          <p className="text-xs text-muted-foreground">Bài đọc có thể dùng độc lập hoặc đi kèm video và tài liệu.</p>
+                        </div>
+                        <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
+                          <p className="text-[13px] font-semibold">Video bài giảng <span className="font-normal text-muted-foreground">· Tùy chọn</span></p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button type="button" variant={videoSource==='url'?'default':'outline'} size="sm" aria-pressed={videoSource==='url'} onClick={()=>setVideoSource('url')}><Video/>Dán liên kết</Button>
+                            <Button type="button" variant={videoSource==='file'?'default':'outline'} size="sm" aria-pressed={videoSource==='file'} onClick={()=>setVideoSource('file')}><UploadCloud/>Tải video lên</Button>
                           </div>
-                          <div className="space-y-1.5">
-                            <Label htmlFor="lesson-video-file" className="flex items-center gap-1.5">
-                              <UploadCloud className="h-3.5 w-3.5 text-primary" /> Tải video MP4
-                            </Label>
-                            <Input
-                              id="lesson-video-file"
-                              type="file"
-                              accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-                              onChange={(e) => setNewLessonVideoFile(e.target.files?.[0])}
-                              className="cursor-pointer text-xs file:mr-2 file:rounded-md file:border-0 file:bg-secondary file:px-2 file:py-1.5 file:text-xs file:font-semibold"
-                            />
-                            <p className="text-xs text-muted-foreground">Chọn một nguồn chính. Video tải lên sẽ thay thế liên kết phía trên.</p>
-                            {newLessonVideoFile && <p className="text-xs font-medium text-primary">Đã chọn: {newLessonVideoFile.name}</p>}
-                          </div>
+                          {videoSource==='url' ?
+                            <Input id="lesson-video" aria-label="Liên kết video" type="url" value={newLessonVideoUrl}
+                              onChange={e=>setNewLessonVideoUrl(e.target.value)} placeholder="Dán liên kết YouTube hoặc video MP4"/> :
+                            <div className="space-y-2">
+                              <FilePicker id="lesson-video-file" caption="Chọn video" selectedName={newLessonVideoFile?.name ?? ''}
+                                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                                onChange={e=>{const file=e.currentTarget.files?.[0];if(file)setNewLessonVideoFile(file);e.currentTarget.value=''}}/>
+                              <div className="flex items-center justify-between text-xs text-muted-foreground">MP4, WebM hoặc MOV
+                                {newLessonVideoFile && <button type="button" className="font-semibold text-destructive" onClick={()=>setNewLessonVideoFile(undefined)}>Gỡ video</button>}
+                              </div>
+                            </div>}
+                          {(videoSource==='url'?newLessonVideoFile:newLessonVideoUrl.trim()) && <p className="text-xs text-muted-foreground">Chỉ nguồn đang chọn sẽ được lưu. Chuyển lại nguồn để dùng nội dung trước đó.</p>}
                         </div>
 
                         {/* Tài liệu Slide đính kèm */}
                         <div className="space-y-1.5">
                           <Label htmlFor="lesson-resources" className="flex items-center gap-1.5">
                             <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
-                            Học liệu đính kèm (có thể chọn nhiều PDF / DOCX / PPTX)
+                            Học liệu đính kèm
                           </Label>
                           <Input
-                            id="lesson-resources"
+                            id="lesson-resources" type="url"
                             value={newLessonResourcesUrl}
                             onChange={(e) => setNewLessonResourcesUrl(e.target.value)}
                             placeholder="Liên kết học liệu ngoài (tùy chọn)"
-                            className="font-mono text-xs"
+                            className="text-sm"
                           />
-                          <Input
-                            type="file"
-                            multiple
+                          <FilePicker caption="Chọn tài liệu" multiple selectedName={newLessonDocumentFiles.length ? newLessonDocumentFiles.length+' tệp đã chọn' : ''}
                             accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                            onChange={(e) => setNewLessonDocumentFiles(Array.from(e.target.files || []))}
-                            className="cursor-pointer file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-emerald-800"
-                          />
-                          {newLessonDocumentFiles.length > 0 && (
-                            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                              Đã chọn {newLessonDocumentFiles.length} tệp: {newLessonDocumentFiles.map((file) => file.name).join(', ')}
-                            </p>
-                          )}
-                          <p className="text-xs text-muted-foreground">
-                            Mỗi tệp được lưu riêng và nạp vào tri thức AI của bài học; không ghi đè các tài liệu đã chọn trước đó.
-                          </p>
+                            onChange={event=>{
+                              const added = Array.from(event.currentTarget.files ?? [])
+                              setNewLessonDocumentFiles(files=>{
+                                const byFile = new Map([...files,...added].map(f=>[JSON.stringify([f.name,f.size,f.lastModified]),f]))
+                                return Array.from(byFile.values())
+                              })
+                              event.currentTarget.value=''
+                            }}/>
+                          {newLessonDocumentFiles.map((file,i)=><div key={i} className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-[13px]">
+                            <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
+                            <button type="button" className="font-semibold text-destructive hover:underline" aria-label={'Gỡ '+file.name} onClick={()=>setNewLessonDocumentFiles(all=>all.filter((_,j)=>i!==j))}>Gỡ</button>
+                          </div>)}
+                          <p className="text-xs text-muted-foreground">PDF, DOCX hoặc PPTX. Gia sư AI sẽ dùng các tệp này để hỗ trợ học viên.</p>
                         </div>
 
-                        {(newLessonVideoFile || newLessonDocumentFiles.length > 0) && (
+                        {newLessonDocumentFiles.length > 0 && (
                           <label className="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
                             <input type="checkbox" checked={processUploadsInBackground} onChange={(e) => setProcessUploadsInBackground(e.target.checked)} className="mt-0.5 accent-[hsl(var(--primary))]" />
-                            <span><strong>Xử lý tệp dài ở máy chủ nền</strong><br /><span className="text-muted-foreground">Nên bật cho video/tài liệu lớn. Bạn được chuyển sang quản lý khóa học ngay; trạng thái từng tệp sẽ tự cập nhật.</span></span>
+                            <span><strong>Xử lý tệp dài ở máy chủ nền</strong><br /><span className="text-muted-foreground">Tài liệu được xử lý sau khi tải lên. Bạn có thể theo dõi từng tệp ở trang quản lý khóa học.</span></span>
                           </label>
                         )}
 
                         {/* Transcript */}
                         <div className="space-y-1.5">
-                          <Label htmlFor="lesson-transcript">Transcript nội dung bài giảng</Label>
+                          <Label htmlFor="lesson-transcript">Phụ đề video (nếu có)</Label>
                           <Textarea
                             id="lesson-transcript"
                             rows={3}
                             value={newLessonTranscript}
                             onChange={(e) => setNewLessonTranscript(e.target.value)}
                             placeholder="[00:00 - 05:00] Khởi động nội dung..."
-                            className="font-mono text-xs"
+                            className="text-sm"
                           />
                         </div>
 
                         <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
                           <p className="text-xs text-muted-foreground">
-                            Bấm &quot;Lưu bài học&quot; để đưa bài vào danh sách. Nếu bấm Lưu khóa học, bài đang
-                            soạn sẽ được tự động thêm.
+                            Khi lưu khóa học, hệ thống sẽ lưu cả bài đang soạn.
                           </p>
                           <Button type="submit" variant="success" size="sm" disabled={!newLessonTitle.trim()}>
                             {editingDraftLessonIndex === null ? 'Thêm bài học' : 'Cập nhật bài học'}
@@ -1627,14 +1578,10 @@ export default function CreateCoursePage() {
                     {/* Danh sách các bài giảng hiện tại */}
                     <div className="space-y-3">
                       {lessons.length === 0 ? (
-                        <div className="space-y-2 rounded-lg border-2 border-dashed border-border bg-muted/30 p-8 text-center">
-                          <Video className="mx-auto h-8 w-8 text-muted-foreground/50" />
-                          <p className="text-xs font-bold text-foreground">Chưa có bài học nào trong khóa học này</p>
-                          <p className="mx-auto max-w-sm text-xs text-muted-foreground">
-                            Bấm nút &quot;+ Thêm Bài học mới&quot; ở trên để nhập tiêu đề, liên kết YouTube và tài liệu
-                            slide cho bài học.
-                          </p>
-                        </div>
+                        showAddLessonForm ? null : <button type="button" onClick={()=>setShowAddLessonForm(true)}
+                          className="flex min-h-24 w-full items-center justify-center gap-2 rounded-xl border border-dashed text-sm font-medium text-primary hover:bg-accent">
+                          <Plus size={17}/> Soạn bài học đầu tiên
+                        </button>
                       ) : (
                         lessons.map((les, idx) => (
                           <div
@@ -1666,7 +1613,7 @@ export default function CreateCoursePage() {
                                   <span>•</span>
                                   <span className="flex items-center gap-1 truncate font-medium text-primary">
                                     <Video className="h-3 w-3" />
-                                    {les.videoFile ? 'Video MP4 đã chọn' : les.videoUrl ? 'Video liên kết' : 'Chưa có video'}
+                                    {les.videoFile ? 'Video MP4 đã chọn' : les.videoUrl ? 'Video liên kết' : les.description ? 'Bài đọc' : les.documentFiles?.length ? 'Tài liệu' : 'Chưa có video'}
                                   </span>
                                   <span>•</span>
                                   <span className="flex items-center gap-1 truncate font-medium text-emerald-600 dark:text-emerald-300">
@@ -1690,9 +1637,14 @@ export default function CreateCoursePage() {
                                 type="button"
                                 variant="secondary"
                                 size="sm"
-                                onClick={() => setActiveLessonIndex(idx)}
+                                onClick={async () => {
+                                  if (!await canLeaveEditor()) return;
+                                  if (showAddLessonForm) clearLessonForm();
+                                  setActiveLessonIndex(idx);
+                                  document.getElementById('lesson-preview')?.scrollIntoView({block: 'nearest'});
+                                }}
                               >
-                                <Eye /> Xem thử Player
+                                <Eye /> Xem trước
                               </Button>
                               <Button
                                 type="button"
@@ -1714,18 +1666,12 @@ export default function CreateCoursePage() {
 
                 {viewMode === 'wizard' && (
                   <div className="flex items-center justify-between pt-2">
-                    <Button type="button" variant="outline" onClick={() => {
-                      setActiveStep(1)
-                      requestAnimationFrame(() => document.getElementById('section-step-1')?.scrollIntoView({ block: 'start' }))
-                    }}>
+                    <Button type="button" variant="outline" onClick={() => goToStep(1)}>
                       <ArrowLeft /> Quay lại
                     </Button>
 
-                    <Button type="button" onClick={() => {
-                      setActiveStep(3)
-                      requestAnimationFrame(() => document.getElementById('section-step-3')?.scrollIntoView({ block: 'start' }))
-                    }}>
-                      <span>Bước 3: AI Quiz</span>
+                    <Button type="button" onClick={() => goToStep(3)}>
+                      <span>Soạn bài kiểm tra</span>
                       <ArrowRight />
                     </Button>
                   </div>
@@ -1737,7 +1683,7 @@ export default function CreateCoursePage() {
                 BƯỚC 3: AI QUIZ STUDIO (SINH ĐỀ & KIỂM DUYỆT)
                ══════════════════════════════════════════════════════════════════════ */}
             {(viewMode === 'all-in-one' || activeStep === 3) && (
-              <section id="section-step-3" className="scroll-mt-32 space-y-6">
+              <section id="section-step-3" className="scroll-mt-36 space-y-4">
                 <Card className="rounded-lg">
                   <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border pb-4">
                     <div className="flex items-center gap-3">
@@ -1745,10 +1691,9 @@ export default function CreateCoursePage() {
                         3
                       </div>
                       <div>
-                        <CardTitle>AI Quiz Studio: Tự động Sinh Đề & Giảng viên Kiểm duyệt</CardTitle>
+                        <CardTitle>Bài kiểm tra (tùy chọn)</CardTitle>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          AI đọc Slide & Transcript để tạo trắc nghiệm Bloom; Giảng viên toàn quyền đổi đáp án đúng và
-                          sửa câu hỏi
+                          Chọn bài học để tạo câu hỏi. Kiểm tra nội dung, đáp án và giải thích trước khi lưu.
                         </p>
                       </div>
                     </div>
@@ -1758,8 +1703,8 @@ export default function CreateCoursePage() {
                     {/* Thanh điều khiển sinh đề AI */}
                     <div className="space-y-3 rounded-lg border border-ai-200 dark:border-ai-800 bg-ai-50/70 dark:bg-ai-950/60 p-4">
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-                        <div className="flex-1 space-y-1.5">
-                          <Label>Chọn bài học để AI sinh bộ đề:</Label>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <Label>Bài học</Label>
                           {lessons.length === 0 ? (
                             <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300">
                               Chưa có bài học nào. Hãy quay lại Bước 2 để thêm bài học trước.
@@ -1801,34 +1746,44 @@ export default function CreateCoursePage() {
                         </div>
 
                         <div className="w-full space-y-1.5 sm:w-36">
-                          <Label>Độ khó Bloom</Label>
+                          <Label>Mức độ</Label>
                           <Select value={quizDifficulty} onValueChange={setQuizDifficulty}>
                             <SelectTrigger>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="Easy">Nhận biết (Easy)</SelectItem>
-                              <SelectItem value="Medium">Thông hiểu (Medium)</SelectItem>
-                              <SelectItem value="Hard">Vận dụng (Hard)</SelectItem>
+                              <SelectItem value="Easy">Nhận biết</SelectItem>
+                              <SelectItem value="Medium">Thông hiểu</SelectItem>
+                              <SelectItem value="Hard">Vận dụng</SelectItem>
                             </SelectContent>
                           </Select>
                         </div>
                       </div>
 
-                      <div className="flex flex-col justify-between gap-3 pt-1 sm:flex-row sm:items-center">
-                        <span className="text-xs text-muted-foreground">
-                          AI tham chiếu Slide bài học & Transcript để sinh câu hỏi trắc nghiệm 4 lựa chọn chuẩn kiến
-                          thức.
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <span className="flex-1 min-w-52 text-[13px] text-muted-foreground">
+                           {!lessons.length ? 'Có thể bỏ qua bước này.' : quizSource
+                            ? 'AI dùng bài đọc và phụ đề đã nhập. Hãy kiểm tra từng đáp án trước khi lưu.'
+                            : 'Bạn có thể tự soạn đề. Để dùng AI, thêm bài đọc hoặc phụ đề ở bước 2.'}
                         </span>
                         <Button
                           type="button"
-                          variant="purple"
-                          onClick={handleAiGenerateQuizForLesson}
-                          disabled={isGeneratingQuiz || lessons.length === 0}
+                          variant="outline"
+                          onClick={()=>{
+                            const index=quizzes.findIndex(item=>item.lessonIndex===selectedLessonForQuiz)
+                            if (index<0) appendQuestion(-1)
+                            else goToStep(3,quizzes[index].questions.length ? 'quiz-'+index+'-0-text' : 'add-question-'+index)
+                          }}
+                          disabled={!quizLesson} className="shrink-0"
+                        >
+                          {replacingQuiz ? 'Xem đề của bài' : <><Plus/>Tự soạn đề</>}
+                        </Button>
+                        <Button type="button" variant="purple" onClick={handleAiGenerateQuizForLesson}
+                          disabled={isGeneratingQuiz || !quizSource}
                           className="shrink-0"
                         >
                           <Sparkles className={cn(isGeneratingQuiz && 'animate-spin')} />
-                          {isGeneratingQuiz ? 'Đang phân tích...' : 'Sinh bộ đề AI'}
+                          {isGeneratingQuiz ? 'Đang tạo đề…' : replacingQuiz ? 'Tạo lại đề' : 'Tạo đề bằng AI'}
                         </Button>
                       </div>
                     </div>
@@ -1837,19 +1792,18 @@ export default function CreateCoursePage() {
                     {quizzes.length === 0 ? (
                       <div className="space-y-2 rounded-lg border-2 border-dashed border-border p-8 text-center">
                         <HelpCircle className="mx-auto h-10 w-10 text-muted-foreground/50" />
-                        <p className="text-xs font-bold text-foreground">Chưa có bộ đề trắc nghiệm nào</p>
+                        <p className="text-xs font-bold text-foreground">Chưa có câu hỏi</p>
                         <p className="mx-auto max-w-sm text-xs text-muted-foreground">
-                          Bấm nút &quot;Yêu cầu AI Sinh Bộ Trắc Nghiệm&quot; ở trên để AI tạo câu hỏi từ slide bài
-                          giảng.
+                          {lessons.length ? 'Chọn Tự soạn đề hoặc Tạo đề bằng AI để bắt đầu.' : 'Thêm bài giảng ở bước 2 trước khi soạn đề.'}
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-6">
                         {quizzes.map((quiz, quizIdx) => (
                           <div key={quizIdx} className="space-y-4 rounded-lg border border-border bg-muted/40 p-5">
-                            <div className="flex items-center justify-between border-b border-border pb-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                               <div>
-                                <Badge variant="purple">Bộ đề trắc nghiệm AI</Badge>
+                                <Badge variant="purple">Bài {quiz.lessonIndex + 1} · Trắc nghiệm</Badge>
                                 <h3 className="mt-1 text-sm font-bold text-foreground">{quiz.title}</h3>
                               </div>
                               <div className="flex items-center gap-2">
@@ -1860,7 +1814,8 @@ export default function CreateCoursePage() {
                                   type="button"
                                   variant="secondary"
                                   size="sm"
-                                  onClick={() => handleAddCustomQuestion(quizIdx)}
+                                  id={`add-question-${quizIdx}`}
+                                  onClick={() => appendQuestion(quizIdx)}
                                 >
                                   <Plus /> Thêm câu hỏi
                                 </Button>
@@ -1889,6 +1844,9 @@ export default function CreateCoursePage() {
                                       {q.question_number}
                                     </span>
                                     <Input
+                                      id={`quiz-${quizIdx}-${qIdx}-text`}
+                                      aria-label={`Câu hỏi ${qIdx+1}`}
+                                      placeholder="Nhập nội dung câu hỏi"
                                       value={q.question_text}
                                       onChange={(e) => handleUpdateQuestionText(quizIdx, qIdx, e.target.value)}
                                       className="h-9 flex-1 font-bold"
@@ -1897,7 +1855,10 @@ export default function CreateCoursePage() {
                                       type="button"
                                       variant="ghost"
                                       size="icon-sm"
-                                      onClick={() => handleRemoveQuestion(quizIdx, qIdx)}
+                                      onClick={async () => {
+                                        if ((!q.question_text && !q.explanation && !q.options.some(opt=>opt.text)) ||
+                                          await confirmAction('Xóa câu hỏi số '+(qIdx+1)+' khỏi đề?')) handleRemoveQuestion(quizIdx,qIdx)
+                                      }}
                                       title="Xóa câu hỏi"
                                       className="text-muted-foreground hover:text-destructive"
                                     >
@@ -1905,7 +1866,9 @@ export default function CreateCoursePage() {
                                     </Button>
                                   </div>
 
-                                  {/* 4 Lựa chọn A, B, C, D */}
+                                  <p className="text-[13px] text-muted-foreground">
+                                    {q.correct_option ? 'Đáp án đúng · ' + q.correct_option : 'Chọn nút A, B, C hoặc D để đặt đáp án đúng.'}
+                                  </p>
                                   <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                                     {q.options.map((opt) => (
                                       <div
@@ -1921,6 +1884,8 @@ export default function CreateCoursePage() {
                                           type="button"
                                           variant={q.correct_option === opt.key ? 'success' : 'outline'}
                                           size="icon-sm"
+                                          id={opt.key==='A' ? `quiz-${quizIdx}-${qIdx}-answer` : undefined}
+                                          aria-label={'Chọn ' + opt.key + ' làm đáp án đúng'}
                                           aria-pressed={q.correct_option === opt.key}
                                           onClick={() => handleChangeCorrectOption(quizIdx, qIdx, opt.key)}
                                           title="Bấm để đặt làm đáp án đúng"
@@ -1929,6 +1894,9 @@ export default function CreateCoursePage() {
                                           {opt.key}
                                         </Button>
                                         <Input
+                                          id={`quiz-${quizIdx}-${qIdx}-${opt.key}`}
+                                          aria-label={'Phương án ' + opt.key}
+                                          placeholder={'Phương án ' + opt.key}
                                           value={opt.text}
                                           onChange={(e) =>
                                             handleUpdateOptionText(quizIdx, qIdx, opt.key, e.target.value)
@@ -1942,13 +1910,13 @@ export default function CreateCoursePage() {
                                   {/* Giải thích sư phạm */}
                                   <div className="space-y-1.5">
                                     <Label
-                                      htmlFor={`explanation-${quizIdx}-${qIdx}`}
+                                      htmlFor={`quiz-${quizIdx}-${qIdx}-explanation`}
                                       className="text-xs text-muted-foreground"
                                     >
                                       Giải thích đáp án
                                     </Label>
                                     <Textarea
-                                      id={`explanation-${quizIdx}-${qIdx}`}
+                                      id={`quiz-${quizIdx}-${qIdx}-explanation`}
                                       rows={2}
                                       value={q.explanation}
                                       onChange={(e) => handleUpdateExplanation(quizIdx, qIdx, e.target.value)}
@@ -1969,10 +1937,7 @@ export default function CreateCoursePage() {
                 {/* Nút Hoàn tất Master Submit */}
                 <div className="flex items-center justify-between pt-2">
                   {viewMode === 'wizard' ? (
-                    <Button type="button" variant="outline" onClick={() => {
-                      setActiveStep(2)
-                      requestAnimationFrame(() => document.getElementById('section-step-2')?.scrollIntoView({ block: 'start' }))
-                    }}>
+                    <Button type="button" variant="outline" onClick={() => goToStep(2)}>
                       <ArrowLeft /> Quay lại
                     </Button>
                   ) : (
@@ -1982,88 +1947,22 @@ export default function CreateCoursePage() {
                   <Button
                     type="button"
                     onClick={handleMasterSubmit}
-                    disabled={isSubmitting || isGeneratingQuiz}
+                    disabled={busy}
                     variant="success"
                   >
                     <CheckCircle2 />
-                    <span>{isSubmitting ? 'Đang lưu...' : savedCourseId ? 'Mở khóa học đã tạo' : 'Lưu khóa học'}</span>
+                    <span>{saveLabel}</span>
                   </Button>
                 </div>
               </section>
             )}
-          </div>
+          </fieldset>
 
-          {/* ================= CỘT PHẢI: LIVE PREVIEW & VIDEO VIEWER (4 COLS) ================= */}
-          <div className="contents lg:block lg:space-y-5 lg:col-span-4 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
-        <Card className="order-first rounded-xl">
-          <CardContent className="p-2 sm:p-5">
-            <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
-              {[
-                {
-                  step: 1,
-                  title: 'Bước 1: Thông tin Khóa học',
-                  desc: 'Tên, mô tả, danh mục, cấp độ & ảnh bìa',
-                },
-                {
-                  step: 2,
-                  title: 'Bước 2: Video & Slide Bài giảng',
-                  desc: 'Nhúng YouTube live preview, slide PDF & transcript',
-                },
-                {
-                  step: 3,
-                  title: 'Bước 3: AI Quiz Studio',
-                  desc: 'AI sinh đề Bloom, Giảng viên duyệt & sửa đáp án',
-                },
-              ].map((s) => {
-                const isCurrent = activeStep === s.step;
-                const isPast = activeStep > s.step;
-                return (
-                  <Button
-                    key={s.step}
-                    type="button"
-                    variant="outline"
-                    aria-current={isCurrent ? 'step' : undefined}
-                    onClick={() => {
-                      setActiveStep(s.step as any);
-                      if (viewMode === 'all-in-one') {
-                        const el = document.getElementById(`section-step-${s.step}`);
-                        if (el) el.scrollIntoView({ behavior: 'smooth' });
-                      }
-                    }}
-                    className={cn(
-                      'h-auto flex-col items-center justify-start gap-2 whitespace-normal rounded-lg p-2 text-center lg:flex-row lg:p-3 lg:text-left',
-                      isCurrent && 'border-primary bg-primary/5 ring-2 ring-primary/20',
-                      isPast && 'border-emerald-300 bg-emerald-50/40 dark:bg-emerald-950/60',
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold',
-                        isCurrent
-                          ? 'bg-primary text-primary-foreground'
-                          : isPast
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      {isPast ? <Check /> : s.step}
-                    </div>
-                    <div className="min-w-0">
-                      <p className={cn('text-xs font-bold', isCurrent ? 'text-primary' : 'text-foreground')}>
-                        {s.title}
-                      </p>
-                      <p className="mt-0.5 hidden md:line-clamp-1 text-xs font-medium text-muted-foreground">{s.desc}</p>
-                    </div>
-                  </Button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-            {/* Live Video Preview Box */}
-            <Card className="rounded-lg">
+          <aside aria-label="Xem trước" className="min-w-0 space-y-4 lg:sticky lg:top-36">
+            {activeStep===2 && <>
+            <Card id="lesson-preview" className="scroll-mt-24 rounded-lg">
               <CardContent className="space-y-4 p-5">
-                <div className="flex items-center justify-between border-b border-border pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                   <div className="flex items-center gap-2">
                     <Eye className="h-4 w-4 text-primary" />
                     <span className="text-xs font-bold text-foreground">Xem trước bài giảng</span>
@@ -2071,35 +1970,27 @@ export default function CreateCoursePage() {
                   {activeYoutubeEmbed && <Badge variant="info">YouTube</Badge>}
                 </div>
 
-                {/* YouTube Player Preview */}
-                <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
-                  {activeYoutubeEmbed ? (
-                    <iframe
-                      src={activeYoutubeEmbed}
-                      title="Preview Video Player"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                      className="h-full w-full border-0"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center space-y-2 p-4 text-center text-muted-foreground">
-                      <Video className="h-8 w-8 text-secondary-foreground" />
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {lessons.length === 0
-                          ? 'Chưa có bài học nào. Thêm bài học ở Bước 2 để phát thử.'
-                          : 'Bài học chưa có link video YouTube. Nhập link video ở Bước 2.'}
-                      </p>
-                    </div>
-                  )}
-                </div>
+                {currentLessonPreview?.description && <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed">
+                  {currentLessonPreview.description}
+                </div>}
+                {currentLessonPreview?.videoFile ? <LocalVideoPreview file={currentLessonPreview.videoFile} />
+                  : activeYoutubeEmbed ? <iframe src={activeYoutubeEmbed} title="Xem trước video bài học" allowFullScreen className="aspect-video w-full rounded-lg border-0" />
+                  : currentLessonPreview?.videoUrl ? <p className="break-all text-xs">{currentLessonPreview.videoUrl}</p> : null}
+                {currentLessonPreview?.documentFiles?.map((file, index) =>
+                  <p key={index} className="break-all text-sm">{file.name}</p>)}
+                {currentLessonPreview?.transcript && <details className="text-sm">
+                  <summary className="cursor-pointer font-medium">Phụ đề video</summary>
+                  <p className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words">{currentLessonPreview.transcript}</p>
+                </details>}
+                {!currentLessonPreview && <p className="text-sm text-muted-foreground">Soạn bài ở bước 2 để xem trước nội dung tại đây.</p>}
 
                 {/* Thông tin bài học đang xem */}
-                {lessons.length > 0 && currentLessonPreview && (
+                {currentLessonPreview && (
                   <div className="space-y-1">
                     <Badge variant="info">
-                      Bài {activeLessonIndex + 1} ({currentLessonPreview.duration} phút)
+                      Bài {previewIndex + 1} · {currentLessonPreview.duration || 0} phút
                     </Badge>
-                    <p className="line-clamp-1 text-xs font-bold text-foreground">{currentLessonPreview.title}</p>
+                    <p className="line-clamp-1 text-xs font-bold text-foreground">{currentLessonPreview.title || 'Bài học đang soạn'}</p>
                     {currentLessonPreview.resourcesUrl && (
                       <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
                         <FileText className="h-3 w-3 text-emerald-500" /> {currentLessonPreview.resourcesUrl}
@@ -2109,13 +2000,18 @@ export default function CreateCoursePage() {
                 )}
               </CardContent>
             </Card>
-
-            {/* Course Card Preview */}
+            </>}
+            {activeStep===3 ? <Card className="space-y-3 p-5">
+              <h2 className="font-semibold">Kiểm tra trước khi lưu</h2>
+              <p className="text-sm">{lessons.length} bài học · {quizzes.length} đề kiểm tra</p>
+              <p className="text-[13px] leading-5 text-muted-foreground">{quizzes.length ? (quizIssue?.message || 'Đã nhập câu hỏi và đáp án. Hãy kiểm tra nội dung trước khi lưu.') : 'Có thể lưu khóa học và bổ sung bài kiểm tra sau.'}</p>
+              <Button type="button" variant="outline" onClick={()=>goToStep(2)}>Xem lại bài giảng</Button>
+            </Card> : activeStep===1 && (
             <Card className="rounded-lg">
               <CardContent className="space-y-4 p-5">
-                <div className="flex items-center justify-between border-b border-border pb-3">
-                  <span className="text-xs font-bold text-foreground">Thẻ khóa học hiển thị</span>
-                  <Badge variant="info">{statusVal === 'published' ? 'Công khai' : 'Bản nháp'}</Badge>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <span className="text-xs font-bold text-foreground">Xem trước khóa học</span>
+                  <Badge variant="info">{statusVal === 'published' ? 'Chờ gửi' : 'Bản nháp'}</Badge>
                 </div>
 
                 <div className="overflow-hidden rounded-lg border border-border bg-card">
@@ -2149,11 +2045,7 @@ export default function CreateCoursePage() {
                     </h4>
                     <div className="flex items-center justify-between border-t border-border pt-2 text-xs">
                       <span className="font-semibold text-foreground">
-                        {isFree
-                          ? 'Miễn phí'
-                          : price && Number(price) > 0
-                          ? `${Number(price).toLocaleString('vi-VN')} đ`
-                          : 'Chưa nhập học phí'}
+                        {isInternal ? 'Theo lớp' : 'Công khai'}
                       </span>
                       <span className="text-xs font-medium text-muted-foreground">
                         {lessons.length} bài học • {quizzes.length} bộ đề
@@ -2163,8 +2055,8 @@ export default function CreateCoursePage() {
                 </div>
               </CardContent>
             </Card>
-
-          </div>
+            )}
+          </aside>
         </div>
       </main>
     </div>

@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.api.v1 import courses
+from app.api.v1.search import quick_search
+from app.models.assignment import Assignment
 from app.core.config import settings
 from app.models.category import LearningCategory
 from app.models.course import Course, CourseStatus
@@ -57,6 +59,21 @@ async def _check_courses():
         db.add_all([Enrollment(course_id=rows[1].id, user_id=student.id),
                     Lesson(course_id=rows[1].id, title="Bài đọc", duration=120)])
         await db.flush()
+        task = Assignment(title="Đồ án " + key, course_id=rows[1].id, instructions="Đọc",
+                          max_attempts=1, max_score=10)
+        hidden = Lesson(title="Bài đọc " + key, course_id=rows[2].id, duration=120)
+        other = User(name="GV", email=f"other-{key}@example.org", hashed_password="unused", role=UserRole.instructor)
+        db.add_all([task, hidden, other])
+        await db.flush()
+
+        async def links(user, query):
+            return {row["href"] for row in (await quick_search(query, user, db))["data"]}
+
+        assert f"/courses/{second}?assignment={task.id}#assignments" in await links(student, "do an " + key)
+        assert not await links(other, key)
+        assert not await links(student, "bai doc " + key)
+        assert f"/courses/{rows[2].id}/learn?lessonId={hidden.id}&preview=true" in await links(teacher, "bai doc " + key)
+        assert not await links(student, "__" + key)
         db.expunge_all()
 
         async def listing(page=1, limit=12, **params):
@@ -70,7 +87,7 @@ async def _check_courses():
             assert [row["id"] for row in quick["data"]] == [first, second]
             assert quick["data"] == await listing(search=query)
         assert len(await listing()) == 2
-        for term in ("%", "-"):
+        for term in ("%", "-", "Du lieu"):
             assert [row["id"] for row in await listing(search=term)] == [second]
         assert await listing(search="_") == []
         assert [row["id"] for row in await listing(target_audience="năm 1 - 2")] == [second]

@@ -6,7 +6,7 @@ và không trả về độ tương đồng giả khi học liệu không có n�
 
 Gồm 2 phần:
   1. Offline (không cần mạng/quota Gemini): dùng LLM giả (stub) để kiểm tra luồng
-     trả lời thật + nguồn trích dẫn thật, và luồng lỗi phải báo lỗi thay vì bịa.
+     câu trả lời và trích dẫn theo dữ liệu thử, và luồng lỗi phải báo lỗi thay vì bịa.
   2. Online (gọi AI Service đang chạy): kiểm tra các bất biến trung thực, kể cả khi
      Gemini hết quota thì câu trả lời phải là lỗi rõ ràng, không phải nội dung giả.
 
@@ -20,6 +20,7 @@ import json
 import os
 import sys
 from typing import List
+from unittest.mock import patch, AsyncMock
 
 import httpx
 import pytest
@@ -61,7 +62,7 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"[PASS] {name}" + (f" — {detail}" if detail else ""))
     else:
         failed += 1
-        print(f"[FAIL] {name}" + (f" — {detail}" if detail else ""))
+        raise AssertionError(name + (f" — {detail}" if detail else ""))
 
 
 def has_fake_marker(text: str) -> bool:
@@ -101,6 +102,19 @@ class _StubModel:
         return _StubResponse(self.text or "")
 
 
+def offline(fn):
+    from functools import wraps
+
+    @wraps(fn)
+    async def isolated():
+        with (patch("pipelines.rag_pipeline.has_valid_google_key", return_value=True),
+              patch("pipelines.rag_pipeline.has_valid_groq_key", return_value=False),
+              patch("pipelines.rag_pipeline.record_usage", new_callable=AsyncMock)):
+            await fn()
+    return isolated
+
+
+@offline
 async def test_offline_success_path() -> None:
     from pipelines.rag_pipeline import RAGPipeline
 
@@ -120,9 +134,9 @@ async def test_offline_success_path() -> None:
     result = await pipeline.ask(question=RELEVANT_QUESTION, lesson_id=RELEVANT_LESSON)
 
     check("ask() trả về đúng nội dung do LLM sinh", result["answer"] == "Câu trả lời thử nghiệm từ LLM.")
-    check("ask() dùng tri thức thật từ pgvector", result["chunks_used"] > 0, f"chunks_used={result['chunks_used']}")
-    check("ask() kèm nguồn trích dẫn thật", len(result["sources"]) > 0, f"{len(result['sources'])} nguồn")
-    check("similarity nguồn là số thật, không phải 0.94/0.95", no_fake_similarity(result["sources"]))
+    check("ask() dùng đúng đoạn trích thử nghiệm", result["chunks_used"] > 0, f"chunks_used={result['chunks_used']}")
+    check("ask() kèm đúng trang trích dẫn", len(result["sources"]) == 1 and result["sources"][0]["page"] == 2, f"{len(result['sources'])} nguồn")
+    check("Giữ nguyên độ tương đồng trong dữ liệu thử", real_similarities(result["sources"]) == [0.81])
     check(
         "prompt gửi LLM có ngữ cảnh trích từ học liệu (HNSW)",
         "hnsw" in stub.last_prompt.lower(),
@@ -141,6 +155,7 @@ async def test_offline_success_path() -> None:
     check("ask_stream() không chứa trích dẫn giả", not has_fake_marker(streamed))
 
 
+@offline
 async def test_offline_gemini_failure() -> None:
     """Gemini lỗi (ví dụ 429 hết quota): phải báo lỗi rõ ràng, tuyệt đối không bịa câu trả lời."""
     from pipelines.rag_pipeline import RAGPipeline
@@ -174,18 +189,14 @@ async def test_offline_gemini_failure() -> None:
 
     # LLM trả nội dung rỗng cũng phải coi là lỗi, không được trả câu trả lời rỗng/bịa
     pipeline.model = _StubModel(text="")
-    import pipelines.rag_pipeline as rag_module
-    original_groq_key_check = rag_module.has_valid_groq_key
-    rag_module.has_valid_groq_key = lambda: False
     try:
         await pipeline.ask(question=RELEVANT_QUESTION, lesson_id=RELEVANT_LESSON)
         check("ask() báo lỗi khi LLM trả nội dung rỗng", False, "không ném lỗi")
     except RuntimeError as e:
         check("ask() báo lỗi khi LLM trả nội dung rỗng", "rỗng" in str(e), str(e)[:80])
-    finally:
-        rag_module.has_valid_groq_key = original_groq_key_check
 
 
+@offline
 async def test_offline_no_knowledge() -> None:
     """Bài học không có chunk nào: phải nói thật là không có tri thức, không gọi LLM."""
     from pipelines.rag_pipeline import RAGPipeline
@@ -200,7 +211,7 @@ async def test_offline_no_knowledge() -> None:
     result = await pipeline.ask(question=NO_KNOWLEDGE_QUESTION, lesson_id=NO_KNOWLEDGE_LESSON)
     check("không dùng tri thức nào khi học liệu rỗng", result["chunks_used"] == 0)
     check("không bịa nguồn trích dẫn khi học liệu rỗng", result["sources"] == [])
-    check("thông báo minh bạch khi học liệu rỗng", "Không tìm thấy nội dung liên quan" in result["answer"])
+    check("thông báo minh bạch khi học liệu rỗng", "chưa có nội dung trả lời câu hỏi này" in result["answer"])
     check("không gọi LLM khi không có tri thức", stub.last_prompt == "")
 
     events = [event async for event in pipeline.ask_stream(question=NO_KNOWLEDGE_QUESTION, lesson_id=NO_KNOWLEDGE_LESSON)]
@@ -209,7 +220,7 @@ async def test_offline_no_knowledge() -> None:
         for e in events
         if e.startswith("data: ") and '"type": "chunk"' in e
     )
-    check("stream báo minh bạch khi học liệu rỗng", "Không tìm thấy nội dung liên quan" in streamed)
+    check("stream báo minh bạch khi học liệu rỗng", "chưa có nội dung trả lời câu hỏi này" in streamed)
     check("stream không bịa nguồn khi học liệu rỗng", any('"type": "sources", "data": []' in e for e in events))
 
 
@@ -252,7 +263,7 @@ async def test_online_ask_no_knowledge(client: httpx.AsyncClient) -> None:
     check("không bịa nguồn trích dẫn", body.get("sources") == [], f"sources={body.get('sources')}")
     check(
         "thông báo minh bạch là không tìm thấy nội dung liên quan",
-        "Không tìm thấy nội dung liên quan trong học liệu" in (body.get("answer") or ""),
+        "chưa có nội dung trả lời câu hỏi này" in (body.get("answer") or ""),
         (body.get("answer") or "")[:80],
     )
     check("không còn nội dung ngụy tạo", not has_fake_marker(body.get("answer", "")))
@@ -315,7 +326,7 @@ async def test_online_stream_no_knowledge(client: httpx.AsyncClient) -> None:
     text = sse_text(events)
     check(
         "stream trả thông báo minh bạch thay vì nội dung ngụy tạo",
-        "Không tìm thấy nội dung liên quan trong học liệu" in text,
+        "chưa có nội dung trả lời câu hỏi này" in text,
         text[:80],
     )
     check("stream không chứa trích dẫn giả", not has_fake_marker(text))

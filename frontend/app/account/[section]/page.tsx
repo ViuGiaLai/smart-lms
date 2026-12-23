@@ -2,8 +2,8 @@
 
 import Link from 'next/link'
 import { notFound, useParams, useRouter } from 'next/navigation'
-import { useCallback, useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { Profile } from '@/components/account/Profile'
@@ -57,47 +57,63 @@ function Security() {
 interface Notice { id: number; title: string; href: string; read: boolean; createdAt: string }
 
 function Inbox() {
-  const [items, setItems] = useState<Notice[]>([])
-  const [next, setNext] = useState<number | null>(null)
-  const [busy, setBusy] = useState(true)
+  const { user } = useAuth()
+  const [unread, setUnread] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const query = useQueryClient()
+  const cache = useQueryClient()
   const router = useRouter()
-  const run = useCallback(async (action: () => Promise<void>) => {
+  const inbox = useInfiniteQuery({
+    queryKey: ['notifications', user?.id, 'inbox', unread],
+    enabled: !!user, staleTime: 0, refetchOnWindowFocus: true,
+    initialPageParam: null as number | null,
+    queryFn: async ({pageParam, signal}) => (await api.get<{data: Notice[]; nextBefore: number | null}>(
+      '/api/v1/notifications', {params: {before: pageParam, unread}, signal})).data,
+    getNextPageParam: page => page.nextBefore,
+  })
+  const items = inbox.data?.pages.flatMap(page => page.data) ?? []
+  async function change(item?: Notice, open = false) {
+    if (busy) return
     setBusy(true)
     setError('')
-    try { await action() } catch (error) { setError(message(error)) } finally { setBusy(false) }
-  }, [])
-  const load = useCallback((before?: number) => run(async () => {
-    const { data } = await api.get('/api/v1/notifications', { params: { before } })
-    setItems((existing) => before ? [...existing, ...data.data] : data.data)
-    setNext(data.nextBefore)
-  }), [run])
-  useEffect(() => { void load() }, [load])
+    try {
+      if (!item) await api.post('/api/v1/notifications/read-all')
+      else if (!open || !item.read) await api.patch('/api/v1/notifications/' + item.id + (item.read ? '/unread' : '/read'))
+      const refresh = cache.invalidateQueries({queryKey: ['notifications', user?.id]})
+      if (open && item) router.push(item.href)
+      else await refresh
+    } catch (reason) { setError(message(reason)) } finally { setBusy(false) }
+  }
   return (
     <section className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5">
-      <Button variant="outline" disabled={busy || !items.length} onClick={() => void run(async () => {
-        await api.post('/api/v1/notifications/read-all')
-        setItems((items) => items.map((item) => ({ ...item, read: true })))
-        void query.invalidateQueries({ queryKey: ['notifications'] })
-      })}>Đánh dấu tất cả đã đọc</Button>
-      {error && <ErrorState message={error} actionLabel="Tải lại" onAction={() => void load()} />}
-      {busy && !items.length && <p role="status">Đang tải thông báo…</p>}
-      {!busy && !error && !items.length && <p>Chưa có thông báo.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {[false, true].map(value => <Button key={String(value)} size="sm" aria-pressed={value === unread}
+          variant={value === unread ? 'default' : 'outline'} disabled={busy}
+          onClick={() => {setError('');setUnread(value)}}>{value ? 'Chưa đọc' : 'Tất cả'}</Button>)}
+        <Button size="sm" variant="ghost" className="sm:ml-auto" disabled={busy || !items.length}
+          onClick={() => void change()}>Đánh dấu tất cả đã đọc</Button>
+      </div>
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+      {inbox.isError && <ErrorState message={message(inbox.error)} actionLabel="Tải lại" onAction={() => void inbox.refetch()} />}
+      {inbox.isLoading && <p role="status">Đang tải thông báo…</p>}
+      {inbox.isSuccess && !items.length && <p role="status">{unread ? 'Bạn đã đọc hết thông báo.' : 'Chưa có thông báo.'}</p>}
       <ul className="divide-y divide-border">
-        {items.map((item) => <li key={item.id} className="py-3">
-          <button type="button" disabled={busy} className="text-left font-medium text-primary hover:underline" onClick={() => void run(async () => {
-            if (!item.read) {
-              await api.patch(`/api/v1/notifications/${item.id}/read`)
-              setItems((items) => items.map((entry) => entry.id === item.id ? { ...entry, read: true } : entry))
-              void query.invalidateQueries({ queryKey: ['notifications'] })
-            }
-            router.push(item.href)
-          })}>{item.read ? '' : '• '}{item.title}</button>
-          <p className="text-xs text-muted-foreground"><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('vi-VN')}</time></p>
+        {items.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 py-3">
+          <button type="button" disabled={busy} className="min-w-0 flex-1 basis-56 break-words text-left hover:underline"
+            onClick={() => void change(item, true)}>
+            <span className={item.read ? 'text-foreground' : 'font-semibold text-primary'}>
+              {!item.read && <span aria-label="Chưa đọc">● </span>}{item.title}
+            </span>
+            <time className="mt-1 block text-xs text-muted-foreground" dateTime={item.createdAt}>
+              {new Date(item.createdAt).toLocaleString('vi-VN', {timeZone:'Asia/Ho_Chi_Minh'})}
+            </time>
+          </button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void change(item)}>
+            {item.read ? 'Đánh dấu chưa đọc' : 'Đánh dấu đã đọc'}
+          </Button>
         </li>)}
       </ul>
-      {next !== null && <Button variant="outline" disabled={busy} onClick={() => void load(next)}>Tải thêm</Button>}
+      {inbox.hasNextPage && <Button variant="outline" disabled={busy || inbox.isFetching} onClick={() => void inbox.fetchNextPage()}>Tải thêm</Button>}
     </section>
   )
 }

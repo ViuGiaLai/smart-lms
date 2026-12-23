@@ -1,5 +1,6 @@
 "use client"
 
+import { scrollToFragment } from '@/lib/scrollToFragment'
 import { useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/lib/api'
@@ -7,11 +8,11 @@ import { apiMessage, fieldClass } from '@/components/account/AcademicSelect'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
-const labels = { assignments: 'Bài tập', quizzes: 'Kiểm tra', final: 'Cuối khóa' } as const
+const labels = { assignments: 'Bài tập', quizzes: 'Kiểm tra', midterm: 'Giữa kỳ', final: 'Cuối khóa' } as const
 type Group = keyof typeof labels
 const groups = Object.keys(labels) as Group[]
 type Weights = Record<Group, number>
-type Policy = Weights & { final_quiz_id: number | null }
+type Policy = Weights & { midterm_quiz_id: number | null; final_quiz_id: number | null }
 type Result = {
   total: number | null
   components: Record<Group, {
@@ -25,7 +26,7 @@ type Published = { result: (Result & { weights: Weights }) | null; publishedAt: 
 const grade = (value: number | null) => value === null ? '—' : value.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
 
 function Breakdown({ result }: { result: Result }) {
-  return <div className="grid gap-3 sm:grid-cols-3">{groups.map(group => (
+  return <div className="grid gap-3 sm:grid-cols-2">{groups.filter(group => result.components[group]).map(group => (
     <div key={group} className="rounded-md border border-border p-3">
       <h3 className="font-semibold">{labels[group]} · {grade(result.components[group].score)}</h3>
       <ul className="mt-2 space-y-1 text-sm">
@@ -67,7 +68,7 @@ export function ClassGradebook({ id, teaching, userId }: { id: number; teaching:
   const data = query.data
   const staff = data && 'rows' in data ? data : undefined
   const published = data && 'result' in data ? data : undefined
-  const policy = changes ?? staff?.policy ?? { assignments: 30, quizzes: 30, final: 40, final_quiz_id: null }
+  const policy = changes ?? staff?.policy ?? { assignments: 30, quizzes: 30, midterm: 0, midterm_quiz_id: null, final: 40, final_quiz_id: null }
   const sum = groups.reduce((total, group) => total + policy[group], 0)
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -95,7 +96,7 @@ export function ClassGradebook({ id, teaching, userId }: { id: number; teaching:
     finally { setPending(false) }
   }
 
-  return <section id="gradebook" className="scroll-mt-24 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
+  return <section ref={scrollToFragment} id="gradebook" className="scroll-mt-24 space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
     <h2 className="text-lg font-semibold">Bảng điểm lớp</h2>
     {query.isPending && <p role="status">Đang tải bảng điểm…</p>}
     {query.isError && <div role="alert"><p>{apiMessage(query.error)}</p><Button variant="outline" onClick={() => void query.refetch()}>Tải lại</Button></div>}
@@ -103,7 +104,7 @@ export function ClassGradebook({ id, teaching, userId }: { id: number; teaching:
     {message && <p role="status">{message}</p>}
     {published && (published.result ? <>
       <p className="font-semibold">Điểm tổng kết {grade(published.result.total)}/10</p>
-      <p className="text-sm">{groups.map(group => `${labels[group]} ${published.result?.weights[group]}%`).join(' · ')}</p>
+      <p className="text-sm">{groups.map(group => `${labels[group]} ${published.result?.weights[group] ?? 0}%`).join(' · ')}</p>
       {published.publishedAt && <p className="text-sm text-muted-foreground">Công bố lúc {new Date(published.publishedAt).toLocaleString('vi-VN')}</p>}
       <Breakdown result={published.result} />
       {published.publishedAt && reviews.data && !reviews.data.some(entry => entry.publishedAt === published.publishedAt) &&
@@ -111,19 +112,26 @@ export function ClassGradebook({ id, teaching, userId }: { id: number; teaching:
     </> : <p>Giảng viên chưa công bố điểm tổng kết của bạn.</p>)}
     {staff && <>
       <form onSubmit={save} className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-3">{groups.map(group => <label key={group} className="text-sm">
+        <div className="grid gap-3 sm:grid-cols-4">{groups.map(group => <label key={group} className="text-sm">
           {labels[group]} (%) <input className={fieldClass} type="number" min="0" max="100" required value={policy[group]}
             disabled={pending} onChange={event => setChanges({ ...policy, [group]: Number(event.target.value) })} />
         </label>)}</div>
+        <label className="block text-sm">Đề giữa kỳ
+          <select className={fieldClass} value={policy.midterm_quiz_id ?? ''} disabled={pending}
+            onChange={event => setChanges({ ...policy, midterm_quiz_id: Number(event.target.value) || null })}>
+            <option value="">Không chọn</option>
+            {staff.quizzes.map(quiz => <option disabled={policy.final_quiz_id === quiz.id} value={quiz.id} key={quiz.id}>{quiz.title}</option>)}
+          </select>
+        </label>
         <label className="block text-sm">Đề cuối khóa
           <select className={fieldClass} value={policy.final_quiz_id ?? ''} disabled={pending}
             onChange={event => setChanges({ ...policy, final_quiz_id: Number(event.target.value) || null })}>
             <option value="">Chọn đề kiểm tra</option>
-            {staff.quizzes.map(quiz => <option value={quiz.id} key={quiz.id}>{quiz.title}</option>)}
+            {staff.quizzes.map(quiz => <option disabled={policy.midterm_quiz_id === quiz.id} value={quiz.id} key={quiz.id}>{quiz.title}</option>)}
           </select>
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={pending || sum !== 100 || (policy.final > 0 && !policy.final_quiz_id)}>Lưu trọng số</Button>
+          <Button disabled={pending || sum !== 100 || (policy.midterm > 0 && !policy.midterm_quiz_id) || (policy.final > 0 && !policy.final_quiz_id)}>Lưu trọng số</Button>
           <span className="text-sm">Tổng {sum}%</span>
         </div>
       </form>
@@ -154,8 +162,8 @@ export function ClassGradebook({ id, teaching, userId }: { id: number; teaching:
       </Dialog>
     </>}
     {reviews.isError && <div role="alert">Chưa tải được lịch sử phúc khảo. <Button variant="outline" onClick={() => void reviews.refetch()}>Thử lại</Button></div>}
-    {!!reviews.data?.length && <div className="space-y-3"><h3 className="font-semibold">Phúc khảo</h3>
-      {reviews.data.map(entry => <article key={entry.studentId + entry.publishedAt} className="rounded-md border p-3 text-sm">
+    {!!reviews.data?.length && <div ref={scrollToFragment} id="appeals" className="scroll-mt-24 space-y-3"><h3 className="font-semibold">Phúc khảo</h3>
+      {[...reviews.data].sort((a,b) => Number(!!a.response) - Number(!!b.response)).map(entry => <article key={entry.studentId + entry.publishedAt} className="rounded-md border p-3 text-sm">
         <strong>{entry.name}</strong> · {new Date(entry.publishedAt).toLocaleString('vi-VN')}
         <p className="whitespace-pre-wrap">{entry.reason}</p>
         <p className="whitespace-pre-wrap">{entry.response ?? 'Chờ giảng viên xử lý'}</p>

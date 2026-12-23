@@ -1,5 +1,6 @@
 'use client'
 
+import { FilePicker } from '@/components/ui/file-picker'
 import { ActionFeedback, EditorDialog, Reveal } from '@/components/ui/workspace-action'
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import Link from 'next/link'
@@ -56,7 +57,6 @@ export default function ResourceLibrary() {
     <div className="flex flex-wrap gap-2">
       <Button onClick={() => { setNotice(''); setUpload('new') }}>Tải học liệu</Button>
       <Button asChild variant="outline"><Link href="/instructor/materials">Học liệu trong bài</Link></Button>
-      <Button asChild variant="outline"><Link href="/youtube-import">Nhập YouTube</Link></Button>
     </div>
     {notice && <ActionFeedback message={notice} />}
     {error && <ActionFeedback error message={error} />}
@@ -127,7 +127,7 @@ function UploadAsset({ asset, cancel, saved }: { asset?: Asset; cancel: () => vo
     <form className="space-y-4" onSubmit={submit}>
     {!asset && <label className="block space-y-1 text-sm font-medium">Tên học liệu<input name="title" className={fieldClass} required minLength={2} maxLength={180} /></label>}
     <label className="block space-y-1 text-sm font-medium">Tệp PDF, DOCX hoặc PPTX (tối đa 50 MB)
-      <input name="file" type="file" className={fieldClass} accept={accepted} required /></label>
+      <FilePicker name="file" type="file" className="mt-2" aria-label="Tải học liệu" accept={accepted} required /></label>
     {asset && <p className="text-sm text-muted-foreground">Các bài đã gắn vẫn dùng phiên bản cũ. Gỡ học liệu cũ trong bài và gắn bản mới khi sẵn sàng cập nhật.</p>}
     {error && <ErrorState message={error} />}
     <div className="flex gap-2"><Button disabled={busy}>{busy ? 'Đang tải lên…' : 'Lưu học liệu'}</Button>

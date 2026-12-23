@@ -1,5 +1,6 @@
 'use client';
 
+import { courseDuration } from '@/lib/course-duration'
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -178,13 +179,6 @@ export default function InstructorMaterialsPage() {
         ]}
         title="Thư viện học liệu"
         description="Quản lý tài liệu và video gắn với từng bài học. Theo dõi học liệu đã sẵn sàng cho Gia sư AI."
-        actions={[
-          {
-            label: 'Nhập học liệu YouTube',
-            icon: <Video className="h-4 w-4" />,
-            href: '/youtube-import',
-          },
-        ]}
       />
 
       {/* ── THỐNG KÊ NHANH ── */}
@@ -361,7 +355,7 @@ export default function InstructorMaterialsPage() {
                             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                               <span className="flex items-center gap-1 text-muted-foreground">
                                 <Clock className="h-3 w-3 text-muted-foreground/70" />
-                                {lesson.duration ? `${Math.round(lesson.duration / 60)} phút` : 'Chưa đặt'}
+                                {courseDuration(lesson.duration)}
                               </span>
 
                               {lesson.videoUrl && (

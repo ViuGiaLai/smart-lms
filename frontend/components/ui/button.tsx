@@ -11,9 +11,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground shadow-sm hover:bg-brand-700 hover:text-white',
+        default: 'studio-cta bg-primary text-primary-foreground shadow-sm hover:bg-primary',
         secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        outline: 'border border-border bg-card text-secondary-foreground hover:bg-secondary',
+        outline: 'border border-border bg-card text-secondary-foreground hover:border-primary/40 hover:bg-accent hover:text-accent-foreground',
         ghost: 'text-foreground hover:bg-secondary',
         destructive: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
         success: 'bg-green-700 text-white hover:bg-green-800',
@@ -21,8 +21,8 @@ const buttonVariants = cva(
         link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-10 px-3.5 py-2 md:h-9 md:text-[13px]',
-        sm: 'h-9 px-3 text-[13px] md:h-8',
+        default: 'h-9 px-3.5 py-2 text-[13px]',
+        sm: 'h-8 px-3 text-[13px]',
         lg: 'h-11 px-7 text-sm',
         icon: 'h-9 w-9',
         'icon-sm': 'h-7 w-7',

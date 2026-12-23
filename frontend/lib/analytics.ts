@@ -1,3 +1,4 @@
+import { sessionKey, lmsFetch } from './session-request'
 /**
  * Ghi nhận sự kiện học tập nhẹ, không chặn thao tác của người học.
  *
@@ -31,6 +32,7 @@ export interface LearningEventInput {
 const MAX_QUEUE = 50
 const FLUSH_DELAY_MS = 1200
 
+let owner = ''
 let queue: LearningEventInput[] = []
 let timer: ReturnType<typeof setTimeout> | null = null
 let listening = false
@@ -62,7 +64,7 @@ async function flush(): Promise<void> {
   const batch = queue.slice(0, MAX_QUEUE)
   queue = queue.slice(batch.length)
   const token = getAccessToken()
-  if (!token) return
+  if (!token || owner !== sessionKey()) return
 
   const payload = batch.map((event) => ({
     event_type: event.event_type,
@@ -76,7 +78,7 @@ async function flush(): Promise<void> {
   }))
 
   try {
-    await fetch(`${getApiBaseUrl()}/api/v1/events`, {
+    await lmsFetch(`${getApiBaseUrl()}/api/v1/events`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -111,6 +113,9 @@ function ensureLifecycleListeners(): void {
 
 export function trackLearningEvent(event: LearningEventInput): void {
   if (typeof window === 'undefined') return
+  const key = sessionKey()
+  if (!key) return
+  if (key !== owner) { queue = []; owner = key }
   ensureLifecycleListeners()
   // Không để một vòng lặp lỗi làm phình bộ nhớ.
   if (queue.length >= MAX_QUEUE) {

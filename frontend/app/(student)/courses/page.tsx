@@ -1,10 +1,11 @@
 'use client'
 
+import { courseDuration } from '@/lib/course-duration'
 import { useAuth } from '@/lib/auth-context'
 import { useQuery } from '@tanstack/react-query'
 import { showResults } from '@/components/ui/workspace-action'
 import { useState, useEffect, useMemo } from 'react'
-import Image from 'next/image'
+import CourseCover from '@/components/course/CourseCover';
 import Link from 'next/link'
 import { useCourses } from '@/lib/hooks/useCourse'
 import { coursesApi, categoriesApi, educationLevelsApi } from '@/lib/api'
@@ -21,7 +22,6 @@ const SORT_OPTIONS = [
   { value: 'popularity', label: 'Phổ biến nhất' },
   { value: 'newest', label: 'Mới nhất' },
   { value: 'rating', label: 'Đánh giá cao nhất' },
-  { value: 'price', label: 'Học phí: Thấp đến Cao' },
 ]
 
 const AUDIENCES = [
@@ -47,17 +47,11 @@ const levelBadgeVariant = {
 
 function CourseCard({
   course,
-  enrolled = false,
+  membership,
 }: {
   course: CourseListItem
-  enrolled?: boolean
+  membership?: 'enrolled' | 'pending'
 }) {
-  const formatDuration = (seconds: number) => {
-    const hours = Math.floor(seconds / 3600)
-    const minutes = Math.floor((seconds % 3600) / 60)
-    return hours > 0 ? `${hours}h ${minutes}p` : `${minutes}p`
-  }
-
   const levelLabel =
     course.level === 'beginner'
       ? 'Cơ bản'
@@ -68,11 +62,11 @@ function CourseCard({
       : 'Đa trình độ'
 
   return (
-    <Link href={`/courses/${course.slug || course.id}`} className="group h-full">
+    <Link href={`/courses/${course.slug || course.id}`} className="soft-enter group block h-full min-w-0">
       <Card className="flex h-full flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md border border-border">
-        <div className="relative aspect-video overflow-hidden bg-muted">
-          <Image
-            src={course.thumbnail || 'https://res.cloudinary.com/dqe5syxc0/image/upload/f_auto,q_auto,w_1200/smart-lms/courses/nextjs-ui.jpg'}
+        <div className="relative m-2 mb-0 aspect-video overflow-hidden rounded-lg bg-muted">
+          <CourseCover
+            src={course.thumbnail}
             alt={course.title}
             fill
             unoptimized
@@ -88,10 +82,10 @@ function CourseCard({
               </Badge>
             )}
           </div>
-          {(course.isEnrolled || enrolled) && (
+          {(course.isEnrolled || membership) && (
             <div className="absolute right-3 top-3">
               <Badge variant="default" className="text-xs font-semibold shadow">
-                Đang học
+                {membership === 'pending' ? 'Chờ duyệt' : 'Đã ghi danh'}
               </Badge>
             </div>
           )}
@@ -117,7 +111,7 @@ function CourseCard({
             <div className="mb-3 flex flex-wrap items-center gap-3 border-t border-border pt-2 text-xs text-muted-foreground">
               <span className="flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5 text-muted-foreground/70" />
-                {formatDuration(course.duration || 3600)}
+                {courseDuration(course.duration)}
               </span>
               <span className="flex items-center gap-1">
                 <BookOpen className="h-3.5 w-3.5 text-muted-foreground/70" />
@@ -143,12 +137,12 @@ function CourseCard({
 
             <div className="flex items-center justify-between pt-1">
               <div>
-                <span className="text-base font-bold text-foreground">
-                  {course.price === 0 ? 'Miễn phí' : `${Number(course.price).toLocaleString('vi-VN')} đ`}
+                <span className="text-sm font-semibold text-primary">
+                  Xem khóa học →
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="max-w-[160px] truncate text-xs font-medium text-foreground/70" title={course.instructor?.fullName || 'Giảng viên'}>
+                <span className="max-w-[120px] truncate text-xs font-medium text-foreground/70" title={course.instructor?.fullName || 'Giảng viên'}>
                   {course.instructor?.fullName || 'Giảng viên'}
                 </span>
               </div>
@@ -222,14 +216,24 @@ export default function CoursesPage() {
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
   }, [filtersReady, search, selectedCategory, selectedLevelId, selectedAudience, filters.page, filters.sortBy])
 
-  const { data, isLoading, error, refetch } = useCourses({
+  const { data, isLoading: catalogLoading, isPlaceholderData, error, refetch } = useCourses({
     ...filters,
     search: search || undefined,
     category_id: selectedCategory !== 'All' ? selectedCategory : undefined,
     education_level_id: selectedLevelId !== 'All' ? selectedLevelId : undefined,
     target_audience: selectedAudience !== 'All' ? selectedAudience : undefined,
-  })
+  }, filtersReady)
 
+  const [composing, setComposing] = useState(false)
+  useEffect(() => {
+    if (!filtersReady || composing || term.trim() === search) return
+    const timer = window.setTimeout(() => {
+      setSearch(term.trim())
+      setFilters(prev => ({ ...prev, page: 1 }))
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [term, search, filtersReady, composing])
+  const isLoading = !filtersReady || catalogLoading
   const courses: CourseListItem[] = data?.data ?? []
   const total: number = data?.total ?? courses.length
 
@@ -240,14 +244,13 @@ export default function CoursesPage() {
   }
 
   const { user: currentUser } = useAuth()
+  const pageIds = courses.map(item => String(item.id))
   const enrolled = useQuery({
-    queryKey: ['discovery', 'enrolled', currentUser?.id],
-    enabled: currentUser?.role === 'student',
-    staleTime: 0,
-    queryFn: async () => (await coursesApi.getEnrolled()).data.data,
+    queryKey: ['discovery', 'enrolled', currentUser?.id, pageIds],
+    enabled: currentUser?.role === 'student' && pageIds.length > 0,
+    staleTime: 0, refetchOnWindowFocus: true,
+    queryFn: async ({signal}) => (await coursesApi.membership(pageIds, signal)).data.data,
   })
-  const enrolledIds = new Set((enrolled.data ?? []).map((item: { courseId?: string | number; course?: { id: string | number } }) =>
-    String(item.courseId ?? item.course?.id ?? '')))
   const hasFilters = (filters.page ?? 1) > 1 || search || selectedCategory !== 'All' || selectedLevelId !== 'All' || selectedAudience !== 'All' || filters.sortBy !== 'popularity'
   function resetFilters() {
     setSearch(''); setTerm(''); setSelectedCategory('All'); setSelectedLevelId('All'); setSelectedAudience('All')
@@ -260,35 +263,37 @@ export default function CoursesPage() {
   return (
     <div className="pb-28 md:pb-12 font-sans">
       {/* Header */}
-      <div className="hero-surface border-b border-border">
-        <div className="mx-auto max-w-7xl px-4 py-5">
+      <div className="hero-surface relative isolate overflow-hidden border-b border-border">
+        <div className="relative mx-auto max-w-7xl px-4 py-7 sm:px-6">
+          <div aria-hidden className="absolute inset-y-2 right-6 -z-10 hidden w-[23%] bg-[url(/book-orbit.svg)] bg-contain bg-center bg-no-repeat xl:block"/>
           <div className="flex items-center gap-2 mb-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
               <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-300" /> Danh mục đào tạo
             </span>
           </div>
-          <h1 className="mb-2 text-2xl font-bold text-foreground tracking-tight">Khám phá khóa học</h1>
+          <h1 className="mb-2 text-2xl font-bold text-foreground tracking-tight sm:text-3xl">Khám phá khóa học</h1>
           <p className="text-sm text-muted-foreground max-w-2xl leading-relaxed">
             Tìm theo tên, giảng viên hoặc chọn lĩnh vực phù hợp với mục tiêu học tập của bạn.
           </p>
 
           {/* Search Bar */}
-          <form onSubmit={handleSearch} className="mt-6 flex max-w-3xl gap-3">
+          <form onSubmit={handleSearch} className="mt-5 flex max-w-3xl gap-2">
             <div className="relative min-w-0 flex-1">
-              <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute left-4 top-1/2 hidden sm:block h-5 w-5 -translate-y-1/2 text-muted-foreground" />
               <Input
-                type="search" aria-label="Tìm khóa học"
+                type="search" aria-label="Tìm khóa học" maxLength={150}
+                onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
                 value={term}
                 onChange={e => {
                   setTerm(e.target.value)
                   if (!e.target.value) { setSearch(''); setFilters(prev => ({ ...prev, page: 1 })) }
                 }}
-                placeholder="Tìm khóa học, môn học (Toán, Tiếng Anh, Python, Kỹ năng...), hoặc giảng viên..."
-                className="h-11 pl-11 text-sm bg-card"
+                placeholder="Tên khóa học hoặc giảng viên"
+                className="h-11 sm:pl-11 text-sm bg-card"
               />
             </div>
-            <Button type="submit" size="default" className="text-sm font-semibold h-11 px-6">
-              Tìm kiếm
+            <Button type="submit" size="default" aria-label="Tìm kiếm" className="text-sm font-semibold h-11 px-4 sm:px-6">
+              <span className="hidden sm:inline">Tìm kiếm</span><Search className="sm:hidden"/>
             </Button>
           </form>
 
@@ -299,20 +304,19 @@ export default function CoursesPage() {
       <div className="mx-auto grid max-w-[1440px] items-start gap-5 px-4 py-6 sm:px-6 grid-cols-1">
         <section tabIndex={-1} id="search-results" aria-label="Kết quả tìm kiếm" className="min-w-0">
         {/* Sub-Filters: Cấp học, Đối tượng, Sắp xếp */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 bg-card p-3.5 rounded-xl border border-border shadow-2xs">
-          <div className="grid w-full min-w-0 gap-3 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-            <select aria-label="Lĩnh vực" className="h-9 w-full min-w-0 truncate border border-input px-2 sm:w-52"
+        <div className="studio-panel mb-4 grid grid-cols-2 items-end gap-2 rounded-xl border bg-card p-3 sm:grid-cols-2 lg:grid-cols-4 sm:gap-3">
+          <div className="contents">
+            <label className="grid min-w-0 gap-1.5 text-xs font-medium text-muted-foreground">Lĩnh vực
+            <select aria-label="Lĩnh vực" className="h-10 w-full min-w-0 truncate rounded-lg border border-input bg-background px-2 text-sm text-foreground"
               value={selectedCategory} onChange={event => {
                 setSelectedCategory(event.target.value === 'All' ? 'All' : Number(event.target.value))
                 setFilters(p => ({ ...p, page: 1 }))
               }}>
               <option value="All">Tất cả lĩnh vực</option>
               {categories.map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
-            </select>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-xs font-semibold text-secondary-foreground flex items-center gap-1">
-                <GraduationCap className="w-3.5 h-3.5 text-muted-foreground" /> Cấp học:
-              </span>
+            </select></label>
+            <div className="grid min-w-0 gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Cấp học</span>
               <select
                 aria-label="Cấp học" value={selectedLevelId}
                 onChange={(e) => {
@@ -320,7 +324,7 @@ export default function CoursesPage() {
                   setSelectedLevelId(val);
                   setFilters(p => ({ ...p, page: 1 }));
                 }}
-                className="h-9 min-w-0 max-w-full truncate cursor-pointer sm:max-w-[13rem] rounded-lg border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
+                className="h-10 w-full min-w-0 truncate cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
               >
                 <option value="All">Tất cả cấp học</option>
                 {educationLevels.map((lvl) => (
@@ -332,17 +336,15 @@ export default function CoursesPage() {
             </div>
 
             {/* Đối tượng / Target Audience */}
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-xs font-semibold text-secondary-foreground flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-muted-foreground" /> Đối tượng:
-              </span>
+            <div className="grid min-w-0 gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Đối tượng</span>
               <select
                 aria-label="Đối tượng" value={selectedAudience}
                 onChange={(e) => {
                   setSelectedAudience(e.target.value);
                   setFilters(p => ({ ...p, page: 1 }));
                 }}
-                className="h-9 min-w-0 max-w-full truncate cursor-pointer sm:max-w-[13rem] rounded-lg border border-input bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
+                className="h-10 w-full min-w-0 truncate cursor-pointer rounded-lg border border-input bg-background px-2.5 py-1 text-sm text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
               >
                 {AUDIENCES.map((aud) => (
                   <option key={aud.value} value={aud.value}>
@@ -354,8 +356,8 @@ export default function CoursesPage() {
           </div>
 
           {/* Sắp xếp */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Sắp xếp:</span>
+          <div className="grid min-w-0 gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Sắp xếp</span>
             <div className="relative">
               <select
                 aria-label="Sắp xếp" value={filters.sortBy}
@@ -366,7 +368,7 @@ export default function CoursesPage() {
                     page: 1,
                   }))
                 }
-                className="h-9 min-w-0 max-w-full truncate cursor-pointer sm:max-w-[13rem] appearance-none rounded-lg border border-input bg-background px-3 py-1 pr-7 text-xs font-medium text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
+                className="h-10 w-full min-w-0 truncate cursor-pointer appearance-none rounded-lg border border-input bg-background px-3 py-1 pr-7 text-xs font-medium text-foreground shadow-2xs outline-none focus:ring-1 focus:ring-brand-500"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -388,6 +390,9 @@ export default function CoursesPage() {
             if (enrolled.isError) void enrolled.refetch()
           }}>Thử lại</Button>
         </p>}
+        <div aria-live="polite" role="status" className="relative">
+          {isPlaceholderData && <div className="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden rounded-full bg-primary/15"><div className="progress-sweep"/><span className="sr-only">Đang cập nhật khóa học</span></div>}
+        </div>
         {error ? (
           <ErrorState
             actionLabel="Thử lại" onAction={() => void refetch()} message="Không thể nạp dữ liệu khóa học. Vui lòng thử lại sau."
@@ -413,16 +418,16 @@ export default function CoursesPage() {
             className="py-16"
           />
         ) : (
-          <>
+          <div aria-busy={isPlaceholderData} className="transition-opacity aria-busy:opacity-60">
             <div className="mb-4 flex items-center justify-between text-xs font-medium text-muted-foreground">
-              <span>Đang hiển thị {courses.length} khóa học ({total} kết quả)</span>
+              <span role="status">{isPlaceholderData ? 'Đang cập nhật…' : 'Hiển thị '+courses.length+' khóa học trong '+total+' kết quả'}</span>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {courses.map((course) => (
                 <CourseCard
                   key={course.id}
                   course={course}
-                  enrolled={enrolledIds.has(String(course.id))}
+                  membership={enrolled.data?.[String(course.id)]}
                 />
               ))}
             </div>
@@ -436,7 +441,7 @@ export default function CoursesPage() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={currentPage <= 1}
+                  disabled={isPlaceholderData || currentPage <= 1}
                   onClick={() => { showResults('search-results'); setFilters((prev) => ({ ...prev, page: currentPage - 1 })) }}
                 >
                   Trang trước
@@ -448,14 +453,14 @@ export default function CoursesPage() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={currentPage >= totalPages}
+                  disabled={isPlaceholderData || currentPage >= totalPages}
                   onClick={() => { showResults('search-results'); setFilters((prev) => ({ ...prev, page: currentPage + 1 })) }}
                 >
                   Trang sau
                 </Button>
               </nav>
             )}
-          </>
+          </div>
         )}
         </section>
       </div>

@@ -17,7 +17,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
       <Navbar />
 
-      <main className="flex-1">{children}</main>
+      <main className="public-view flex-1">{children}</main>
 
       <footer className="border-t border-border bg-card py-6">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-6">

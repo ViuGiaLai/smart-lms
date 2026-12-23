@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   'account.status': 'Đổi trạng thái tài khoản',
   'account.role': 'Đổi vai trò',
   'account.password': 'Đổi mật khẩu',
+  'course.discovery': 'Tạo khóa học từ đề cương',
   'course.price': 'Đổi học phí',
   'course.status': 'Đổi trạng thái khóa học',
   'course.enroll': 'Ghi danh nội bộ',

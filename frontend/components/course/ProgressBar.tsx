@@ -33,7 +33,7 @@ export function ProgressBar({
           <span>{safeProgress}%</span>
         </div>
       )}
-      <div className={`w-full ${heightClass} bg-muted rounded-full overflow-hidden border border-border/60`}>
+      <div role="progressbar" aria-label={label || 'Tiến độ'} aria-valuenow={safeProgress} aria-valuemin={0} aria-valuemax={100} className={`w-full ${heightClass} bg-muted rounded-full overflow-hidden border border-border/60`}>
         <div
           className="h-full rounded-full bg-brand-600 transition-all duration-300 ease-out"
           style={{ width: `${safeProgress}%` }}

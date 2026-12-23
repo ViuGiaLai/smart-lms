@@ -67,11 +67,12 @@ def test_bank_versions_and_schedule():
         assert any(row["id"] == question_id for row in client.get(bank, headers=other).json()["data"])
         assert [item["version"] for item in client.get(f"{bank}/{question_id}/versions", headers=teacher).json()["data"]] == [2, 1]
         quiz_path = f"/api/v1/quizzes/{quiz['id']}"
-        view = client.get(quiz_path, headers=student).json()
-        assert view["questions"][0]["question_text"] == "Phiên bản 1"
-        assert "correct_answer" not in view["questions"][0]
+        assert client.get(quiz_path, headers=student).json()["questions"] == []
         attempt = client.post(f"{quiz_path}/attempt", headers=student)
         assert attempt.status_code == 200, attempt.text
+        view = attempt.json()
+        assert view["questions"][0]["question_text"] == "Phiên bản 1"
+        assert "correct_answer" not in view["questions"][0]
         submission = client.post(f"{quiz_path}/submit", headers=student, json={
             "attempt_token": attempt.json()["attempt_token"], "answers": {str(view["questions"][0]["id"]): "A"}})
         assert submission.status_code == 200, submission.text

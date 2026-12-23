@@ -23,9 +23,9 @@ export function AuthModal() {
       for (const field of ['auth', 'next', 'redirect', 'passwordChanged']) params.delete(field)
       router.replace(params.size ? `${path}?${params}` : path, { scroll: false })
     }}>
-      <DialogContent className="max-w-[440px] gap-4 rounded-2xl p-6 sm:p-7">
-        <div className="h-11 w-11 bg-[url(/smarttutor-mark.svg)] bg-cover" aria-hidden />
-        <DialogTitle className="text-2xl font-bold">{registering ? 'Đăng ký học viên' : 'Đăng nhập'}</DialogTitle>
+      <DialogContent className="studio-auth max-w-[440px] gap-4 rounded-2xl p-6 sm:p-7">
+        <div className="mx-auto h-12 w-12 bg-[url(/smarttutor-mark.svg)] bg-cover" aria-hidden />
+        <DialogTitle className="text-center text-2xl font-bold">{registering ? 'Đăng ký học viên' : 'Đăng nhập'}</DialogTitle>
         <DialogDescription className="sr-only">
           {registering ? 'Tạo tài khoản học viên SmartTutor LMS.' : 'Đăng nhập vào SmartTutor LMS.'}
         </DialogDescription>

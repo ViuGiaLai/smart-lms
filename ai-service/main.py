@@ -4,17 +4,18 @@ FastAPI application chạy tại port 8001
 Cung cấp các API cho: RAG Chatbot, Quiz Generation, Essay Grading, Summarization
 """
 
+import asyncio
 import secrets
 import sys
 import uvicorn
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from core.config import settings
 from core.database import init_db, close_db
-from routers import rag, quiz, grader, summarizer, documents, discovery
+from routers import personal, rag, quiz, grader, summarizer, documents
 import structlog
 
 # Console Windows mặc định dùng cp1252, làm structlog ném UnicodeEncodeError khi log
@@ -30,17 +31,32 @@ for _stream in (sys.stdout, sys.stderr):
 logger = structlog.get_logger(__name__)
 
 
+async def recover_index(app: FastAPI):
+    """Retry transient startup failures without blocking other tutor requests."""
+    delay = 30
+    while not app.state.vector_ready:
+        await asyncio.sleep(delay)
+        app.state.vector_ready = await init_db()
+        delay = min(delay * 2, 600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle events: khởi động và dọn dẹp tài nguyên."""
     # Startup
     logger.info("Starting SmartTutor LMS AI Service...", version=settings.APP_VERSION)
-    await init_db()
-    logger.info("Database connected successfully")
-    yield
-    # Shutdown
-    logger.info("Shutting down AI Service...")
-    await close_db()
+    app.state.vector_ready = await init_db()
+    logger.info("Vector store startup check", ready=app.state.vector_ready)
+    recovery = asyncio.create_task(recover_index(app)) if not app.state.vector_ready else None
+    try:
+        yield
+    finally:
+        if recovery:
+            recovery.cancel()
+            with suppress(asyncio.CancelledError):
+                await recovery
+        logger.info("Shutting down AI Service...")
+        await close_db()
 
 
 # Khởi tạo FastAPI app
@@ -87,12 +103,13 @@ app.add_middleware(
 
 
 # ===== Routers =====
+app.include_router(personal.router, prefix="/api/v1/personal", tags=["Personal study"])
 app.include_router(rag.router, prefix="/api/v1/rag", tags=["RAG Chatbot"])
 app.include_router(quiz.router, prefix="/api/v1/quiz", tags=["Quiz Generator"])
 app.include_router(grader.router, prefix="/api/v1/grader", tags=["Essay Grader"])
 app.include_router(summarizer.router, prefix="/api/v1/summarizer", tags=["Summarizer"])
 app.include_router(documents.router, prefix="/api/v1/documents", tags=["Documents"])
-app.include_router(discovery.router, prefix="/api/v1", tags=["AI Discovery"])
+
 
 
 # ===== Health Check =====
@@ -101,7 +118,8 @@ async def health_check():
     """Kiểm tra trạng thái hoạt động của service."""
     return JSONResponse(
         content={
-            "status": "healthy",
+            "status": "healthy" if getattr(app.state, "vector_ready", False) else "degraded",
+            "vector_ready": getattr(app.state, "vector_ready", False),
             "service": settings.APP_NAME,
             "version": settings.APP_VERSION,
             "ai_provider": settings.AI_PROVIDER,

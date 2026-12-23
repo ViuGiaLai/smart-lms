@@ -27,6 +27,12 @@ def selected_answer_for_question(
     return None
 
 
+def normalized_answer(kind: str, value: str) -> str:
+    if kind == "multiple":
+        return ",".join(sorted(set(value.upper().split(","))))
+    return " ".join(value.upper().split())
+
+
 def grade_quiz(
     questions: Iterable[Any],
     answers: dict[Any, Any] | None,
@@ -43,7 +49,8 @@ def grade_quiz(
     for idx, question in enumerate(question_list):
         expected = str(getattr(question, "correct_answer", "") or "").strip().upper()
         selected = normalized.get(str(question.id)) if strict_question_ids else selected_answer_for_question(question, normalized, idx)
-        is_correct = bool(selected) and selected == expected
+        kind = getattr(question, "kind", "single")
+        is_correct = bool(selected) and kind != "essay" and normalized_answer(kind, selected) == normalized_answer(kind, expected)
         if is_correct:
             correct += 1
         results.append(
@@ -73,6 +80,7 @@ def serialize_question(question: Any, include_answers: bool) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "id": getattr(question, "id", None),
         "question_text": getattr(question, "question_text", ""),
+        "kind": getattr(question, "kind", "single"),
         "options": getattr(question, "options", []) or [],
         "order_index": getattr(question, "order_index", 0),
     }

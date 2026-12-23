@@ -1,7 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint, func, select
+from sqlalchemy.orm import Mapped, aliased, mapped_column
 
 from app.core.database import Base
 
@@ -15,6 +15,7 @@ class Assignment(Base):
     title: Mapped[str] = mapped_column(String(180))
     instructions: Mapped[str] = mapped_column(Text)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    late_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     max_attempts: Mapped[int]
     max_score: Mapped[int]
     rubric: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
@@ -37,3 +38,12 @@ class AssignmentSubmission(Base):
     graded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     draft_grade: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     rubric_scores: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+
+
+def latest_submission_id():
+    """Correlated with a submission, including when a page only contains older attempts."""
+    candidate = aliased(AssignmentSubmission)
+    return (select(candidate.id).where(
+        candidate.assignment_id == AssignmentSubmission.assignment_id,
+        candidate.student_id == AssignmentSubmission.student_id,
+    ).order_by(candidate.attempt.desc()).limit(1).correlate(AssignmentSubmission).scalar_subquery())

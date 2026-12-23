@@ -1,8 +1,11 @@
 'use client';
 
+import { elapsedTime } from '@/lib/course-duration';
+import { studyAction } from '@/lib/study-action'
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { ReviewLessonLink } from '@/components/course/ReviewLessonLink';
 import ProgressBar from '@/components/course/ProgressBar';
 import {
   ArrowLeft,
@@ -77,8 +80,8 @@ export default function StudentProgressPage() {
   }, [authLoading, isAuthorized]);
 
   const totalCourses = stats?.totalEnrolled ?? enrollments.length;
-  const totalCompleted = stats?.totalCompleted ?? enrollments.filter((e) => (e.progress || 0) >= 100).length;
-  const totalWatchHours = stats ? (stats.studySeconds / 3600).toFixed(1) : '0';
+  const totalCompleted = stats?.totalCompleted ?? enrollments.filter((e) => e.learningStatus === 'completed').length;
+  const studyTime = elapsedTime(stats?.studySeconds ?? 0, false);
   const currentStreak = stats?.currentStreak ?? 0;
   const averageProgress =
     enrollments.length > 0
@@ -143,12 +146,12 @@ export default function StudentProgressPage() {
 
       {!loading && !error && (
         <>
-          <div className="grid items-start gap-5 xl:grid-cols-[255px_minmax(0,1fr)]">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1 xl:sticky xl:top-20">
+          <div className="grid items-start gap-5 min-[1160px]:grid-cols-[220px_minmax(0,1fr)]">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 min-[1160px]:grid-cols-1 min-[1160px]:sticky min-[1160px]:top-20">
             <StatCard icon={BookOpen} label="Khóa đã ghi danh" value={`${totalCourses} khóa`} accent="primary" />
             <StatCard icon={CheckCircle2} label="Khóa hoàn thành" value={`${totalCompleted} khóa`} accent="emerald" />
             <StatCard icon={Flame} label="Chuỗi ngày học" value={`${currentStreak} ngày`} accent="amber" />
-            <StatCard icon={Clock} label="Thời gian học đã ghi nhận" value={`${totalWatchHours}h`} accent="violet" />
+            <StatCard icon={Clock} label="Thời gian học" value={studyTime} accent="violet" />
           </div>
 
           <Card className="rounded-lg">
@@ -164,7 +167,7 @@ export default function StudentProgressPage() {
                   </Badge>
                   <Badge variant="outline" className="text-xs font-medium">
                     <Target className="h-3 w-3" />
-                    Trung bình {averageProgress}%
+                    Bài bắt buộc · {averageProgress}%
                   </Badge>
                 </div>
               </div>
@@ -183,7 +186,7 @@ export default function StudentProgressPage() {
                 <div className="space-y-5">
                   {enrollments.map((item) => {
                     const progress = item.progress || 0;
-                    const isCompleted = progress >= 100;
+                    const next = studyAction(item);
                     const remaining = Math.max(
                       0,
                       (item.totalLessons || 0) - (item.completedLessons || 0),
@@ -199,48 +202,21 @@ export default function StudentProgressPage() {
                               {item.course?.title || `Khóa học #${item.courseId}`}
                             </h3>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {isCompleted
-                                ? 'Đã hoàn thành toàn bộ bài học của khóa.'
-                                : remaining > 0
-                                  ? `Còn ${remaining} bài học để hoàn thành khóa.`
-                                  : 'Bắt đầu bài học đầu tiên của khóa.'}
+                              {next.hint || (remaining > 0 ? `Còn ${remaining} bài bắt buộc.` : 'Chưa có bài bắt buộc.')}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge variant="secondary" className="text-xs font-semibold">
-                              {item.completedLessons ?? 0}/{item.totalLessons ?? 0} bài học
+                              {item.completedLessons ?? 0}/{item.totalLessons ?? 0} bài bắt buộc
                             </Badge>
-                            <Button
-                              asChild
-                              variant="outline"
-                              size="sm"
-                              className="h-7 gap-1 rounded-lg px-2.5 text-xs text-primary"
-                            >
-                              <Link href={`/courses/${item.courseId}/learn`}>
-                                <Play className="h-3 w-3" />
-                                Vào học
-                              </Link>
+                            <Button asChild size="sm">
+                              <Link href={next.href}><Play className="h-3.5 w-3.5" />{next.label}</Link>
                             </Button>
-                            <Button
-                              asChild
-                              variant="outline"
-                              size="sm"
-                              className="h-7 gap-1 rounded-lg border-ai-200 dark:border-ai-800 bg-ai-50 dark:bg-ai-950/60 px-2.5 text-xs text-ai-700 dark:text-ai-300 hover:bg-ai-100 dark:hover:bg-ai-950/60"
-                              title="Làm đề thi trắc nghiệm ôn tập"
-                            >
-                              <Link href={`/courses/${item.courseId}/learn?tab=quiz`}>
-                                <Award className="h-3 w-3 text-ai-600 dark:text-ai-300" />
-                                Thi trắc nghiệm
-                              </Link>
-                            </Button>
-                            {isCompleted && (
-                              <Button asChild size="sm" className="h-7 gap-1 rounded-lg px-2.5 text-xs">
-                                <Link href={`/certificates/${item.courseId}`}>
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  Chứng chỉ
-                                </Link>
-                              </Button>
-                            )}
+                            {item.outcome && <Button asChild variant="outline" size="sm">
+                              {next.href.startsWith('/certificates/') ?
+                                <Link href={`/courses/${item.courseId}/learn`}>Ôn lại</Link> :
+                                <Link href={`/certificates/${item.courseId}`}>Điều kiện hoàn thành</Link>}
+                            </Button>}
                           </div>
                         </div>
 
@@ -304,6 +280,7 @@ export default function StudentProgressPage() {
                         <div className="space-y-2 pt-1">
                           {c.topics.map((t: TopicMasteryItem, idx: number) => (
                             <div key={idx} className="space-y-1">
+                              {t.lessonId && t.masteryScore < 75 && <ReviewLessonLink courseId={c.courseId} lessonId={t.lessonId} />}
                               <div className="flex justify-between text-xs">
                                 <span className="font-medium text-secondary-foreground">{t.topicName} · {t.attemptsCount} lượt đánh giá{t.lastAssessedAt && ' · ' + new Date(t.lastAssessedAt).toLocaleDateString('vi-VN')}</span>
                                 <span

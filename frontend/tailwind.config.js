@@ -21,8 +21,8 @@ module.exports = {
         sans: ['Be Vietnam Pro', 'system-ui', 'sans-serif'],
       },
       colors: {
-        brand: require('tailwindcss/colors').blue,
-        ai: require('tailwindcss/colors').violet,
+        brand: require('tailwindcss/colors').teal,
+        ai: require('tailwindcss/colors').emerald,
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
@@ -58,7 +58,7 @@ module.exports = {
         },
       },
       borderRadius: {
-        xl: '14px',
+        xl: '16px',
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',

@@ -4,9 +4,11 @@ import json
 from typing import AsyncGenerator, Literal
 
 import httpx
+import anyio
+from app.core.database import AsyncSessionLocal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +21,9 @@ from app.models.lesson import Lesson
 from app.models.learning_event import LearningEvent
 from app.models.user import User
 from app.services.ai_quota import enforce_ai_quota
+from app.services.lesson_excerpt import find_excerpt
+from app.services.video_segments import passage_at
+from app.models.category import LearningCategory
 from app.services.enrollment_service import require_course_access
 
 router = APIRouter(prefix="/ai-tutor")
@@ -32,6 +37,8 @@ class ChatTurn(BaseModel):
 
 
 class TutorRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    video_second: int | None = Field(default=None, ge=0, le=86400)
     question: str = Field(..., min_length=2, max_length=4000)
     course_id: int | None = None
     lesson_id: int | None = None
@@ -62,7 +69,6 @@ def _serialize_message(row: ChatMessage) -> dict:
 async def _stream_from_ai_service(
     payload: dict,
     current_user: User,
-    db: AsyncSession,
     lesson: Lesson,
 ) -> AsyncGenerator[str, None]:
     """Proxy SSE từ AI Service, đồng thời lưu lại hội thoại vào PostgreSQL."""
@@ -100,24 +106,57 @@ async def _stream_from_ai_service(
         elif isinstance(event.get("answer"), str) and event["answer"]:
             answer_parts.append(event["answer"])
 
+    completed = False
     try:
         async with httpx.AsyncClient(timeout=settings.AI_SERVICE_TIMEOUT) as client:
             async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.status_code != 200:
-                    await response.aread()
-                    yield f"data: {json.dumps({'error': 'AI service không thể xử lý yêu cầu.'})}\n\n"
-                    yield f"data: {json.dumps({'done': True})}\n\n"
-                    return
-
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    handle_event(line)
-                    yield f"{line}\n\n"
+                    completed = False
+                else:
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            completed = True
+                            break
+                        try:
+                            event = json.loads(raw)
+                        except ValueError:
+                            continue
+                        if not isinstance(event, dict):
+                            continue
+                        if event.get("error") or event.get("type") == "error":
+                            break
+                        if event.get("done") or event.get("type") == "done":
+                            completed = True
+                            break
+                        handle_event(line)
+                        yield f"{line}\n\n"
     except httpx.RequestError:
-        yield f"data: {json.dumps({'error': 'Không thể kết nối tới AI service.'})}\n\n"
-        yield f"data: {json.dumps({'done': True})}\n\n"
+        completed = False
+
+    if not completed and answer_parts:
+        yield 'data: {"error":"Phản hồi bị gián đoạn. Hãy thử lại."}\n\n'
+        yield 'data: {"done":true}\n\n'
         return
+    if not "".join(answer_parts).strip():
+        excerpt = (payload["lesson_excerpt"] if "lesson_excerpt" in payload else
+                   find_excerpt(payload["question"], lesson.description, lesson.transcript))
+        sources = []
+        if excerpt:
+            sources = [{"filename": lesson.title, "lesson_title": lesson.title, "source_type": "literal_excerpt",
+                        "lesson_id": lesson.id, "course_id": lesson.course_id,
+                        "content": excerpt, "start_seconds": payload.get("video_start"),
+                        "end_seconds": payload.get("video_end")}]
+            text = "Gia sư AI tạm thời gián đoạn. Trích nguyên văn từ bài học\n\n" + excerpt
+            yield "data: " + json.dumps({"type": "sources", "data": sources}) + "\n\n"
+        else:
+            yield 'data: {"error":"Gia sư AI đang gián đoạn và chưa tìm thấy đoạn phù hợp trong bài. Hãy thử lại sau."}\n\n'
+            yield 'data: {"done":true}\n\n'
+            return
+        answer_parts = [text]
+        yield "data: " + json.dumps({"token": text, "fallback": "lesson_excerpt"}) + "\n\n"
 
     answer = "".join(answer_parts).strip()
     if answer:
@@ -131,16 +170,20 @@ async def _stream_from_ai_service(
                 content=answer[:20000],
                 sources=sources or None,
             )
-            db.add(row)
-            await db.commit()
-            await db.refresh(row)
-            saved_id = row.id
+            # The browser may stop the stream just as we persist a completed
+            # reply. Always finish the short transaction and release its locks.
+            with anyio.CancelScope(shield=True):
+                async with AsyncSessionLocal.begin() as writer:
+                    writer.add(row)
+                saved_id = row.id
         except Exception:
-            await db.rollback()
+            import logging
+            logging.getLogger(__name__).warning("Không lưu được câu trả lời AI cho bài %s", lesson.id)
         if saved_id is not None:
             # Cho giao diện biết ID thật trong PostgreSQL để gắn đánh giá
             # hữu ích/không hữu ích vào đúng tin nhắn.
             yield f"data: {json.dumps({'type': 'message_saved', 'id': f'db-{saved_id}'})}\n\n"
+    yield 'data: {"done":true}\n\n'
 
 
 @router.post("/chat")
@@ -178,14 +221,23 @@ async def ai_tutor_chat(
         if payload.chat_history
         else None
     )
+    passage = passage_at(lesson.transcript or lesson.subtitle_srt, payload.video_second)
+    category_name = None
+    if course.category_id:
+        category_name = await db.scalar(
+            select(LearningCategory.name).where(LearningCategory.id == course.category_id)
+        )
     ai_payload = {
+        **({"video_start": passage.start, "video_end": passage.end} if passage else {}),
         "question": payload.question,
         "lesson_id": lesson.id,
-        "context": None,
+        "course_id": lesson.course_id,
+        "lesson_excerpt": passage.text if passage else find_excerpt(payload.question, lesson.description,
+                                       lesson.transcript or lesson.subtitle_srt) or None,
         # Tên bài và trình độ lấy từ DB, không tin dữ liệu client gửi.
         "lesson_title": lesson.title,
         "course_level": course.level,
-        "course_category": course.category,
+        "course_category": category_name or course.category,
         "grade_label": course.grade_label,
         "target_audience": course.target_audience,
         "language": course.language or "vi",
@@ -215,7 +267,7 @@ async def ai_tutor_chat(
     await db.commit()
 
     return StreamingResponse(
-        _stream_from_ai_service(ai_payload, current_user, db, lesson),
+        _stream_from_ai_service(ai_payload, current_user, lesson),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -228,6 +280,7 @@ async def ai_tutor_chat(
 async def get_chat_history(
     lesson_id: int = Query(..., ge=1),
     limit: int = Query(default=60, ge=1, le=MAX_STORED_MESSAGES),
+    before: int | None = Query(None, gt=0),
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -246,10 +299,13 @@ async def get_chat_history(
                 ChatMessage.user_id == current_user.id,
                 ChatMessage.lesson_id == lesson_id,
             )
-            .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
-            .limit(limit)
+            .where(ChatMessage.id < before if before else True)
+            .order_by(ChatMessage.id.desc())
+            .limit(limit + 1)
         )
     ).scalars().all()
+    next_before = rows[limit - 1].id if len(rows) > limit else None
+    rows = rows[:limit]
     messages = [_serialize_message(row) for row in reversed(rows)]
     assistant_ids = [
         row.id for row in rows if row.role == "assistant"
@@ -272,7 +328,7 @@ async def get_chat_history(
                     continue
                 if message_id in feedback_map:
                     item["feedback"] = feedback_map[message_id]
-    return {"success": True, "data": messages}
+    return {"success": True, "data": messages, "nextBefore": next_before}
 
 
 @router.delete("/history")

@@ -50,6 +50,7 @@ class DemoPayout(Base):
     __tablename__ = "demo_payouts"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     instructor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    order_id: Mapped[str | None] = mapped_column(ForeignKey("demo_orders.id"), unique=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     status: Mapped[str] = mapped_column(String(16))
     reason: Mapped[str | None] = mapped_column(Text)

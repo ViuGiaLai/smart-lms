@@ -1,0 +1,33 @@
+<svg viewBox="0 0 540 380" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <radialGradient id="a"><stop stop-color="#51ffc5" stop-opacity=".27"/><stop offset="1" stop-color="#45ffc5" stop-opacity="0"/></radialGradient>
+ <linearGradient id="c" x2=".7" y2="1"><stop stop-color="#f8ffcc"/><stop offset=".45" stop-color="#91ffd3"/><stop offset="1" stop-color="#18c7b5"/></linearGradient>
+ <linearGradient id="b" x1=".1" x2=".8" y2=".7"><stop stop-color="#26665c"/><stop offset=".5" stop-color="#183f39"/><stop offset="1" stop-color="#0b2321"/></linearGradient>
+ <pattern id="dot" width="8" height="8" patternUnits="userSpaceOnUse"><circle cx="3" cy="2" r=".8" fill="#a7f5d2" opacity=".38"/></pattern>
+ <path id="spark" d="M0 -65 Q6 -8 59 0 Q6 8 0 65 Q-6 8 -59 0 Q-6 -8 0 -65Z"/>
+ <g id="leaf" stroke-linejoin="round">
+  <path d="M270 296Q210 227 87 255L131 138Q218 120 270 185Z" fill="#0b2824" stroke="#5ce6b2" stroke-width="3"/>
+  <path d="M270 290Q210 216 93 248L136 136Q218 114 270 185Z" fill="url(#b)" stroke="#a6fadd"/>
+  <path d="M270 283Q195 202 99 241L143 133Q207 113 270 185Z" fill="url(#b)" stroke="#81e5c1"/>
+  <path d="M270 278Q200 191 105 234L149 125Q204 103 270 185Z" fill="url(#b)" stroke="#afffdf"/>
+  <path d="M270 274Q205 172 112 226L156 113Q218 95 270 185Z" fill="url(#b)" stroke="#a9ffda" stroke-width="2"/>
+  <path d="M270 274Q205 172 112 226L156 113Q218 95 270 185Z" fill="url(#dot)"/>
+  <path d="M161 146Q204 139 241 183M153 168Q200 153 238 199M145 190Q194 170 227 205" stroke="#8bffcc" stroke-width="2" opacity=".6"/>
+ </g>
+</defs>
+<ellipse cx="270" cy="196" rx="262" ry="190" fill="url(#a)"/>
+<g stroke="#85efcd" opacity=".32">
+ <ellipse cx="270" cy="208" rx="244" ry="96" transform="rotate(-16 270 208)" stroke-dasharray="4 7"/>
+ <ellipse cx="270" cy="204" rx="230" ry="97" transform="rotate(15 270 204)"/>
+ <ellipse cx="270" cy="216" rx="213" ry="100" transform="rotate(-8 270 216)"/>
+ <ellipse cx="270" cy="315" rx="104" ry="16" stroke-dasharray="2 6"/>
+</g>
+<ellipse cx="270" cy="315" rx="102" ry="20" fill="url(#a)"/>
+<g transform="rotate(-7 270 210)"><use href="#leaf"/><use href="#leaf" transform="translate(540) scale(-1 1)"/>
+<path d="M270 279V161" stroke="#c5ffe7" stroke-width="2"/><path d="M252 231L270 251L284 236V299L268 287L252 298Z" fill="#faaf81" stroke="#ffd8ad"/>
+</g>
+<circle cx="267" cy="110" r="120" fill="url(#a)"/>
+<g fill="url(#c)"><use href="#spark" transform="translate(262 95)"/><use href="#spark" transform="translate(317 47) scale(.28)"/><use href="#spark" transform="translate(201 69) scale(.21)"/><use href="#spark" transform="translate(469 222) scale(.24)"/><use href="#spark" transform="translate(103 301) scale(.19)"/></g>
+<g fill="#ffd3a1"><circle cx="76" cy="146" r="4"/><circle cx="460" cy="113" r="5"/><circle cx="399" cy="310" r="3"/></g>
+<g fill="#afffdd"><circle cx="54" cy="234" r="3"/><circle cx="145" cy="86" r="2"/><circle cx="380" cy="70" r="3"/><circle cx="480" cy="268" r="2"/></g>
+</svg>

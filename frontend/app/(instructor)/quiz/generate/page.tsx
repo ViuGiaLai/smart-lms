@@ -1,16 +1,17 @@
 'use client';
 
-import { showNotice } from '@/components/ui/action-dialog'
+import { quizSourceText, readQuizPreview } from '@/lib/quiz-preview'
+import { lmsFetch } from '@/lib/session-request'
+import { confirmAction, showNotice } from '@/components/ui/action-dialog'
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { instructorApi } from '@/lib/api';
+import { useQuery } from '@tanstack/react-query'
+import api, { instructorApi } from '@/lib/api';
 import {
-  ArrowLeft,
   Sparkles,
   CheckCircle2,
   Copy,
   Save,
-  Cpu,
   Layers,
   Check,
   AlertCircle,
@@ -21,11 +22,10 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import { cn } from '@/lib/utils';
 
 interface QuestionOption {
   key: string;
@@ -52,9 +52,12 @@ interface GeneratedQuizSet {
 export default function AIQuizGeneratePage() {
   const [courseId, setCourseId] = useState('');
   const [lessonId, setLessonId] = useState('');
-  const [lessonsByCourse, setLessonsByCourse] = useState<
-    Record<string, { id: string; title: string; order?: number }[]>
-  >({});
+  const [saving, setSaving] = useState(false)
+  const saveLock = useRef(false)
+  const [sourceAtGeneration,setSourceAtGeneration] = useState({content:'',difficulty:'',numQuestions:0})
+  const [courseError,setCourseError] = useState(false)
+  const [courseLoading,setCourseLoading] = useState(true)
+  const [retry,setRetry] = useState(0)
   const [content, setContent] = useState('');
   const [numQuestions, setNumQuestions] = useState(3);
   const [difficulty, setDifficulty] = useState('Mixed');
@@ -70,84 +73,85 @@ export default function AIQuizGeneratePage() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const lessonQuery = useQuery({
+    queryKey:['quiz-source-lessons',courseId], enabled:!!courseId, retry:1,
+    queryFn:async ({signal})=>(await api.get<Array<{
+      id:number; title:string; description?:string; transcript?:string
+    }>>('/api/v1/courses/'+courseId+'/lessons',{signal})).data,
+  })
+  const lessonList = lessonQuery.data ?? []
+  const chosenLesson = lessonList.find(item=>String(item.id)===lessonId)
+  const chosenCourse = coursesList.find(item=>item.id===courseId)
+  const source = lessonId
+    ? [chosenLesson?.description,chosenLesson?.transcript].filter(Boolean).join('\n')
+    : chosenCourse?.description ?? ''
+  const working = saving || isLoading || uploadState==='uploading'
+  const blocked = working || courseLoading || !chosenCourse || (!!lessonId && !chosenLesson)
+  const changed = !!generatedQuiz && (sourceAtGeneration.content!==content.trim() ||
+    sourceAtGeneration.difficulty!==difficulty || sourceAtGeneration.numQuestions!==numQuestions)
+
   useEffect(() => {
-    const fetchCourses = async () => {
-      try {
-        const res = await instructorApi.getCourses();
-        if (res.data?.data && res.data.data.length > 0) {
-          const seenCourseTitles = new Set<string>();
-          const mapped: { id: string; title: string; description: string }[] = res.data.data
-            .map((c: any) => ({
-              id: String(c.id),
-              title: c.title,
-              description: c.shortDescription || c.description || '',
-            }))
-            .filter((c: { id: string; title: string; description: string }) => {
-              if (seenCourseTitles.has(c.title)) return false;
-              seenCourseTitles.add(c.title);
-              return true;
-            });
-          setCoursesList(mapped);
-          const requestedCourseId =
-            typeof window !== 'undefined'
-              ? new URLSearchParams(window.location.search).get('courseId')
-              : null;
-          const preferred = mapped.find((c) => c.id === requestedCourseId) || mapped[0];
-          setCourseId(preferred.id);
-          if (preferred.description) setContent(preferred.description);
-
-          try {
-            const materialsRes = await instructorApi.getMaterials();
-            const materialCourses: any[] = materialsRes.data?.data?.courses || [];
-            const lessonMap: Record<string, { id: string; title: string; order?: number }[]> = {};
-            materialCourses.forEach((course: any) => {
-              const lessons: { id: string; title: string; order?: number }[] = (course.lessons || []).map(
-                (lesson: any) => ({
-                  id: String(lesson.id),
-                  title: lesson.title,
-                  order: lesson.order,
-                }),
-              );
-              lessonMap[String(course.id)] = lessons.sort((a, b) => (a.order || 0) - (b.order || 0));
-            });
-            setLessonsByCourse(lessonMap);
-
-            const requestedLessonId =
-              typeof window !== 'undefined'
-                ? new URLSearchParams(window.location.search).get('lessonId')
-                : null;
-            const preferredLessons = lessonMap[preferred.id] || [];
-            setLessonId(
-              requestedLessonId && preferredLessons.some((lesson) => lesson.id === requestedLessonId)
-                ? requestedLessonId
-                : // Mặc định gắn đề với bài học đầu tiên để đề luôn hiện đúng trong Focus Player.
-                  preferredLessons[0]?.id || '',
-            );
-          } catch (err) {
-            console.error('Lỗi khi tải danh sách bài học:', err);
-          }
-        }
-      } catch (err) {
-        console.error('Lỗi khi tải danh sách khóa học:', err);
+    let active=true
+    setCourseLoading(true)
+    setCourseError(false)
+    instructorApi.getCourses().then(res=>{
+      if (!active) return
+      const rows = (res.data.data ?? []).map((row:{id:number;title:string;shortDescription?:string;description?:string})=>({
+        id:String(row.id),title:row.title,description:row.shortDescription || row.description || '',
+      }))
+      setCoursesList(rows)
+      const params = new URLSearchParams(window.location.search)
+      const requested = params.get('courseId')
+      const initial = rows.find((row:{id:string})=>row.id===requested)
+      if (requested && !initial) {
+        setErrorMessage('Khóa học được yêu cầu không còn khả dụng. Hãy chọn lại khóa học.')
+        return
       }
-    };
-    fetchCourses();
-  }, []);
+      if (initial || rows.length===1) {
+        setCourseId((initial ?? rows[0]).id)
+        if (initial) setLessonId(params.get('lessonId') ?? '')
+      }
+    }).catch(()=>{if (active) setCourseError(true)})
+      .finally(()=>{if (active) setCourseLoading(false)})
+    return ()=>{active=false}
+  },[retry])
 
-  /**
-   * Tải tài liệu bài giảng (PDF/DOCX/PPTX) lên AI Service: bóc tách văn bản,
-   * nhúng vào pgvector của bài học và điền sẵn nội dung cho bước sinh đề.
-   * Đúng đặc tả: "Giảng viên tải PDF/DOCX lên → AI tạo câu hỏi".
-   */
+  useEffect(()=>{
+    if (generatedQuiz) {
+      document.getElementById('quiz-preview')?.focus({preventScroll:true})
+      document.getElementById('quiz-preview')?.scrollIntoView({block:'start'})
+    }
+  },[generatedQuiz])
+
+  useEffect(()=>{
+    if (errorMessage) document.getElementById('quiz-error')?.scrollIntoView({block:'center'})
+  },[errorMessage])
+
+  const changeTarget = async (nextCourse:string,nextLesson:string) => {
+    if (working || (nextCourse===courseId && nextLesson===lessonId)) return
+    if ((content.trim() || (generatedQuiz && !savedSuccess)) && !await confirmAction(
+      'Đổi nơi lưu sẽ xóa nội dung nhập và bản xem trước trên trang này. Tiếp tục?')) return
+    setCourseId(nextCourse)
+    setLessonId(nextLesson)
+    setContent('')
+    setGeneratedQuiz(null)
+    setSavedSuccess(false)
+    setSavedQuizId(null)
+    setErrorMessage(null)
+    setUploadInfo(null)
+    setUploadState('idle')
+    setUploadError(null)
+    setCopied(false)
+  }
+
   const handleDocumentUpload = async (file: File) => {
-    setUploadError(null);
-    setUploadInfo(null);
+    if (blocked) return
     if (!courseId) {
       setUploadError('Hãy chọn khóa học trước khi tải tài liệu.');
       return;
     }
     if (!lessonId) {
-      setUploadError('Hãy chọn "Bài học liên kết" để tài liệu được nhúng đúng bài học (pgvector).');
+      setUploadError('Hãy chọn bài học để lưu tài liệu.');
       return;
     }
     if (file.size > 50 * 1024 * 1024) {
@@ -155,6 +159,9 @@ export default function AIQuizGeneratePage() {
       return;
     }
 
+    if (!await confirmAction('Tải “'+file.name+'” vào bài “'+chosenLesson?.title+'”? Tài liệu sẽ được lưu trong bài học và phần trích xuất sẽ thay nội dung nhập trên trang.')) return
+    setUploadInfo(null)
+    setUploadError(null)
     setUploadState('uploading');
     try {
       const formData = new FormData();
@@ -168,36 +175,39 @@ export default function AIQuizGeneratePage() {
       });
       if (typeof data.text_preview === 'string' && data.text_preview.trim()) {
         setContent(data.text_preview.trim());
+      } else {
+        setContent('')
+        setUploadError('Đã lưu tệp nhưng chưa có văn bản trích xuất. Hãy nhập nội dung để tạo đề.')
       }
       setUploadState('done');
     } catch (err: any) {
       setUploadState('error');
       setUploadError(
-        err?.response?.data?.detail ||
-          'Không tải được tài liệu. Vui lòng kiểm tra AI Service (port 8001).',
+        typeof err?.response?.data?.detail === 'string' ? err.response.data.detail : 'Không tải được tài liệu. Hãy kiểm tra tệp và thử lại.',
       );
     }
   };
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim()) return;
-
-    setIsLoading(true);
-    setSavedSuccess(false);
+    if (blocked || !content.trim()) return
+    if (generatedQuiz && !savedSuccess && !await confirmAction('Thay bản xem trước bằng đề mới nếu AI tạo thành công?')) return
+    setIsLoading(true)
+    setErrorMessage(null)
 
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
-      const response = await fetch(`${apiUrl}/api/v1/ai-quiz-gen/preview`, {
+      const response = await lmsFetch(`${apiUrl}/api/v1/ai-quiz-gen/preview`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          topic: content,
+          topic: quizSourceText(content),
+          lesson_id: lessonId ? Number(lessonId) : undefined,
           course_id: courseId ? parseInt(courseId, 10) : undefined,
           num_questions: numQuestions,
           difficulty: difficulty.toLowerCase(),
@@ -206,36 +216,16 @@ export default function AIQuizGeneratePage() {
 
       if (response.ok) {
         const data = await response.json();
-        const mappedQuestions: GeneratedQuestion[] = (data.questions || []).map((q: any, idx: number) => {
-          let opts: QuestionOption[] = [];
-          if (Array.isArray(q.options)) {
-            opts = q.options.map((opt: any, optIdx: number) => {
-              if (typeof opt === 'object' && opt !== null) {
-                return {
-                  key: opt.key || String.fromCharCode(65 + optIdx),
-                  text: opt.text || String(opt),
-                };
-              }
-              return {
-                key: String.fromCharCode(65 + optIdx),
-                text: String(opt),
-              };
-            });
-          }
-          return {
-            question_number: idx + 1,
-            question_text: q.question_text || q.question || `Câu hỏi ${idx + 1}`,
-            options: opts,
-            correct_option: q.correct_answer || q.correct_option || 'A',
-            explanation: q.explanation || '',
-          };
-        });
-
+        const mappedQuestions = readQuizPreview(data.questions)
+        setSavedSuccess(false)
+        setSavedQuizId(null)
+        setCopied(false)
+        setSourceAtGeneration({content:content.trim(),difficulty,numQuestions})
         setGeneratedQuiz({
           title: data.title || `Bộ đề trắc nghiệm AI (${difficulty})`,
           course_title:
             coursesList.find((c) => c.id === courseId)?.title || 'Khóa học đã chọn',
-          difficulty_level: difficulty,
+          difficulty_level: ({Easy:'Dễ',Medium:'Trung bình',Hard:'Khó',Mixed:'Hỗn hợp'} as Record<string,string>)[difficulty],
           total_questions: mappedQuestions.length,
           questions: mappedQuestions,
         });
@@ -243,7 +233,7 @@ export default function AIQuizGeneratePage() {
       } else {
         const errJson = await response.json().catch(() => null);
         const detail = errJson?.detail || 'Không thể tạo đề trắc nghiệm qua AI service.';
-        setErrorMessage(typeof detail === 'string' ? detail : JSON.stringify(detail));
+        setErrorMessage(typeof detail === 'string' ? detail : 'Hãy kiểm tra nội dung và số câu hỏi rồi thử lại.');
       }
     } catch (err: any) {
       setErrorMessage(err.message || 'Lỗi kết nối khi gửi yêu cầu sinh câu hỏi trắc nghiệm.');
@@ -252,7 +242,7 @@ export default function AIQuizGeneratePage() {
     }
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!generatedQuiz) return;
     const text = generatedQuiz.questions
       .map(
@@ -263,29 +253,26 @@ export default function AIQuizGeneratePage() {
       )
       .join('\n-------------------------\n\n');
 
-    navigator.clipboard.writeText(text);
+    try { await navigator.clipboard.writeText(text) }
+    catch { await showNotice('Trình duyệt chưa cho phép sao chép. Hãy chọn văn bản và nhấn Ctrl+C.'); return }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleSaveToCourse = async () => {
-    if (!generatedQuiz || !generatedQuiz.questions.length) return;
-    if (!courseId) {
-      setErrorMessage('Vui lòng chọn khóa học trước khi lưu bộ đề.');
-      return;
-    }
+    if (saveLock.current || blocked || savedSuccess || changed || !generatedQuiz?.questions.length) return;
+    saveLock.current=true
+    setSaving(true)
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
       // Đề gắn bài học thì đặt tiêu đề theo bài để Ngân hàng đề thi đọc được ngay;
       // không gắn bài thì giữ tiêu đề AI sinh ra.
-      const linkedLesson = (lessonsByCourse[courseId] || []).find(
-        (lesson) => String(lesson.id) === String(lessonId),
-      );
+      const linkedLesson = chosenLesson
       const quizTitle = linkedLesson
         ? `Trắc nghiệm ôn tập: ${linkedLesson.title}`
         : generatedQuiz.title;
-      const res = await fetch(`${apiUrl}/api/v1/courses/${courseId}/quizzes`, {
+      const res = await lmsFetch(`${apiUrl}/api/v1/courses/${courseId}/quizzes`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -293,7 +280,7 @@ export default function AIQuizGeneratePage() {
         },
         body: JSON.stringify({
           lesson_id: lessonId ? Number(lessonId) : null,
-          title: quizTitle,
+          title: quizTitle.slice(0,512),
           description: linkedLesson
             ? `Bộ đề củng cố kiến thức bài giảng "${linkedLesson.title}" (AI · độ khó ${generatedQuiz.difficulty_level})`
             : `Đề thi trắc nghiệm AI độ khó ${generatedQuiz.difficulty_level}`,
@@ -316,42 +303,24 @@ export default function AIQuizGeneratePage() {
         setSavedSuccess(true);
       } else {
         const errJson = await res.json().catch(() => null);
-        await showNotice(errJson?.detail || 'Lưu bộ đề vào khóa học thất bại.');
+        await showNotice(typeof errJson?.detail==='string' ? errJson.detail : 'Chưa lưu được đề. Hãy kiểm tra lại khóa học.');
       }
     } catch (err: any) {
-      await showNotice('Lỗi kết nối khi lưu bộ đề: ' + (err.message || 'Thử lại sau'));
+      await showNotice('Mất kết nối trong lúc lưu. Kiểm tra ngân hàng đề trước khi thử lại.')
+    } finally {
+      saveLock.current=false
+      setSaving(false)
     }
   };
 
   return (
     <div className="pb-16 font-sans">
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-        {/* Navigation Breadcrumb */}
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2">
-            <Button asChild variant="outline" size="sm">
-              <Link href="/instructor-dashboard">
-                <ArrowLeft className="h-3.5 w-3.5" /> Bảng Giảng viên
-              </Link>
-            </Button>
-
-            <Button asChild variant="outline" size="sm" className="text-primary">
-              <Link href="/quiz/bank">
-                <Layers className="h-3.5 w-3.5" /> Ngân hàng đề thi
-              </Link>
-            </Button>
-          </div>
-
-          <Badge variant="info" className="w-fit gap-1 px-2.5 py-1 text-xs font-bold">
-            <Cpu className="h-3.5 w-3.5" /> Google Gemini + Pydantic Schema
-          </Badge>
-        </div>
-
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6 lg:px-8">
         {/* ── Form Section ── */}
-        <div className={generatedQuiz ? "grid items-start gap-5 2xl:grid-cols-2" : "mx-auto max-w-4xl"}>
+        <div className={generatedQuiz ? "grid items-start gap-5 2xl:grid-cols-2" : "mx-auto max-w-5xl"}>
         <Card className="rounded-lg">
-          <CardContent className="space-y-6 p-4 sm:p-5">
-            <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
+          <CardContent className="space-y-4 p-4 sm:p-5">
+            <div className="flex flex-wrap justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                   <Sparkles className="h-6 w-6" />
@@ -361,56 +330,45 @@ export default function AIQuizGeneratePage() {
                     Tạo đề trắc nghiệm bằng AI
                   </h1>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Phân tích tài liệu bài giảng, trích xuất thông tin trọng tâm và sinh bộ câu hỏi 4 lựa chọn chuẩn hóa
+                    Chọn nơi lưu, nhập học liệu và kiểm tra đáp án trước khi lưu đề.
                   </p>
                 </div>
               </div>
 
-              <div className="hidden sm:block">
-                <Badge variant="success" className="px-3 py-1 text-xs font-bold">
-                  Tiết kiệm 80% thời gian soạn đề
-                </Badge>
-              </div>
             </div>
 
             {errorMessage && (
-              <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-xs font-medium text-destructive">
+              <div id="quiz-error" role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-xs font-medium text-destructive">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
             )}
 
-            {/* Chọn khóa học từ Database */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Chọn khóa học áp dụng đề thi (Từ Cơ sở dữ liệu):
-              </label>
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-                {coursesList.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setCourseId(c.id);
-                      // Đổi khóa học → gắn lại bài học đầu tiên để đề luôn thuộc một bài cụ thể.
-                      setLessonId(lessonsByCourse[c.id]?.[0]?.id || '');
-                      if (c.description) setContent(c.description);
-                    }}
-                    className={cn(
-                      buttonVariants({ variant: 'outline' }),
-                      'h-auto block px-3 py-3 text-left text-xs leading-tight',
-                      courseId === c.id
-                        ? 'border-emerald-500 bg-emerald-500/10 text-emerald-900 dark:text-emerald-300 hover:bg-emerald-500/20'
-                        : 'text-muted-foreground'
-                    )}
-                  >
-                    <p className="truncate font-bold">{c.title}</p>
-                    <p className="mt-1 line-clamp-1 text-xs font-normal">{c.description}</p>
-                  </button>
-                ))}
+            <fieldset disabled={working || courseLoading} className="min-w-0 space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1.5 text-sm font-semibold">Khóa học
+                  <select className="block h-10 w-full min-w-0 rounded-lg border bg-background px-3 font-normal"
+                    value={courseId} onChange={e=>void changeTarget(e.target.value,'')}>
+                    <option value="" disabled>{courseLoading ? 'Đang tải…' : 'Chọn khóa học'}</option>
+                    {coursesList.map(c=><option key={c.id} value={c.id}>{c.title} · #{c.id}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1.5 text-sm font-semibold">Phạm vi bài kiểm tra
+                  <select className="block h-10 w-full min-w-0 rounded-lg border bg-background px-3 font-normal"
+                    disabled={!courseId || lessonQuery.isLoading} value={lessonId}
+                    onChange={e=>void changeTarget(courseId,e.target.value)}>
+                    <option value="">{lessonQuery.isLoading ? 'Đang tải bài học…' : 'Toàn khóa học'}</option>
+                    {lessonId && !chosenLesson && <option disabled value={lessonId}>{lessonQuery.isLoading ? 'Đang tải…' : 'Bài học không khả dụng'}</option>}
+                    {lessonList.map((lesson,index)=><option key={lesson.id} value={lesson.id}>{index+1}. {lesson.title}</option>)}
+                  </select>
+                </label>
               </div>
-            </div>
-
+              {courseError && <p role="alert">Chưa tải được khóa học. <button className="underline" onClick={()=>setRetry(n=>n+1)}>Thử lại</button></p>}
+              {!courseError && !courseLoading && !coursesList.length && <Link className="block text-sm font-medium text-primary underline" href="/courses/create">Soạn khóa học đầu tiên để tạo đề</Link>}
+              {lessonQuery.isError && <p role="alert">Chưa tải được bài học. <button className="underline" onClick={()=>void lessonQuery.refetch()}>Thử lại</button></p>}
+              {source.trim() && <Button type="button" size="sm" variant="outline" onClick={async()=>{
+                if (!content.trim() || await confirmAction('Thay nội dung đang nhập bằng nội dung đã lưu?')) setContent(source)
+              }}>{lessonId ? 'Dùng bài đọc và phụ đề' : 'Dùng mô tả khóa học'}</Button>}
             {/* Tải tài liệu bài giảng → AI bóc tách & nhúng pgvector */}
             <div className="rounded-lg border border-dashed border-brand-200 dark:border-brand-800 bg-brand-50/50 dark:bg-brand-950/60 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -423,11 +381,7 @@ export default function AIQuizGeneratePage() {
                       Tải tài liệu bài giảng (PDF / DOCX / PPTX)
                     </p>
                     <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                      AI bóc tách văn bản, nhúng vào <code className="text-brand-700 dark:text-brand-300">pgvector</code> của bài học
-                      và điền sẵn nội dung bên dưới để sinh đề bám sát tài liệu thật.
-                    </p>
-                    <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-                      Lưu ý: tài liệu mới sẽ thay thế toàn bộ tri thức AI hiện có của bài học này.
+                      Tệp sẽ được lưu trong bài học. Hãy kiểm tra phần văn bản trích xuất bên dưới trước khi tạo đề.
                     </p>
                   </div>
                 </div>
@@ -449,7 +403,7 @@ export default function AIQuizGeneratePage() {
                     variant="outline"
                     size="sm"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadState === 'uploading' || !lessonId}
+                    disabled={blocked || !chosenLesson}
                     title={lessonId ? 'Chọn tệp PDF/DOCX/PPTX' : 'Chọn Bài học liên kết trước'}
                   >
                     {uploadState === 'uploading' ? (
@@ -484,7 +438,7 @@ export default function AIQuizGeneratePage() {
                   <span className="min-w-0 break-all">
                     <FileText className="mr-1 inline h-3 w-3 align-text-bottom" />
                     <strong>{uploadInfo.filename}</strong> · {uploadInfo.pages} trang ·{' '}
-                    {uploadInfo.chunks} đoạn vector đã lưu cho bài học này.
+                    {uploadInfo.chunks} đoạn nội dung đã xử lý.
                   </span>
                 </div>
               )}
@@ -498,7 +452,7 @@ export default function AIQuizGeneratePage() {
 
               {!lessonId && (
                 <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
-                  Chọn “Bài học liên kết” ở bên dưới để bật tải tài liệu (tài liệu luôn thuộc một bài học cụ thể).
+                  Chọn một bài học ở trên để tải tệp. Bạn cũng có thể nhập nội dung trực tiếp.
                 </p>
               )}
             </div>
@@ -506,13 +460,13 @@ export default function AIQuizGeneratePage() {
             <form onSubmit={handleGenerate} className="space-y-5">
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-xs font-bold text-foreground">
-                    Nội dung tài liệu / Slide bài giảng / Phụ đề video cần sinh đề:
+                  <label className="text-sm font-semibold text-foreground" htmlFor="quiz-source">
+                    Nội dung dùng để tạo đề
                   </label>
-                  <span className="text-xs text-muted-foreground">{content.length} ký tự</span>
+                  <span className="text-xs text-muted-foreground">{content.length} ký tự{content.length > 30000 && " · AI lấy mẫu từ đầu đến cuối, tối đa 30.000 ký tự"}</span>
                 </div>
                 <Textarea
-                  rows={5}
+                  id="quiz-source" rows={5}
                   required
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
@@ -521,13 +475,13 @@ export default function AIQuizGeneratePage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    Số lượng câu hỏi cần sinh
+                  <label htmlFor="numQuestions" className="mb-1.5 block text-sm font-semibold text-foreground">
+                    Số câu hỏi
                   </label>
                   <select
-                    value={numQuestions}
+                    id="numQuestions" value={numQuestions}
                     onChange={(e) => setNumQuestions(Number(e.target.value))}
                     className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -538,11 +492,11 @@ export default function AIQuizGeneratePage() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    Cấp độ nhận thức (Bloom&apos;s Taxonomy)
+                  <label className="mb-1.5 block text-sm font-semibold text-foreground" htmlFor="difficulty">
+                    Độ khó
                   </label>
                   <select
-                    value={difficulty}
+                    id="difficulty" value={difficulty}
                     onChange={(e) => setDifficulty(e.target.value)}
                     className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -553,61 +507,6 @@ export default function AIQuizGeneratePage() {
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    Khóa học sở hữu
-                  </label>
-                  <select
-                    value={courseId}
-                    onChange={(e) => {
-                      setCourseId(e.target.value);
-                      // Đổi khóa học → chọn bài học đầu tiên của khóa đó (thay vì bỏ trống).
-                      setLessonId(lessonsByCourse[e.target.value]?.[0]?.id || '');
-                      const selected = coursesList.find((c) => c.id === e.target.value);
-                      if (selected && selected.description && !content.trim()) {
-                        setContent(selected.description);
-                      }
-                    }}
-                    className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {coursesList.length === 0 ? (
-                      <option value="">Chưa có khóa học nào</option>
-                    ) : (
-                      coursesList.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.title}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-foreground">
-                    Bài học liên kết
-                  </label>
-                  <select
-                    value={lessonId}
-                    onChange={(e) => setLessonId(e.target.value)}
-                    disabled={!courseId || !(lessonsByCourse[courseId]?.length)}
-                    className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-xs font-medium text-foreground shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <option value="">Không gắn bài học cụ thể</option>
-                    {(lessonsByCourse[courseId] || []).map((lesson) => (
-                      <option key={lesson.id} value={lesson.id}>
-                        {lesson.order && !/^bài\s*\d+/i.test(lesson.title || '')
-                          ? `Bài ${lesson.order}: `
-                          : ''}
-                        {lesson.title}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {lessonId
-                      ? 'Đề sẽ gắn đúng bài học này (quizzes.lesson_id) và hiện ở tab “Quiz ôn tập” khi học viên mở bài.'
-                      : 'Chưa gắn bài học: đề vẫn lưu vào khóa nhưng học viên sẽ không thấy trong tab “Quiz ôn tập”.'}
-                  </p>
-                </div>
               </div>
 
               <div className="flex justify-end pt-2">
@@ -615,35 +514,36 @@ export default function AIQuizGeneratePage() {
                   type="submit"
                   variant="success"
                   size="lg"
-                  disabled={isLoading || !content.trim()}
+                  disabled={blocked || !content.trim()}
                 >
                   {isLoading ? (
                     <>
                       <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      Đang gọi AI phân tích &amp; sinh đề Structured JSON...
+                      Đang tạo câu hỏi…
                     </>
                   ) : (
                     <>
                       <Sparkles />
-                      Bắt đầu sinh đề trắc nghiệm bằng AI
+                      Tạo đề bằng AI
                     </>
                   )}
                 </Button>
               </div>
             </form>
+            </fieldset>
           </CardContent>
         </Card>
 
         {/* ── Generated Quiz Result Section ── */}
         {generatedQuiz && (
-          <Card className="min-w-0 space-y-6 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100dvh-6rem)] 2xl:overflow-auto rounded-lg shadow-md">
-            <CardContent className="space-y-6 p-4 sm:p-5">
+          <Card id="quiz-preview" tabIndex={-1} className="scroll-mt-24 min-w-0 space-y-6 2xl:sticky 2xl:top-20 2xl:max-h-[calc(100dvh-6rem)] 2xl:overflow-auto rounded-lg shadow-md">
+            <CardContent className="space-y-4 p-4 sm:p-5">
               {/* Header Result */}
-              <div className="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
+              <div className="flex flex-wrap justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center">
                 <div>
                   <div className="mb-1 flex items-center gap-2">
                     <Badge variant="success" className="text-xs font-bold">
-                      Đã hoàn thành sinh đề
+                      Bản xem trước
                     </Badge>
                     <span className="text-xs text-muted-foreground">• {generatedQuiz.total_questions} câu hỏi</span>
                     <span className="text-xs text-muted-foreground">• Cấp độ: {generatedQuiz.difficulty_level}</span>
@@ -651,7 +551,7 @@ export default function AIQuizGeneratePage() {
                   <h2 className="text-lg font-semibold text-foreground">{generatedQuiz.title}</h2>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button variant="outline" size="sm" onClick={handleCopy}>
                     {copied ? (
                       <>
@@ -664,8 +564,8 @@ export default function AIQuizGeneratePage() {
                     )}
                   </Button>
 
-                  <Button variant="default" size="sm" onClick={handleSaveToCourse}>
-                    {savedSuccess ? (
+                  <Button variant="default" size="sm" disabled={blocked || savedSuccess || changed} onClick={handleSaveToCourse}>
+                    {saving ? 'Đang lưu…' : savedSuccess ? (
                       <>
                         <CheckCircle2 className="h-3.5 w-3.5" /> Đã lưu vào ngân hàng!
                       </>
@@ -678,6 +578,15 @@ export default function AIQuizGeneratePage() {
                 </div>
               </div>
 
+              <p className="break-words text-sm text-muted-foreground">Nơi lưu · {chosenCourse?.title} / {chosenLesson?.title ?? 'Toàn khóa học'}</p>
+              {changed && <div role="status" className="space-y-2 rounded-lg border border-amber-500/50 p-3 text-sm">
+                <p>Nguồn hoặc cấu hình đã thay đổi. Hãy tạo lại đề để dùng thay đổi mới.</p>
+                <Button size="sm" variant="outline" disabled={working} onClick={()=>{
+                  setContent(sourceAtGeneration.content)
+                  setDifficulty(sourceAtGeneration.difficulty)
+                  setNumQuestions(sourceAtGeneration.numQuestions)
+                }}>Khôi phục nội dung đã dùng</Button>
+              </div>}
               {/* Banner Thông báo Lưu Thành Công vào Ngân Hàng Đề Thi */}
               {savedSuccess && (
                 <div className="flex flex-col justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
@@ -690,7 +599,7 @@ export default function AIQuizGeneratePage() {
                         Đã lưu thành công bộ đề vào Ngân hàng đề thi!
                       </h4>
                       <p className="text-xs text-emerald-700 dark:text-emerald-300">
-                        Bộ đề trắc nghiệm này đã sẵn sàng cho học viên làm bài và kiểm tra.
+                        Mở ngân hàng đề để kiểm tra thời gian và điều kiện làm bài.
                       </p>
                     </div>
                   </div>

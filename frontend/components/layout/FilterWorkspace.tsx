@@ -12,13 +12,13 @@ export function FilterWorkspace({ filters, children, title = 'Tìm kiếm và l�
   const [expanded, setExpanded] = useState(false)
   return (
     <div className="min-w-0 space-y-4">
-      <aside className="min-w-0 rounded-xl border bg-card p-3">
+      <aside className="studio-panel min-w-0 rounded-2xl border bg-card p-3 sm:p-4">
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          className="flex w-full items-center gap-2 text-left font-semibold md:hidden">
+          className="flex min-h-8 w-full items-center gap-2 text-left font-semibold md:hidden">
           <SlidersHorizontal className="h-4 w-4 text-primary" />{title}
           <ChevronDown className={cn('ml-auto h-4 w-4 transition', expanded && 'rotate-180')} />
         </button>
-        <div className={cn('mt-3 grid min-w-0 gap-3 md:mt-0 md:grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] md:items-end [&>*]:min-w-0 [&_select]:max-w-full [&_input]:w-full', !expanded && 'hidden md:grid')}>
+        <div className={cn('mt-3 grid min-w-0 gap-3 md:mt-0 md:grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] md:items-end [&>*]:min-w-0 [&_select]:max-w-full [&_input]:w-full', !expanded && 'hidden md:grid')}>
           {filters}
         </div>
       </aside>

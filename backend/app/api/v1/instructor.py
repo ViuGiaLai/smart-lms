@@ -1,22 +1,32 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, text
 from sqlalchemy.orm import selectinload
 
 from app.core.cache import invalidate_course_caches
+from app.services.search_text import matches_text
 from app.core.database import get_db
 from app.core.security import require_instructor
 from app.models.course import Course, CourseStatus
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.models.enrollment import Enrollment
 from app.api.v1.courses import _format_course_dict
 from app.schemas.course import CourseCreate, CourseUpdate
 from app.services.course_service import CourseService
 
 router = APIRouter(prefix="/instructor", tags=["Instructor"])
+
+
+@router.get("/course-options")
+async def course_options(current_user: User = Depends(require_instructor), db: AsyncSession = Depends(get_db)):
+    """Lightweight choices for reports, without loading lessons or enrollment details."""
+    query = select(Course.id, Course.title, Course.status).order_by(Course.title, Course.id)
+    if current_user.role != UserRole.admin:
+        query = query.where(Course.instructor_id == current_user.id)
+    return {"success": True, "data": [dict(row) for row in (await db.execute(query)).mappings()]}
 
 
 async def _owned_course_ids(db: AsyncSession, current_user: User) -> list[int]:
@@ -56,8 +66,12 @@ async def get_instructor_dashboard(
     inst_filter = True if is_admin else (Course.instructor_id == current_user.id)
 
     course_ids = select(Course.id).where(inst_filter)
-    course_statuses = dict((await db.execute(select(Course.status, func.count(Course.id))
-                                             .where(inst_filter).group_by(Course.status))).all())
+    status_rows = (await db.execute(
+        select(Course.status, func.count(Course.id), func.count(Course.review_note))
+        .where(inst_filter).group_by(Course.status)
+    )).all()
+    course_statuses = {state: count for state, count, _ in status_rows}
+    returned = next((n for state, _, n in status_rows if state == CourseStatus.draft), 0)
     student_count = await db.scalar(select(func.count(func.distinct(Enrollment.user_id)))
                                     .where(Enrollment.course_id.in_(course_ids)))
     submission_count = await db.scalar(
@@ -65,17 +79,44 @@ async def get_instructor_dashboard(
         .where(Quiz.course_id.in_(course_ids)))
     total_lessons = await db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id.in_(course_ids)))
     total_quizzes = await db.scalar(select(func.count(Quiz.id)).where(Quiz.course_id.in_(course_ids)))
-    from app.models.assignment import Assignment, AssignmentSubmission
+    from app.models.assignment import Assignment, AssignmentSubmission, latest_submission_id
     from app.models.lesson_material import LessonMaterial
+    pending_latest = (AssignmentSubmission.graded_at.is_(None) & (AssignmentSubmission.id == latest_submission_id()))
     pending_grading = await db.scalar(select(func.count(AssignmentSubmission.id)).join(
         Assignment, AssignmentSubmission.assignment_id == Assignment.id
-    ).where(Assignment.course_id.in_(course_ids), AssignmentSubmission.graded_at.is_(None)))
+    ).where(Assignment.course_id.in_(course_ids), pending_latest))
+    from app.models.outcomes import EnrollmentRequest
+    # Include all courses in the totals but send only the busiest queues.
+    requests = (select(EnrollmentRequest.course_id.label("cid"), func.count().label("amount"))
+                .where(EnrollmentRequest.state == "pending", EnrollmentRequest.course_id.in_(course_ids))
+                .group_by(EnrollmentRequest.course_id).subquery())
+    essays = (select(Quiz.course_id.label("cid"), func.count().label("amount"))
+              .join(QuizSubmission, QuizSubmission.quiz_id == Quiz.id)
+              .where(QuizSubmission.pending_review.is_(True), Quiz.course_id.in_(course_ids))
+              .group_by(Quiz.course_id).subquery())
+    waiting = func.coalesce(requests.c.amount, 0)
+    marking = func.coalesce(essays.c.amount, 0)
+    queues = (await db.execute(select(Course.id, Course.title, waiting, marking,
+                                     func.sum(waiting).over(), func.sum(marking).over())
+              .outerjoin(requests, requests.c.cid == Course.id)
+              .outerjoin(essays, essays.c.cid == Course.id)
+              .where(inst_filter, (waiting + marking) > 0)
+              .order_by((waiting + marking).desc(), Course.id).limit(5))).all()
+    from app.models.teaching import ClassGradeAppeal, CourseClass
+    appeals = (await db.execute(
+        select(CourseClass.id, CourseClass.name, func.count())
+        .join(ClassGradeAppeal, ClassGradeAppeal.class_id == CourseClass.id)
+        .join(Course, Course.id == CourseClass.course_id)
+        .where(inst_filter, ClassGradeAppeal.reviewed_at.is_(None))
+        .group_by(CourseClass.id).order_by(func.min(ClassGradeAppeal.published_at), CourseClass.id).limit(5)
+    )).all()
     grading_count = func.count(AssignmentSubmission.id)
-    grading_courses = (await db.execute(select(Course.id, Course.title, grading_count)
+    grading_courses = (await db.execute(select(Course.id, Course.title, grading_count, Assignment.id,
+                                               Assignment.title, func.min(AssignmentSubmission.id))
         .join(Assignment, Assignment.course_id == Course.id)
         .join(AssignmentSubmission, AssignmentSubmission.assignment_id == Assignment.id)
-        .where(inst_filter, AssignmentSubmission.graded_at.is_(None))
-        .group_by(Course.id).order_by(grading_count.desc(), Course.id).limit(5))).all()
+        .where(inst_filter, pending_latest)
+        .group_by(Course.id, Assignment.id).order_by(func.min(AssignmentSubmission.id)).limit(5))).all()
     failed_materials = await db.scalar(select(func.count(LessonMaterial.id)).join(
         Lesson, Lesson.id == LessonMaterial.lesson_id
     ).where(Lesson.course_id.in_(course_ids), LessonMaterial.status == "failed"))
@@ -90,10 +131,17 @@ async def get_instructor_dashboard(
         "data": {
             "totalCourses": sum(course_statuses.values()),
             "publishedCourses": course_statuses.get(CourseStatus.published, 0),
+            "coursesReturned": returned,
             "coursesInReview": course_statuses.get(CourseStatus.in_review, 0),
             "pendingGrading": pending_grading,
-            "gradingCourses": [{"id": course_id, "title": title, "count": count}
-                               for course_id, title, count in grading_courses],
+            "appeals": [{"id": cid, "name": name, "count": amount} for cid, name, amount in appeals],
+            "pendingAdmissions": int(queues[0][4]) if queues else 0,
+            "pendingEssays": int(queues[0][5]) if queues else 0,
+            "queues": [{"id": cid, "title": title, "admissions": admissions, "essays": essays_count}
+                       for cid, title, admissions, essays_count, _, _ in queues],
+            "gradingCourses": [{"id": course_id, "title": title, "count": count, "assignmentId": aid,
+                                "assignmentTitle": task, "submissionId": sid}
+                               for course_id, title, count, aid, task, sid in grading_courses],
             "failedMaterials": failed_materials,
             "totalStudents": student_count,
             "totalSubmissions": submission_count,
@@ -108,7 +156,7 @@ async def get_instructor_dashboard(
 @router.get("/courses")
 async def get_instructor_courses(
     q: str = Query("", max_length=100),
-    state: CourseStatus | None = None,
+    state: CourseStatus | Literal["returned"] | None = None,
     category_id: int | None = Query(None, gt=0),
     education_level_id: int | None = Query(None, gt=0),
     order: str = Query("created", pattern="^(created|updated|students)$"),
@@ -126,8 +174,10 @@ async def get_instructor_courses(
     if current_user.role != UserRole.admin and str(current_user.role) != "admin":
         stmt = stmt.where(Course.instructor_id == current_user.id)
     if q.strip():
-        stmt = stmt.where(Course.title.icontains(q.strip(), autoescape=True))
-    if state:
+        stmt = stmt.where(matches_text(Course.title, q.strip()))
+    if state == "returned":
+        stmt = stmt.where(Course.status == CourseStatus.draft, Course.review_note.is_not(None))
+    elif state:
         stmt = stmt.where(Course.status == state)
     if category_id:
         stmt = stmt.where(Course.category_id == category_id)
@@ -176,139 +226,85 @@ async def get_instructor_courses(
 async def get_instructor_students(
     current_user: User = Depends(require_instructor),
     db: AsyncSession = Depends(get_db),
+    q: str = Query("", max_length=100),
+    course_id: int | None = Query(None, gt=0),
+    state: Literal["all", "new", "studying", "lessons_done"] = "all",
+    order: Literal["recent", "enrolled", "name"] = "recent",
+    offset: int = Query(0, ge=0),
 ):
-    """Danh sách học viên thực tế đã ghi danh vào các khóa học của giảng viên.
-
-    Kèm tiến độ học tập và mốc hoạt động gần nhất, tính trực tiếp từ PostgreSQL.
-    Quyền sở hữu được xác thực ở backend: chỉ trả dữ liệu thuộc khóa học do
-    giảng viên phụ trách (Admin xem được toàn bộ hệ thống).
-    """
-    from app.models.enrollment import Enrollment
+    """One row per enrollment. Lesson coverage is distinct from course completion."""
     from app.models.lesson import Lesson
     from app.models.progress import Progress
 
-    owned_ids = await _owned_course_ids(db, current_user)
-    if not owned_ids:
-        return {
-            "success": True,
-            "data": {
-                "students": [],
-                "courses": [],
-                "summary": {"totalEnrollments": 0, "uniqueStudents": 0, "coursesWithStudents": 0, "totalCourses": 0},
-            },
-        }
+    scope = True if current_user.role == UserRole.admin else Course.instructor_id == current_user.id
+    owned = select(Course.id).where(scope)
+    targets = owned.where(Course.id == course_id) if course_id else owned
+    summary = (await db.execute(select(
+        func.count(Enrollment.id), func.count(Enrollment.user_id.distinct()),
+        func.count(Enrollment.course_id.distinct())
+    ).where(Enrollment.course_id.in_(owned)))).one()
+    courses = (await db.execute(select(Course.id, Course.title).where(scope)
+                                .order_by(Course.title, Course.id))).all() if not offset else []
+    required = (select(Lesson.course_id, func.count().label("n"))
+                .where(Lesson.is_required, Lesson.course_id.in_(targets))
+                .group_by(Lesson.course_id).subquery())
+    activity = (select(Lesson.course_id, Progress.user_id,
+                       func.count().filter(Lesson.is_required & Progress.is_completed).label("done"),
+                       func.max(Progress.updated_at).label("last_seen"), func.min(Progress.started_at).label("started"))
+                .join(Lesson, Lesson.id == Progress.lesson_id)
+                .where(Lesson.course_id.in_(targets),
+                       Progress.is_completed | (Progress.last_position > 0) | (Progress.percent_complete > 0))
+                .group_by(Lesson.course_id, Progress.user_id).subquery())
+    total, done = func.coalesce(required.c.n, 0), func.coalesce(activity.c.done, 0)
+    query = (select(Enrollment.user_id, User.name, User.email, User.avatar_url, Course.id, Course.title,
+                    Enrollment.enrolled_at, activity.c.started, activity.c.last_seen, total, done)
+             .select_from(Enrollment).join(User, User.id == Enrollment.user_id)
+             .join(Course, Course.id == Enrollment.course_id)
+             .outerjoin(required, required.c.course_id == Course.id)
+             .outerjoin(activity, (activity.c.course_id == Course.id) & (activity.c.user_id == User.id))
+             .where(Enrollment.course_id.in_(targets)))
+    if q.strip():
+        query = query.where(matches_text(User.name, q.strip()) | matches_text(User.email, q.strip()))
+    all_done = (total > 0) & (done == total)
+    if state != "all":
+        query = query.where({"new": activity.c.started.is_(None), "lessons_done": all_done,
+                             "studying": activity.c.started.is_not(None) & ~all_done}[state])
+    sort = {"recent": activity.c.last_seen.desc().nulls_last(), "enrolled": Enrollment.enrolled_at.desc(),
+            "name": func.lower(User.name)}[order]
+    rows = (await db.execute(query.order_by(sort, Enrollment.id.desc()).offset(offset).limit(21))).all()
+    return {"success": True, "data": {
+        "students": [{
+            "studentId": str(uid), "name": name, "email": email, "avatarUrl": avatar,
+            "courseId": str(cid), "courseTitle": title, "progress": round(completed * 100 / n, 1) if n else 0,
+            "completedLessons": completed, "totalLessons": n, "enrolledAt": enrolled,
+            "startedAt": started, "lastActivityAt": last,
+        } for uid, name, email, avatar, cid, title, enrolled, started, last, n, completed in rows[:20]],
+        "courses": [{"id": str(cid), "title": title} for cid, title in courses],
+        "nextOffset": offset + 20 if len(rows) > 20 else None,
+        "summary": {"totalEnrollments": summary[0], "uniqueStudents": summary[1],
+                    "coursesWithStudents": summary[2], "totalCourses": len(courses) if not offset else
+                    await db.scalar(select(func.count(Course.id)).where(scope))},
+    }}
 
-    c_res = await db.execute(
-        select(Course).where(Course.id.in_(owned_ids)).order_by(Course.title)
-    )
-    courses = c_res.scalars().all()
-    course_titles = {c.id: c.title for c in courses}
 
-    # Ghi danh thực tế (nguồn sự thật cho "đã đăng ký khóa học").
-    e_res = await db.execute(
-        select(Enrollment.course_id, Enrollment.user_id, Enrollment.enrolled_at).where(
-            Enrollment.course_id.in_(owned_ids)
-        )
-    )
-    enrolled_at_map: dict[tuple[int, int], Any] = {}
-    for cid, uid, enrolled_at in e_res.all():
-        enrolled_at_map[(cid, uid)] = enrolled_at
+@router.get("/students/{student_id}/courses/{course_id}")
+async def student_outcome(student_id: int, course_id: int, current_user: User = Depends(require_instructor),
+                          db: AsyncSession = Depends(get_db)):
+    from app.services.completion import outcomes
 
-    pairs = set(enrolled_at_map)
-
-    if not pairs:
-        return {
-            "success": True,
-            "data": {
-                "students": [],
-                "courses": [{"id": str(c.id), "title": c.title} for c in courses],
-                "summary": {"totalEnrollments": 0, "uniqueStudents": 0, "coursesWithStudents": 0, "totalCourses": len(courses)},
-            },
-        }
-
-    user_ids = {uid for _, uid in pairs}
-    u_res = await db.execute(select(User).where(User.id.in_(user_ids)))
-    users = {u.id: u for u in u_res.scalars().all()}
-
-    lesson_res = await db.execute(
-        select(Lesson.id, Lesson.course_id).where(Lesson.course_id.in_(owned_ids))
-    )
-    lesson_course: dict[int, int] = {}
-    total_lessons: dict[int, int] = {cid: 0 for cid in owned_ids}
-    for lesson_id, cid in lesson_res.all():
-        lesson_course[lesson_id] = cid
-        total_lessons[cid] = total_lessons.get(cid, 0) + 1
-
-    prog_res = await db.execute(
-        select(
-            Progress.lesson_id,
-            Progress.user_id,
-            Progress.is_completed,
-            Progress.updated_at,
-            Progress.started_at,
-        )
-        .join(Lesson, Lesson.id == Progress.lesson_id)
-        .where(Lesson.course_id.in_(owned_ids))
-    )
-    completed_map: dict[tuple[int, int], int] = {}
-    last_activity_map: dict[tuple[int, int], Any] = {}
-    first_start_map: dict[tuple[int, int], Any] = {}
-    for lesson_id, uid, is_completed, updated_at, started_at in prog_res.all():
-        cid = lesson_course.get(lesson_id)
-        if cid is None or uid not in user_ids:
-            continue
-        key = (cid, uid)
-        if is_completed:
-            completed_map[key] = completed_map.get(key, 0) + 1
-        if updated_at is not None and (key not in last_activity_map or updated_at > last_activity_map[key]):
-            last_activity_map[key] = updated_at
-        if started_at is not None and (key not in first_start_map or started_at < first_start_map[key]):
-            first_start_map[key] = started_at
-
-    rows = []
-    for cid, uid in pairs:
-        student = users.get(uid)
-        if student is None or cid not in course_titles:
-            continue
-        total = total_lessons.get(cid, 0)
-        done = completed_map.get((cid, uid), 0)
-        enrolled_at = enrolled_at_map.get((cid, uid))
-        started_at = first_start_map.get((cid, uid))
-        last_seen = last_activity_map.get((cid, uid))
-        rows.append(
-            {
-                "studentId": str(uid),
-                "name": student.name,
-                "email": student.email,
-                "avatarUrl": student.avatar_url,
-                "courseId": str(cid),
-                "courseTitle": course_titles[cid],
-                "progress": round((done / total) * 100, 1) if total else 0.0,
-                "completedLessons": done,
-                "totalLessons": total,
-                # enrolledAt đến từ bảng enrollments; nếu học viên cũ chưa có bản ghi
-                # ghi danh thì dùng mốc bắt đầu học đầu tiên từ Progress để không hiển thị sai.
-                "enrolledAt": enrolled_at.isoformat() if enrolled_at else None,
-                "startedAt": started_at.isoformat() if started_at else None,
-                "lastActivityAt": last_seen.isoformat() if last_seen else None,
-            }
-        )
-
-    rows.sort(key=lambda r: (r["courseTitle"].lower(), r["name"].lower()))
-
-    return {
-        "success": True,
-        "data": {
-            "students": rows,
-            "courses": [{"id": str(c.id), "title": c.title} for c in courses],
-            "summary": {
-                "totalEnrollments": len(rows),
-                "uniqueStudents": len({r["studentId"] for r in rows}),
-                "totalCourses": len(courses),
-                "coursesWithStudents": len({cid for cid, uid in pairs}),
-            },
-        },
-    }
+    query = (select(Course.status).join(Enrollment, Enrollment.course_id == Course.id)
+             .where(Course.id == course_id, Enrollment.user_id == student_id))
+    if current_user.role != UserRole.admin:
+        query = query.where(Course.instructor_id == current_user.id)
+    course_status = await db.scalar(query)
+    if not course_status:
+        raise HTTPException(404, "Không tìm thấy lượt ghi danh.")
+    if course_status != CourseStatus.published:
+        raise HTTPException(409, "Chỉ xét điều kiện hoàn thành khi khóa học đang được mở.")
+    result = (await outcomes(db, student_id, [course_id], details=True)).get(course_id)
+    if not result:
+        raise HTTPException(404, "Lượt ghi danh không còn hiệu lực.")
+    return result
 
 
 @router.get("/submissions")
@@ -368,7 +364,7 @@ async def get_instructor_submissions(
 
     s_res = await db.execute(
         select(QuizSubmission)
-        .where(QuizSubmission.quiz_id.in_(list(quiz_map.keys())))
+        .where(QuizSubmission.pending_review.is_(False), QuizSubmission.quiz_id.in_(list(quiz_map.keys())))
         .order_by(QuizSubmission.submitted_at.desc())
     )
     submissions = s_res.scalars().all()
@@ -560,6 +556,7 @@ async def get_instructor_quizzes(
                 {
                     "id": q_item.id,
                     "questionNumber": q_item.order_index or (idx + 1),
+                    "kind": q_item.kind,
                     "questionText": q_item.question_text,
                     "options": q_item.options,
                     "correctAnswer": q_item.correct_answer,
@@ -581,7 +578,8 @@ async def create_course_instructor(
     current_user: User = Depends(require_instructor),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new course (instructor/admin only)."""
+    if current_user.role != UserRole.instructor:
+        raise HTTPException(403, "Chỉ giảng viên mới có thể tạo khóa học của mình.")
     course = await CourseService.create(db, payload, instructor_id=current_user.id)
     await db.commit()
     await invalidate_course_caches()

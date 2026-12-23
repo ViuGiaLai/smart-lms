@@ -4,42 +4,47 @@
 
 @layer base {
   :root {
-    color-scheme: light;
-    --background: 210 40% 98%;
-    --foreground: 222 47% 11%;
+    color-scheme:light;
+    --background: 150 14% 96%;
+    --foreground: 170 26% 12%;
     --card: 0 0% 100%;
     --popover: var(--card);
     --card-foreground: var(--foreground);
     --popover-foreground: var(--foreground);
-    --primary: 221 83% 53%;
+    --primary: 165 85% 24%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 210 40% 96%;
-    --secondary-foreground: 215 25% 27%;
-    --muted: var(--secondary);
-    --muted-foreground: 215 17% 43%;
-    --accent: 214 100% 97%;
-    --accent-foreground: 224 76% 48%;
-    --destructive: 0 72% 51%;
+    --secondary: 155 16% 93%;
+    --secondary-foreground: 163 18% 23%;
+    --muted:var(--secondary);
+    --muted-foreground: 165 8% 36%;
+    --accent: 155 54% 90%;
+    --accent-foreground: 166 78% 21%;
+    --destructive: 4 70% 46%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 32% 91%;
-    --input: 213 27% 84%;
-    --ring: 217 91% 60%;
-    --radius: 10px;
+    --border: 160 12% 86%;
+    --input: 160 12% 76%;
+    --ring: 165 65% 40%;
+    --radius: 14px;
+    --surface-shadow:0 2px 5px #00231606;
+    --aura: linear-gradient(120deg,#f4fffb,#e1f5ec);
   }
   .dark {
-    color-scheme: dark;
-    --background: 224 48% 7%;
-    --foreground: 210 40% 97%;
-    --card: 222 40% 12%;
-    --primary: 217 91% 65%;
-    --primary-foreground: 222 47% 7%;
-    --secondary: 217 32% 18%;
-    --secondary-foreground: 213 30% 86%;
-    --muted-foreground: 215 21% 71%;
-    --accent: 220 50% 21%;
-    --accent-foreground: 213 97% 79%;
-    --border: 217 30% 23%;
-    --input: 215 25% 34%;
+    color-scheme:dark;
+    --background: 172 17% 7%;
+    --foreground: 156 16% 94%;
+    --card: 168 13% 11%;
+    --primary: 156 78% 70%;
+    --primary-foreground: 164 72% 9%;
+    --secondary: 164 11% 16%;
+    --secondary-foreground: 155 15% 85%;
+    --muted-foreground: 162 10% 68%;
+    --accent: 162 38% 17%;
+    --accent-foreground: 156 78% 76%;
+    --border: 165 10% 21%;
+    --input: 166 9% 31%;
+    --destructive: 0 65% 45%;
+    --surface-shadow:none;
+    --aura:linear-gradient(120deg,#172825,#14332e);
   }
   input, select, textarea { min-width: 0; max-width: 100%; accent-color: hsl(var(--primary)); }
   select, textarea, input:not([type="checkbox"],[type="radio"],[type="range"]) {
@@ -98,16 +103,55 @@
   .workspace table { @apply text-[13px] leading-5; }
   .kicker { @apply text-xs font-semibold text-accent-foreground; }
   .rule { @apply border-t border-border; }
-  .hero-surface {
-    background: radial-gradient(ellipse 55% 80% at 90% 45%, rgb(139 92 246 / .13), transparent),
-                linear-gradient(115deg, hsl(var(--card)), hsl(var(--accent)));
+  .hero-surface { background: var(--aura); }
+  .studio-title { @apply relative py-2; }
+  .studio-title h1 { @apply text-xl tracking-tight sm:text-2xl; }
+  .launch {
+    background: radial-gradient(ellipse at 78% 20%, #175247,transparent 60%),
+      linear-gradient(110deg,#102522,#0c201f);
+    box-shadow:inset 0 0 0 1px #83ffcc20;
   }
+  .tutor-desk {
+    @apply relative rounded-3xl border p-4 sm:p-6;
+    background:radial-gradient(ellipse at 95% 0%,hsl(var(--primary)/.13),transparent 70%),hsl(var(--card));
+  }
+  .studio-panel { box-shadow: var(--surface-shadow); }
+  .studio-metrics { @apply rounded-2xl border bg-card; }
+  .studio-metrics > .studio-panel { @apply border-0 bg-transparent shadow-none; }
+  .studio-progress { appearance:none; background:hsl(var(--secondary)); }
+  .studio-progress::-webkit-progress-bar { background:hsl(var(--secondary)); }
+  .studio-progress::-webkit-progress-value { background:hsl(var(--primary)); border-radius:99px; }
+  .studio-progress::-moz-progress-bar { background:hsl(var(--primary)); border-radius:99px; }
+  .studio-nav { background:hsl(var(--card)); }
+  .studio-nav a[aria-current="page"] {
+    color:hsl(var(--accent-foreground));
+    background:hsl(var(--accent));
+    box-shadow:inset 3px 0 0 hsl(var(--primary));
+  }
+  .studio-nav a[aria-current="page"] svg { color:inherit; }
+  .studio-nav a[aria-current="page"] svg + span { font-weight:600; }
+  .studio-bar { background:hsl(var(--background)/.93); }
+  .studio-auth { background:radial-gradient(ellipse at 100% 0,hsl(var(--primary)/.12),transparent 46%),hsl(var(--card)); }
+  .studio-ink { color:hsl(var(--primary)); }
+  .studio-search { border-color:hsl(var(--input)); }
+  .studio-search:focus-within { box-shadow:0 0 0 3px hsl(var(--primary)/.16); }
+  .workspace table thead { @apply bg-muted; }
+  .workspace table tr:not(:last-child) { @apply border-b; }
+  .workspace table td { @apply py-3; }
+  .workspace > main { max-width:82rem; margin-inline:auto; }
+  .lesson-room { color-scheme:dark; }
+  .workspace :where(thead) { background: hsl(var(--secondary)/.8); }
+  .workspace :where(th) { color: hsl(var(--muted-foreground)); font-size: .75rem; }
+  .workspace :where(td) { vertical-align: middle; }
+  .workspace :where(tr):focus-within { background: hsl(var(--accent)/.4); }
+  .workspace :where(input,select,textarea):not([type="radio"],[type="checkbox"]) { border-color: hsl(var(--input)); }
+
   .paper-grid {
     background-image: radial-gradient(hsl(var(--ring)/.18) 1px, transparent 1px);
     background-size: 20px 20px;
   }
   .workspace :where(section,div,article).bg-card.border.rounded-xl {
-    box-shadow: 0 2px 5px rgb(15 23 42 / .035);
+    box-shadow: var(--surface-shadow);
   }
   @media (max-width: 767px) {
     :where(div,section,article,main):has(> table) { max-width: 100%; overflow-x: auto; }
@@ -162,4 +206,54 @@
 /* Keep fields readable without triggering mobile browser zoom. */
 @media (max-width: 767px) {
   input:not([type="checkbox"],[type="radio"],[type="range"]), select, textarea { font-size: 1rem; }
+}
+
+
+@keyframes soft-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.progress-sweep { width: 38%; height: 100%; background: hsl(var(--primary)); }
+@media (prefers-reduced-motion: no-preference) {
+  .progress-sweep { animation: progress-sweep 1.15s ease-in-out infinite; }
+  .soft-enter { animation: soft-enter .21s cubic-bezier(.2,.75,.24,1); }
+  .workspace > :not(nav), .public-view > :first-child { animation: fade-in-view .16s ease-out; }
+  @keyframes fade-in-view { from { opacity: .55; } to { opacity: 1; } }
+  .studio-nav a, .studio-nav a svg, .studio-cta, .launch button, .tutor-desk button {
+    transition: background-color .17s, border-color .17s, color .17s, box-shadow .17s, scale .15s, translate .15s;
+  }
+  :is(.studio-cta,.launch button,.tutor-desk button):not(:disabled):active { scale: .97; }
+  @media (hover:hover) {
+    .studio-nav a:hover svg { translate: 2px 0; }
+    .studio-cta:not(:disabled):hover { translate: 0 -1px; box-shadow: 0 5px 18px hsl(var(--primary)/.17); }
+  }
+  #lesson-ai-tutor { animation: tutor-open .2s cubic-bezier(.2,.75,.24,1); }
+  @keyframes tutor-open { from { opacity: .5; transform: translateX(18px); } }
+}
+/* Keep viewport and focus steady while the results change height. */
+html { scrollbar-gutter: stable; }
+@media (pointer: coarse) and (max-width: 767px) {
+  :is(input:not([type=checkbox],[type=radio]),textarea,select) { font-size: 16px !important; }
+}
+
+@media (min-width: 1024px) {
+  .workspace { line-height: 1.5; }
+  .workspace :where(input,textarea,button,select,a[href]) { scroll-margin-block: 6rem 2.5rem; }
+  .workspace :where(.studio-panel, fieldset, label, form) { min-width: 0; }
+  .workspace :where(p, td, th, label, h2, h3) { overflow-wrap: anywhere; }
+  .workspace :where(input,textarea)::placeholder { color:hsl(var(--muted-foreground)); opacity:.95; }
+  .workspace :where(table) th { font-size: 13px; letter-spacing: 0; }
+  .workspace :where(table) td { line-height: 1.5; }
+  .workspace .course-editor :where(input,textarea,button,select,section[id]) { scroll-margin-top: 9rem; }
+  .course-editor :is(input,textarea,select):not([type=checkbox],[type=file]) { font-size: 14px; }
+  .course-editor :is(label, h3.uppercase, p.text-xs) { font-size: 13px; line-height: 1.5; }
+  .course-editor h3.uppercase { text-transform:none; letter-spacing:0; font-size: 15px; }
+  .course-editor :is(input,textarea,select)[disabled] { cursor: not-allowed; }
+  .course-editor .space-y-1\.5 > label:not(.flex) { display:block; }
+  .course-editor .space-y-1\.5 > :is(input,select,textarea) { margin-top: 6px; }
+  .workspace button:disabled:not([aria-pressed=true]) { cursor:not-allowed; }
 }

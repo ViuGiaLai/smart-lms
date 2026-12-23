@@ -23,7 +23,7 @@ const PUBLIC_EXACT_ROUTES = new Set([
   '/help',
 ]);
 
-const ADMIN_ROUTES = ['/admin-dashboard', '/admin-catalog'];
+const ADMIN_ROUTES = ['/admin-dashboard'];
 const INSTRUCTOR_ROUTES = [
   '/instructor',
   '/instructor-dashboard',
@@ -31,7 +31,6 @@ const INSTRUCTOR_ROUTES = [
   '/quiz/generate',
   '/question-bank',
   '/resource-library',
-  '/youtube-import',
 ];
 
 function homeByRole(role: string | null): string {

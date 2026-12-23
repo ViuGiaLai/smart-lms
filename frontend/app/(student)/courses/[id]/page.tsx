@@ -1,11 +1,12 @@
 'use client';
 
+import { courseDuration } from '@/lib/course-duration'
 import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useState, useEffect } from 'react';
 import { AssignmentsPanel } from '@/components/course/AssignmentsPanel';
 import Link from 'next/link';
-import Image from 'next/image';
-import { useParams, useRouter } from 'next/navigation';
+import CourseCover from '@/components/course/CourseCover';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   BookOpen,
@@ -17,8 +18,6 @@ import {
   Award,
   ShieldCheck,
   ChevronRight,
-  Video,
-  FileText,
   Star,
   Share2,
   Eye,
@@ -28,6 +27,7 @@ import {
   Pencil,
   Send,
 } from 'lucide-react';
+import { WithdrawRequest } from '@/components/course/AdmissionRequests'
 import { coursesApi } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { UserAvatar } from '@/components/layout/AccountActions';
@@ -40,18 +40,12 @@ interface LessonDetail {
   duration?: string | number;
   durationText?: string;
   order?: number;
+  required?: boolean;
   isFree?: boolean;
   youtubeVideoId?: string | null;
 }
 
-function formatLessonDuration(lesson: LessonDetail): string {
-  if (lesson.durationText) return lesson.durationText;
-  if (typeof lesson.duration === 'number') {
-    const minutes = Math.round(lesson.duration / 60);
-    return minutes > 0 ? `${minutes} phút` : '0 phút';
-  }
-  return lesson.duration || 'Chưa cập nhật';
-}
+
 
 function formatReviewDate(value?: string | null): string {
   if (!value) return '';
@@ -78,6 +72,9 @@ function StarRow({
   label?: string;
 }) {
   const active = hoverValue || value;
+  if (!interactive) return <div role="img" aria-label={label || value+' trên 5 sao'} className="flex items-center gap-0.5">
+    {[1,2,3,4,5].map(star=><Star key={star} className={size+(star<=value?' fill-amber-400 text-amber-400':' text-muted-foreground/50')} />)}
+  </div>
   return (
     <div
       className={`flex items-center gap-0.5 ${interactive ? '' : 'pointer-events-none'}`}
@@ -124,10 +121,9 @@ interface CourseDetail {
   duration?: number | string;
   durationText?: string;
   totalLessons?: number;
+  quizCount?: number;
   totalStudents?: number;
-  price?: number;
   isInternal?: boolean;
-  demoCheckoutEnabled?: boolean;
   thumbnail?: string;
   category?: {
     id?: number | null;
@@ -145,12 +141,15 @@ interface CourseDetail {
 export default function CourseDetailPage() {
   const router = useRouter();
   const params = useParams();
+  const assignmentId = Number(useSearchParams().get('assignment')) || undefined;
   const courseId = (params?.id as string) || '';
   const { user: currentUser, isLoading: authLoading } = useAuth();
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [admission, setAdmission] = useState<{approval?: boolean; state?: string; requestedAt?: string; limit?: number; deadline?: string; prerequisite?: {id: number; title: string}}>({});
+  const pending = admission.approval && admission.state === 'pending';
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [enrollmentLoading, setEnrollmentLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
@@ -190,17 +189,15 @@ export default function CourseDetailPage() {
       setEnrollError('Chỉ tài khoản học viên có thể ghi danh.');
       return;
     }
-    if ((course.price ?? 0) > 0) {
-      if (course.demoCheckoutEnabled) router.push(`/checkout/${course.id}`);
-      else setEnrollError('Khóa học có học phí. Hiện chưa mở thanh toán trực tuyến.');
-      return;
-    }
     setEnrolling(true);
     try {
-      await coursesApi.enroll(course.id);
+      const reply = await coursesApi.enroll(course.id);
+      if (reply.data?.data?.status === 'pending') {
+        setAdmission(prev => ({...prev, state: 'pending', requestedAt: reply.data.data.requestedAt}))
+        return
+      }
       setIsEnrolled(true);
-      const firstId = course.lessons?.[0]?.id ?? '1';
-      router.push(`/courses/${course.id}/learn?lessonId=${firstId}`);
+      router.push(`/courses/${course.id}/learn`);
     } catch (err: any) {
       setEnrollError(
         err?.response?.data?.detail || 'Không thể ghi danh khóa học. Vui lòng thử lại.'
@@ -222,20 +219,18 @@ export default function CourseDetailPage() {
           : await coursesApi.getBySlug(courseId);
         if (res.data?.data && isMounted) {
           const apiCourse = res.data.data;
+          setAdmission(apiCourse.admission || {});
           setIsEnrolled(Boolean(apiCourse.isEnrolled));
           setCourse({
             id: String(apiCourse.id),
             title: apiCourse.title,
-            description: apiCourse.description || 'Khóa học đào tạo trực tuyến chuẩn chất lượng.',
+            description: apiCourse.description || 'Chưa có mô tả khóa học.',
+            quizCount: apiCourse.quizCount,
             instructor: apiCourse.instructor || { fullName: 'Chưa cập nhật' },
-            duration:
-              apiCourse.durationText ||
-              (apiCourse.duration ? `${Math.round(apiCourse.duration / 3600)} giờ học` : 'Tự học theo tiến độ'),
+            duration: courseDuration(apiCourse.duration ?? apiCourse.durationText),
             totalLessons: apiCourse.lessons?.length || apiCourse.totalLessons || 0,
             totalStudents: apiCourse.totalStudents || 0,
-            price: typeof apiCourse.price === 'number' ? apiCourse.price : 0,
             isInternal: apiCourse.isInternal === true,
-            demoCheckoutEnabled: apiCourse.demoCheckoutEnabled === true,
             thumbnail: apiCourse.thumbnail || '',
             category: apiCourse.category || { name: 'Chưa phân loại' },
             targetAudience: apiCourse.targetAudience,
@@ -265,11 +260,12 @@ export default function CourseDetailPage() {
     };
   }, [courseId, currentUser?.id, authLoading]);
 
+  const focusAssignment = Boolean(assignmentId && isEnrolled && currentUser?.role === 'student');
   const categoryId = course?.category?.id;
   const numericCourseId = course?.id;
   useEffect(() => {
     setRelatedCourses([]);
-    if (typeof categoryId !== 'number' || !numericCourseId) return;
+    if (focusAssignment || typeof categoryId !== 'number' || !numericCourseId) return;
     let active = true;
     coursesApi.getAll({ category_id: categoryId, limit: 4 })
       .then((response) => {
@@ -279,7 +275,7 @@ export default function CourseDetailPage() {
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [categoryId, numericCourseId]);
+  }, [categoryId, numericCourseId, focusAssignment]);
 
   const reviewsCourseId = course?.id;
 
@@ -325,8 +321,8 @@ export default function CourseDetailPage() {
 
   // Tải lại khi đổi khóa học hoặc khi trạng thái đăng nhập thay đổi (để biết đánh giá của tôi).
   useEffect(() => {
-    void loadReviews(1, false);
-  }, [loadReviews, currentUser?.id]);
+    if (!focusAssignment) void loadReviews(1, false);
+  }, [loadReviews, currentUser?.id, focusAssignment]);
 
   const handleSubmitReview = async () => {
     if (!course) return;
@@ -400,7 +396,24 @@ export default function CourseDetailPage() {
     );
   }
 
-  const firstLessonId = course.lessons && course.lessons.length > 0 ? course.lessons[0].id : '1';
+  if (focusAssignment) {
+    return <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
+      <nav className="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-primary">
+        <Link href="/assignments" className="inline-flex items-center gap-1 hover:underline"><ArrowLeft size={16}/>Tất cả bài tập</Link>
+        <Link href={`/courses/${course.id}/learn`} className="inline-flex items-center gap-1 hover:underline"><BookOpen size={16}/>Mở bài học</Link>
+      </nav>
+      <h1 className="break-words text-lg font-semibold sm:text-xl">{course.title}</h1>
+      <AssignmentsPanel key={course.id} courseId={course.id} initialAssignmentId={assignmentId} />
+      <div className="flex flex-wrap justify-between gap-3 text-sm text-primary">
+        <Link href={`/courses/${course.id}`} className="hover:underline">Chi tiết khóa học</Link>
+        <Link href={`/certificates/${course.id}`} className="hover:underline">Điều kiện hoàn thành</Link>
+      </div>
+    </main>
+  }
+
+  const firstLessonId = course.lessons?.[0]?.id
+  const previewCount = course.lessons?.filter(l=>l.isFree&&l.youtubeVideoId).length ?? 0
+  const requiredCount = course.lessons?.filter(l=>l.required).length ?? 0
 
   const reviewSummary = reviewsData?.summary;
   const reviewAverage = reviewSummary?.totalReviews
@@ -435,13 +448,13 @@ export default function CourseDetailPage() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-5 space-y-8">
             {/* Banner chính */}
-            <div className="hero-surface rounded-2xl p-5 sm:p-8 border border-border/90 shadow-sm space-y-4">
+            <div className="studio-title space-y-4 sm:p-7">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-100 dark:border-brand-800">
                   <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-300" /> Gia sư AI
                 </span>
                 <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-secondary-foreground">
-                  {typeof course.category === 'object' ? course.category?.name : course.category || 'Công nghệ'}
+                  {(typeof course.category === 'object' ? course.category?.name : course.category) || 'Chưa phân loại'}
                 </span>
               </div>
 
@@ -554,7 +567,7 @@ export default function CourseDetailPage() {
                   <h2 className="text-base font-semibold text-foreground uppercase tracking-wider">
                     Giáo trình bài học ({course.lessons?.length || 0} bài)
                   </h2>
-                  <p className="text-sm text-muted-foreground">Bài có nhãn Học thử mở được trước khi ghi danh.</p>
+                  <p className="text-sm text-muted-foreground">{!course.lessons?.length ? 'Chưa có bài giảng.' : previewCount ? 'Bài có nhãn Học thử mở được trước khi ghi danh.' : 'Nội dung đầy đủ dành cho học viên đã ghi danh.'}</p>
                 </div>
               </div>
 
@@ -580,7 +593,7 @@ export default function CourseDetailPage() {
                         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3 text-muted-foreground" />
-                            {formatLessonDuration(lesson)}
+                            {courseDuration(lesson.duration ?? lesson.durationText)}
                           </span>
                           <span>•</span>
                           <span className="text-brand-600 dark:text-brand-300 font-medium">Hỗ trợ AI Tutor</span>
@@ -614,7 +627,7 @@ export default function CourseDetailPage() {
               {/* Thumbnail */}
               <div className="aspect-video w-full rounded-lg overflow-hidden bg-muted relative group">
                 {course.thumbnail ? (
-                  <Image
+                  <CourseCover
                     src={course.thumbnail}
                     alt={course.title}
                     fill
@@ -633,11 +646,10 @@ export default function CourseDetailPage() {
                 </div>
               </div>
 
-              {/* Học phí */}
               <div className="flex items-baseline justify-between border-b border-border pb-4">
                 <div>
                   <span className="text-2xl font-semibold text-foreground">
-                    {course.isInternal ? 'Khóa học nội bộ' : course.price === 0 ? 'Miễn phí' : `${Number(course.price).toLocaleString('vi-VN')} đ`}
+                    {isEnrolled ? 'Đã ghi danh' : pending ? 'Đang chờ duyệt' : course.isInternal ? 'Theo lớp' : admission.approval ? 'Cần giảng viên duyệt' : 'Mở ghi danh'}
                   </span>
                 </div>
               </div>
@@ -649,12 +661,12 @@ export default function CourseDetailPage() {
                     <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
                     <span>Bạn là Giảng viên phụ trách khóa học này</span>
                   </div>
-                  <Link
+                  {firstLessonId && <Link
                     href={`/courses/${course.id}/learn?lessonId=${firstLessonId}&preview=true`}
                     className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold py-3.5 rounded-lg shadow-md shadow-brand-100 transition"
                   >
-                    <Eye className="w-4 h-4" /> Xem trước bài giảng (Focus Player)
-                  </Link>
+                    <Eye className="w-4 h-4" /> Xem trước bài giảng
+                  </Link>}
                   <Link
                     href={`/courses/${course.id}/manage`}
                     className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-3 rounded-lg transition"
@@ -668,12 +680,12 @@ export default function CourseDetailPage() {
                     <ShieldCheck className="w-4 h-4 text-secondary-foreground shrink-0" />
                     <span>Quyền Quản trị viên: Kiểm duyệt khóa học</span>
                   </div>
-                  <Link
+                  {firstLessonId && <Link
                     href={`/courses/${course.id}/learn?lessonId=${firstLessonId}&preview=true`}
                     className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold py-3.5 rounded-lg shadow-md shadow-brand-100 transition"
                   >
                     <Eye className="w-4 h-4" /> Xem bài giảng (Chế độ Kiểm duyệt)
-                  </Link>
+                  </Link>}
                   <Link
                     href={`/courses/${course.id}/manage`}
                     className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold py-3 rounded-lg transition"
@@ -693,7 +705,7 @@ export default function CourseDetailPage() {
                   <button
                     type="button"
                     onClick={handleEnrollAndLearn}
-                    disabled={enrolling}
+                    disabled={enrolling || pending}
                     className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold py-3.5 rounded-lg shadow-md shadow-brand-100 transition"
                   >
                     <PlayCircle className="w-5 h-5" />
@@ -701,10 +713,17 @@ export default function CourseDetailPage() {
                       ? 'Đang ghi danh...'
                       : !currentUser
                         ? 'Đăng nhập để đăng ký học'
-                        : course.price === 0
-                          ? 'Đăng ký học miễn phí'
-                          : course.demoCheckoutEnabled ? 'Mở thanh toán Demo' : 'Kiểm tra khả năng ghi danh'}
+                          : pending ? 'Đang chờ duyệt' : admission.approval ? 'Gửi yêu cầu ghi danh' : 'Đăng ký học'}
                   </button>
+                  <div className="space-y-1 text-sm text-muted-foreground">
+                    {pending && admission.requestedAt && course && <WithdrawRequest courseId={String(course.id)}
+                      requestedAt={admission.requestedAt} done={() => setAdmission(prev => ({...prev, state: 'withdrawn'}))} />}
+                    {admission.state === 'withdrawn' && <p role="status">Đã rút yêu cầu ghi danh.</p>}
+                    {admission.prerequisite && <p>Cần hoàn thành <Link className="text-primary underline" href={`/courses/${admission.prerequisite.id}`}>{admission.prerequisite.title}</Link></p>}
+                    {admission.deadline && <p>Hạn ghi danh {new Date(admission.deadline).toLocaleString('vi-VN')}</p>}
+                    {admission.limit && <p>Tối đa {admission.limit} học viên</p>}
+                    {admission.state === 'rejected' && <p>Yêu cầu trước đã bị từ chối. Bạn có thể gửi lại.</p>}
+                  </div>
                   {enrollError && (
                     <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-300 text-center">
                       {enrollError}
@@ -713,28 +732,14 @@ export default function CourseDetailPage() {
                 </div>
               )}
 
-              {/* Quyền lợi khóa học */}
-              <div className="space-y-3 pt-2 text-xs text-secondary-foreground">
-                <p className="font-bold text-foreground uppercase text-xs tracking-wider">
-                  Khóa học bao gồm:
-                </p>
-                <div className="flex items-center gap-2">
-                  <Video className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
-                  <span>Trình phát bài giảng</span>
+              {!!course.lessons?.length&&<div className="space-y-3 pt-2 text-sm text-secondary-foreground">
+                <p className="font-semibold text-foreground">Nội dung khóa học</p>
+                <div className="flex items-center gap-2"><BookOpen className="h-4 w-4 text-primary"/>
+                  {course.lessons.length} bài học{requiredCount>0?' · '+requiredCount+' bắt buộc':''}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
-                  <span>Gia sư AI hỏi đáp trực tiếp theo bài học (RAG)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
-                  <span>Học liệu PDF & Slide bài giảng đính kèm</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-brand-600 dark:text-brand-300 shrink-0" />
-                  <span>Bộ đề thi trắc nghiệm AI kiểm tra nhận thức</span>
-                </div>
-              </div>
+                {previewCount>0&&<div className="flex items-center gap-2"><Eye className="h-4 w-4 text-primary"/>{previewCount} bài học thử</div>}
+                {!!course.quizCount&&<div className="flex items-center gap-2"><Award className="h-4 w-4 text-primary"/>{course.quizCount} bài kiểm tra</div>}
+              </div>}
             </div>
 
             {/* Thông tin bảo trợ học thuật */}
@@ -899,11 +904,11 @@ export default function CourseDetailPage() {
                       </p>
                     )}
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="submit"
                         disabled={reviewSubmitting || reviewRating < 1}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold py-2.5 transition"
+                        className="min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold py-2.5 transition"
                       >
                         {myReview ? <Pencil className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
                         {reviewSubmitting
@@ -1046,9 +1051,7 @@ export default function CourseDetailPage() {
             </div>
           </div>
         </section>
-        {isEnrolled && <AssignmentsPanel courseId={course.id} initialAssignmentId={
-          typeof window === 'undefined' ? undefined : Number(new URLSearchParams(window.location.search).get('assignment')) || undefined
-        } />}
+        {isEnrolled && <AssignmentsPanel courseId={course.id} initialAssignmentId={assignmentId} />}
         {relatedCourses.length > 0 && (
           <section className="space-y-3 rounded-xl border border-border bg-card p-5 sm:p-6" aria-labelledby="related-courses">
             <h2 id="related-courses" className="text-lg font-semibold">Khóa học cùng lĩnh vực</h2>
@@ -1064,20 +1067,20 @@ export default function CourseDetailPage() {
       </main>
 
       {/* ── Mobile Sticky Bottom Enrollment Bar ── */}
-      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between border-t border-border/90 bg-white/95 px-4 pt-2.5 pb-safe shadow-xl backdrop-blur-md">
+      <div className="md:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-2 border-t border-border/90 bg-card/95 px-4 pt-2.5 pb-safe shadow-xl backdrop-blur-md">
         <div>
           <span className="text-base font-bold text-foreground block leading-tight">
-            {course.isInternal ? 'Nội bộ' : course.price === 0 ? 'Miễn phí' : `${Number(course.price).toLocaleString('vi-VN')} đ`}
+            {isEnrolled ? 'Đã ghi danh' : pending ? 'Chờ duyệt' : course.isInternal ? 'Theo lớp' : admission.approval ? 'Cần duyệt' : 'Mở ghi danh'}
           </span>
         </div>
 
         {isOwner ? (
           <Link
-            href={`/courses/${course.id}/learn?lessonId=${firstLessonId}&preview=true`}
+            href={firstLessonId ? `/courses/${course.id}/learn?lessonId=${firstLessonId}&preview=true` : `/courses/${course.id}/manage`}
             className="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 active:scale-95 text-white text-xs font-bold py-2.5 px-4 rounded-lg transition"
           >
             <Eye className="w-4 h-4" />
-            <span>Xem trước</span>
+            <span>{firstLessonId?'Xem trước':'Soạn bài'}</span>
           </Link>
         ) : isAdmin ? (
           <Link
@@ -1098,12 +1101,12 @@ export default function CourseDetailPage() {
         ) : (
           <button
             type="button"
-            onClick={handleEnrollAndLearn}
+            onClick={pending ? () => document.getElementById('enrollment')?.scrollIntoView({block: 'start'}) : handleEnrollAndLearn}
             disabled={enrolling}
             className="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 active:scale-95 text-white text-xs font-bold py-2.5 px-5 rounded-lg transition"
           >
             <PlayCircle className="w-4 h-4" />
-            <span>{enrolling ? 'Đang ghi danh...' : 'Đăng ký học'}</span>
+            <span>{enrolling ? 'Đang ghi danh...' : pending ? 'Xem yêu cầu' : admission.approval ? 'Gửi yêu cầu' : 'Đăng ký học'}</span>
           </button>
         )}
       </div>

@@ -1,18 +1,7 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
-import { clearAuthCookie, setAuthCookie } from './auth-cookie'
+import { API_BASE_URL, renewSession, sessionKey } from './session-request'
 
-function returnToLogin() {
-  localStorage.removeItem('accessToken')
-  localStorage.removeItem('refreshToken')
-  localStorage.removeItem('currentUser')
-  clearAuthCookie()
-  window.dispatchEvent(new Event('auth-change'))
-  const { pathname, search, hash } = window.location
-  if (new URLSearchParams(search).has('auth')) return
-  window.location.replace(`/?auth=login&next=${encodeURIComponent(pathname + search + hash)}`)
-}
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+type SessionRequest = InternalAxiosRequestConfig & { _retry?: boolean; _session?: string }
 
 // Main API instance
 const api = axios.create({
@@ -28,6 +17,9 @@ api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     // Attach access token from localStorage
     if (typeof window !== 'undefined') {
+      const request = config as SessionRequest
+      if (request._retry && request._session !== sessionKey()) throw new Error('Phiên đăng nhập đã thay đổi.')
+      request._session = sessionKey()
       const token = localStorage.getItem('accessToken')
       if (token) {
         config.headers.Authorization = `Bearer ${token}`
@@ -39,23 +31,6 @@ api.interceptors.request.use(
 )
 
 // ===== Response Interceptor =====
-let isRefreshing = false
-let failedQueue: Array<{
-  resolve: (value: string) => void
-  reject: (reason?: unknown) => void
-}> = []
-
-const processQueue = (error: Error | null, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error)
-    } else {
-      prom.resolve(token!)
-    }
-  })
-  failedQueue = []
-}
-
 // FastAPI trả `detail` dạng MẢNG object cho lỗi 422 (validation). Render thẳng
 // giá trị đó làm React ném "Objects are not valid as a React child" và trắng trang.
 // Chuẩn hoá ngay tại tầng axios để mọi component chỉ nhận về chuỗi.
@@ -116,53 +91,14 @@ api.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && typeof window !== 'undefined' &&
-      (localStorage.getItem('accessToken') || localStorage.getItem('refreshToken'))) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject })
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`
-            return api(originalRequest)
-          })
-          .catch((err) => Promise.reject(err))
-      }
-
+    const key = (originalRequest as SessionRequest | undefined)?._session
+    if (error.response?.status === 401 && key && !originalRequest._retry) {
       originalRequest._retry = true
-      isRefreshing = true
-
-      const refreshToken = typeof window !== 'undefined' ? localStorage.getItem('refreshToken') : null
-
-      if (!refreshToken) {
-        isRefreshing = false
-        // Chỉ điều hướng về trang đăng nhập nếu người dùng đang ở trang khác
-        returnToLogin()
-        return Promise.reject(error)
-      }
-
-      try {
-        const response = await axios.post(`${API_BASE_URL}/api/v1/auth/refresh`, {
-          refreshToken,
-        })
-
-        const resData = response.data.data || response.data
-        const accessToken = resData.accessToken || resData.access_token
-        localStorage.setItem('accessToken', accessToken)
-        setAuthCookie(accessToken)
-        processQueue(null, accessToken)
-
-        originalRequest.headers.Authorization = `Bearer ${accessToken}`
-        return api(originalRequest)
-      } catch (refreshError) {
-        processQueue(refreshError as Error, null)
-        returnToLogin()
-        return Promise.reject(refreshError)
-      } finally {
-        isRefreshing = false
-      }
+      const previous = String(originalRequest.headers.Authorization || '').replace(/^Bearer /,'')
+      const token = await renewSession(key, previous)
+      originalRequest.headers.Authorization = 'Bearer '+token
+      return api(originalRequest)
     }
-
     return Promise.reject(error)
   }
 )
@@ -196,8 +132,8 @@ export const authApi = {
 
 // Courses
 export const coursesApi = {
-  list: (params?: Record<string, unknown>) =>
-    api.get('/api/v1/courses', { params }),
+  list: (params?: Record<string, unknown>, signal?: AbortSignal) =>
+    api.get('/api/v1/courses', { params, signal }),
 
   getAll: (params?: Record<string, unknown>) =>
     api.get('/api/v1/courses', { params }),
@@ -209,6 +145,11 @@ export const coursesApi = {
   uploadImage: (formData: FormData) =>
     api.post('/api/v1/uploads/image', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+
+  membership: (ids: string[], signal?: AbortSignal) =>
+    api.get<{data: Record<string, 'enrolled' | 'pending'>}>('/api/v1/courses/membership', {
+      params: new URLSearchParams(ids.map(id => ['ids', id])), signal,
     }),
 
   getBySlug: (slug: string) =>
@@ -227,8 +168,10 @@ export const coursesApi = {
     api.get(`/api/v1/courses/${courseId}/progress`),
 
   // Tóm tắt bài học thành điểm chính, flashcards và từ khóa bằng AI.
-  summarizeLesson: (courseId: string | number, lessonId: string | number) =>
-    api.post(`/api/v1/courses/${courseId}/lessons/${lessonId}/summarize`),
+  lessonReview: (courseId: string | number, lessonId: string | number) =>
+    api.get(`/api/v1/courses/${courseId}/lessons/${lessonId}/summarize`),
+  summarizeLesson: (courseId: string | number, lessonId: string | number, retry = false) =>
+    api.post(`/api/v1/courses/${courseId}/lessons/${lessonId}/summarize`, null, { params: { retry } }),
 
   // Học liệu (PDF/DOCX/PPTX, video) đã tải lên cloud của một bài học.
   // Học viên đã ghi danh chỉ nhận các bản ghi đã xử lý xong (status = ready).
@@ -246,8 +189,8 @@ export const coursesApi = {
     api.delete(`/api/v1/courses/${courseId}/reviews/${reviewId}`),
 
   // Số liệu học tập theo khóa (giảng viên phụ trách/admin).
-  getCourseAnalytics: (courseId: string | number, days = 30) =>
-    api.get(`/api/v1/instructor/courses/${courseId}/analytics`, { params: { days } }),
+  getCourseAnalytics: (courseId: string | number, days = 30, signal?: AbortSignal) =>
+    api.get(`/api/v1/instructor/courses/${courseId}/analytics`, { params: { days }, signal }),
 
   markLessonComplete: (courseId: string, lessonId: string, watchedSeconds: number) =>
     api.post(`/api/v1/courses/${courseId}/lessons/${lessonId}/complete`, { watchedSeconds }),
@@ -269,6 +212,7 @@ export const coursesApi = {
 
 // Instructor
 export const instructorApi = {
+  courseOptions: () => api.get('/api/v1/instructor/course-options'),
   createCourse: (data: Record<string, unknown>) =>
     api.post('/api/v1/instructor/courses', data),
 
@@ -294,8 +238,10 @@ export const instructorApi = {
     api.delete(`/api/v1/courses/${courseId}/quizzes/${quizId}`),
 
   // Danh sách học viên thực tế đã ghi danh vào các khóa học của giảng viên
-  getStudents: () =>
-    api.get('/api/v1/instructor/students'),
+  getStudents: (params: { q: string; course_id?: string; state: string; order: string; offset: number }, signal?: AbortSignal) =>
+    api.get('/api/v1/instructor/students', { params, signal }),
+  getStudentOutcome: (studentId: string, courseId: string, signal?: AbortSignal) =>
+    api.get(`/api/v1/instructor/students/${studentId}/courses/${courseId}`, { signal }),
 
   // Bài nộp & kết quả trắc nghiệm thuộc các khóa học giảng viên phụ trách
   getSubmissions: () =>
@@ -381,16 +327,6 @@ export const studentApi = {
   getMastery: () =>
     api.get('/api/v1/student/mastery'),
 
-  // Tổng hợp 1 request: thay cho vòng lặp enrollments -> quizzes -> submissions
-  getQuizzes: () =>
-    api.get('/api/v1/student/quizzes'),
-
-  getResults: () =>
-    api.get('/api/v1/student/results'),
-
-  getNotifications: () =>
-    api.get('/api/v1/student/notifications'),
-
   getCertificate: (courseId: string) =>
     api.get(`/api/v1/student/certificates/${courseId}`),
 }
@@ -412,21 +348,8 @@ export const quizApi = {
     api.get(`/api/v1/quizzes/${quizId}/submissions`),
 }
 
-// YouTube Import (admin/giảng viên)
+// Phụ đề của bài giảng
 export const youtubeApi = {
-  getStatus: () =>
-    api.get('/api/v1/youtube/status'),
-
-  analyze: (url: string) =>
-    api.post('/api/v1/youtube/analyze', { url }),
-
-  importVideo: (courseId: string | number, videoId: string, sectionId?: number) =>
-    api.post('/api/v1/youtube/import', {
-      course_id: Number(courseId),
-      section_id: sectionId,
-      video_id: videoId,
-    }),
-
   getCourseLessons: (courseId: string | number) =>
     api.get(`/api/v1/youtube/courses/${courseId}/lessons`),
 
@@ -469,11 +392,11 @@ export const adminApi = {
   changeUserRole: (userId: string | number, newRole: string, reason: string) =>
     api.patch(`/api/v1/admin/users/${userId}/role`, { reason }, { params: { new_role: newRole } }),
 
-  getCourses: () =>
-    api.get('/api/v1/admin/courses'),
+  getCourses: (params?: {q: string; state?: string; offset: number; limit: number}) =>
+    api.get('/api/v1/admin/courses', {params}),
 
-  changeCourseStatus: (courseId: string | number, newStatus: 'draft' | 'published' | 'archived' | 'in_review', reviewNote?: string) =>
-    api.patch(`/api/v1/admin/courses/${courseId}/status`, null, { params: { new_status: newStatus, review_note: reviewNote } }),
+  changeCourseStatus: (courseId: string | number, newStatus: 'draft' | 'published' | 'archived' | 'in_review', reviewNote?: string, revision?: string) =>
+    api.patch(`/api/v1/admin/courses/${courseId}/status`, { review_note: reviewNote, expected_revision: revision }, { params: { new_status: newStatus } }),
 }
 
 // Danh mục Lĩnh vực & Môn học (Master Spec Section III)
@@ -503,22 +426,5 @@ export const educationLevelsApi = {
     api.put(`/api/v1/admin/education-levels/${id}`, data),
 }
 
-// AI Discovery Service (Master Spec Section Bổ sung)
-export const aiDiscoveryApi = {
-  discover: (data: { topic: string; target_level?: string; domain_category?: string; target_audience?: string }) =>
-    api.post('/api/v1/ai-discovery/discover', data),
-
-  getJobs: () =>
-    api.get('/api/v1/ai-discovery/jobs'),
-
-  getJob: (id: number | string) =>
-    api.get(`/api/v1/ai-discovery/jobs/${id}`),
-
-  approve: (id: number | string) =>
-    api.post(`/api/v1/ai-discovery/jobs/${id}/approve`),
-
-  convertToCourse: (id: number | string, data?: { title?: string; price?: number; auto_publish?: boolean }) =>
-    api.post(`/api/v1/ai-discovery/jobs/${id}/convert-to-course`, data || {}),
-}
 
 export default api

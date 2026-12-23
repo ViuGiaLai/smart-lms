@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, ExternalLink, Video as VideoIcon } from 'lucide-react';
+import YouTubePlayer from 'react-player/youtube'
+import { Video as VideoIcon } from 'lucide-react';
 
 interface VideoPlayerProps {
   videoUrl?: string;
@@ -13,7 +14,9 @@ interface VideoPlayerProps {
    * lần bấm để hai mốc trùng giây vẫn kích hoạt tua lại.
    */
   seekRequest?: { seconds: number; token: number };
-  onProgress?: (progressPercent: number, position: number) => void;
+  pauseToken?: number;
+  onDuration?: (duration: number) => void;
+  onProgress?: (progressPercent: number, position: number, paused?: boolean) => void;
   onEnded?: () => void;
   /** Bắt đầu phát video (dùng cho phân tích học tập, không ảnh hưởng phát). */
   onPlay?: () => void;
@@ -24,9 +27,17 @@ interface VideoPlayerProps {
  */
 export function getYouTubeVideoId(url?: string): string | null {
   if (!url) return null;
-  const regExp = /^.*(youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-  const match = url.match(regExp);
-  return match && match[2].length === 11 ? match[2] : null;
+  try {
+    const parsed = new URL(url)
+    if (!['https:', 'http:'].includes(parsed.protocol)) return null
+    const host = parsed.hostname.replace(/^(www\.|m\.|music\.)/, '')
+    const [, action, key] = parsed.pathname.split('/')
+    const id = host === 'youtu.be' ? action
+      : ['youtube.com','youtube-nocookie.com'].includes(host)
+        ? ['embed','shorts','v','live'].includes(action) ? key : parsed.searchParams.get('v')
+        : null
+    return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null
+  } catch { return null }
 }
 
 function toStartSeconds(value?: number): number {
@@ -38,13 +49,23 @@ export default function VideoPlayer({
   title,
   startSeconds = 0,
   seekRequest,
+  pauseToken,
+  onDuration,
   onProgress,
   onEnded,
   onPlay,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const youtubeId = getYouTubeVideoId(videoUrl);
+  const player = useRef<YouTubePlayer>(null)
+  const [failed, setFailed] = useState(false)
+  const [playing, setPlaying] = useState(false)
+  const started = useRef(false)
   const [seekStart, setSeekStart] = useState(() => toStartSeconds(startSeconds));
+
+  useEffect(() => {
+    if (pauseToken) setPlaying(false)
+  }, [pauseToken])
 
   // Mở trang bằng ?t=<giây> (hoặc đổi bài) → đặt lại mốc tua ban đầu.
   useEffect(() => {
@@ -55,16 +76,21 @@ export default function VideoPlayer({
   useEffect(() => {
     if (!seekRequest) return;
     const target = toStartSeconds(seekRequest.seconds);
+    if (youtubeId && player.current) {
+      player.current.seekTo(target, 'seconds')
+      setPlaying(true)
+      return
+    }
     setSeekStart(target);
     const video = videoRef.current;
-    if (!video || target <= 0) return;
+    if (!video) return;
     try {
       video.currentTime = target;
       void video.play().catch(() => undefined);
     } catch {
       /* trình duyệt có thể chặn autoplay; người dùng vẫn thấy đúng vị trí */
     }
-  }, [seekRequest]);
+  }, [seekRequest, youtubeId]);
 
   // Video MP4: tua tới mốc trích dẫn khi metadata đã sẵn sàng.
   useEffect(() => {
@@ -74,7 +100,6 @@ export default function VideoPlayer({
     const seek = () => {
       try {
         video.currentTime = start;
-        void video.play().catch(() => undefined);
       } catch {
         /* trình duyệt có thể chặn autoplay; người dùng vẫn thấy đúng vị trí */
       }
@@ -84,39 +109,46 @@ export default function VideoPlayer({
     return () => video.removeEventListener('loadedmetadata', seek);
   }, [seekStart]);
 
-  const handleTimeUpdate = () => {
+  const handleTimeUpdate = (paused = false) => {
     if (!videoRef.current || !onProgress) return;
     const { currentTime, duration } = videoRef.current;
-    if (duration > 0) {
+    if (started.current && Number.isFinite(duration) && duration > 0) {
       const percent = Math.min(100, Math.round((currentTime / duration) * 100));
-      onProgress(percent, currentTime);
+      onProgress(percent, currentTime, paused);
     }
   };
 
   return (
-    <div className="relative w-full aspect-video bg-slate-950 rounded-lg overflow-hidden shadow-2xl border border-slate-800 group">
+    <div className="relative w-full aspect-video bg-[#090811] rounded-xl overflow-hidden shadow-xl border border-[#323047] group">
       {youtubeId ? (
         // Trường hợp 1: Video YouTube
         <div className="w-full h-full relative">
-          <iframe
-            key={`${youtubeId}-${seekStart}`}
-            src={`https://www.youtube-nocookie.com/embed/${youtubeId}?rel=0&modestbranding=1&enablejsapi=1${seekStart > 0 ? `&start=${seekStart}&autoplay=1` : ''}`}
-            title={title || 'YouTube video player'}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-            className="w-full h-full border-0"
-          />
-          <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity">
-            <a
-              href={videoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/70 hover:bg-black text-white text-xs font-medium backdrop-blur-sm shadow"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              Mở trên YouTube
-            </a>
-          </div>
+          {failed ? <div role="alert" className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-white">
+            <p>Không phát được video nhúng. Bạn có thể mở video trên YouTube.</p>
+            <a href={videoUrl} target="_blank" rel="noopener noreferrer" className="underline">Mở video</a>
+            <button type="button" onClick={() => setFailed(false)} className="underline">Thử lại</button>
+          </div> : <YouTubePlayer
+            ref={player} width="100%" height="100%" controls playsinline playing={playing}
+            url={'https://www.youtube-nocookie.com/embed/'+youtubeId}
+            config={{playerVars: {start:seekStart, rel:0}}}
+            onDuration={onDuration}
+            onReady={() => {
+              const frame = player.current?.getInternalPlayer()?.getIframe?.()
+              if (frame) frame.title = title || 'Video bài giảng'
+            }}
+            onPlay={() => { started.current = true; setPlaying(true); onPlay?.() }}
+            onPause={() => {
+              setPlaying(false)
+              const duration = player.current?.getDuration() || 0
+              const position = player.current?.getCurrentTime() || 0
+              if (started.current && duration > 0 && position > 0) onProgress?.(100*position/duration,position,true)
+            }}
+            onProgress={({played,playedSeconds}) => {
+              if (started.current && playedSeconds > 0 && Number.isFinite(played)) onProgress?.(played*100,playedSeconds)
+            }}
+            onEnded={() => {setPlaying(false); onEnded?.()}}
+            onError={() => {setPlaying(false); setFailed(true)}}
+          />}
         </div>
       ) : videoUrl ? (
         // Trường hợp 2: Video HTML5 trực tiếp (MP4, WebM, ...)
@@ -125,13 +157,14 @@ export default function VideoPlayer({
           src={videoUrl}
           controls
           className="w-full h-full object-contain"
-          onTimeUpdate={handleTimeUpdate}
-          onPlay={onPlay}
+          onTimeUpdate={() => handleTimeUpdate()}
+          onPause={() => handleTimeUpdate(true)}
+          onPlay={() => { started.current = true; onPlay?.() }}
           onEnded={onEnded}
         />
       ) : (
         // Trường hợp 3: Chưa có video bài giảng
-        <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground space-y-3 p-6 text-center bg-slate-950">
+        <div className="w-full h-full flex flex-col items-center justify-center text-slate-300 space-y-3 p-6 text-center bg-[#10101b]">
           <div className="w-16 h-16 rounded-lg bg-slate-800/80 border border-slate-700/80 flex items-center justify-center text-muted-foreground shadow-inner">
             <VideoIcon className="w-8 h-8 text-brand-400" />
           </div>

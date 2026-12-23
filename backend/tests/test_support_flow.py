@@ -20,7 +20,7 @@ def test_ticket_visibility_and_single_resolution():
     with Session(engine) as session:
         db = AsyncMock()
         db.add = Mock(side_effect=session.add)
-        for method in ("get", "execute", "flush"):
+        for method in ("get", "execute", "flush", "scalars"):
             getattr(db, method).side_effect = getattr(session, method)
         users = [User(id=i, role=role, name="QA", email=f"{i}@example.org", hashed_password="disabled")
                  for i, role in enumerate((UserRole.student, UserRole.instructor, UserRole.admin), start=1)]
@@ -28,6 +28,7 @@ def test_ticket_visibility_and_single_resolution():
         student, instructor, admin = users
         run = asyncio.run
         ticket = run(open_ticket(TicketInput(subject="Support", message="Need help"), student, db))
+        assert session.query(Notification).one().user_id == admin.id
         assert len(run(list_tickets("open", None, student, db))["data"]) == 1
         assert not run(list_tickets("open", None, instructor, db))["data"]
         assert len(run(list_tickets("open", None, admin, db))["data"]) == 1

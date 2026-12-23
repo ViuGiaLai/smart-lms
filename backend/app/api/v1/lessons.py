@@ -3,23 +3,24 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text
 
 from app.core.cache import invalidate_course_caches
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_active_user, require_instructor
 from app.models.course import Course, CourseStatus
-from app.models.learning_event import LearningEvent
 from app.models.lesson import Lesson
+from app.services.lesson_order import ordered_lessons
 from app.models.lesson_material import LessonMaterial
 from app.models.progress import Progress
 from app.models.quiz import Quiz
-from app.models.user import User
+from pydantic import BaseModel, ConfigDict, Field
+from app.services.answer_feedback import explain_answer
+from app.models.user import User, UserRole
 from app.schemas.course import LessonCreate, LessonUpdate, LessonResponse
-from app.services.ai_quota import enforce_ai_quota
+from app.services.lesson_review import refresh_review_context, review_status
+from app.services.course_service import has_lesson_content
 from app.services.enrollment_service import require_course_access
 from app.services.object_storage import resolve_media_url
 
@@ -67,10 +68,10 @@ async def list_lessons(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LessonResponse]:
-    """List all lessons for a course ordered by order_index."""
+    """List all lessons for a course in curriculum order."""
     await require_course_access(db, current_user, course_id)
     result = await db.execute(
-        select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.order_index)
+        ordered_lessons(course_id, Lesson)
     )
     return [await _lesson_response(lesson) for lesson in result.scalars()]
 
@@ -99,7 +100,12 @@ async def create_lesson(
     if role_str != "admin" and course.instructor_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
+    if not payload.title.strip():
+        raise HTTPException(422, "Hãy nhập tên bài học.")
     lesson = Lesson(course_id=course_id, **payload.model_dump())
+    lesson.title = payload.title.strip()
+    if course.status == CourseStatus.published and not has_lesson_content(lesson):
+        raise HTTPException(422, "Hãy thêm nội dung bài đọc, liên kết hoặc phụ đề trước khi đưa bài vào khóa đã xuất bản.")
     lesson.youtube_video_id = _youtube_video_id(lesson.video_url)
     db.add(lesson)
     await db.flush()
@@ -123,6 +129,14 @@ async def update_lesson(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
     lesson = await _get_lesson_or_404(lesson_id, course_id, db)
+    if "title" in payload.model_fields_set:
+        if not (payload.title or "").strip():
+            raise HTTPException(422, "Hãy nhập tên bài học.")
+        payload.title = payload.title.strip()
+    if any(key in payload.model_fields_set and getattr(payload, key) is None for key in ("duration", "order_index")):
+        raise HTTPException(422, "Thời lượng và thứ tự bài học phải là số.")
+    previous_title = lesson.title
+    previous_video_url = lesson.video_url
     previous_video_id = lesson.youtube_video_id or _youtube_video_id(lesson.video_url)
     previous_transcript = lesson.transcript
     for field, value in payload.model_dump(exclude_unset=True).items():
@@ -135,7 +149,7 @@ async def update_lesson(
         video_id = _youtube_video_id(lesson.video_url)
         lesson.youtube_video_id = video_id
         lesson.source_type = "youtube" if video_id else ("external" if lesson.video_url else "manual")
-        if video_id != previous_video_id:
+        if video_id != previous_video_id or (not video_id and lesson.video_url != previous_video_url):
             lesson.subtitle_status = "none"
             lesson.subtitle_language = None
             lesson.subtitle_srt = None
@@ -144,7 +158,16 @@ async def update_lesson(
             # Preserve a replacement written in the same edit, never reuse old subtitles.
             if "transcript" not in payload.model_fields_set or lesson.transcript == previous_transcript:
                 lesson.transcript = None
+    if course.status == CourseStatus.published and not has_lesson_content(lesson):
+        with db.no_autoflush:
+            available = await db.scalar(select(LessonMaterial.id).where(
+                LessonMaterial.lesson_id == lesson_id, LessonMaterial.status == "ready",
+            ).limit(1))
+        if not available:
+            raise HTTPException(409, "Bài đang xuất bản cần có nội dung. Hãy thêm bài đọc hoặc học liệu trước khi xóa nội dung cũ.")
     await db.flush()
+    if previous_title != lesson.title:
+        await refresh_review_context(db, course_id, lesson_id)
     await db.refresh(lesson)
     await db.commit()
     await invalidate_course_caches()
@@ -164,6 +187,12 @@ async def delete_lesson(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your course")
 
     lesson = await _get_lesson_or_404(lesson_id, course_id, db)
+    if course.status == CourseStatus.published and lesson.is_required:
+        another_required = await db.scalar(select(Lesson.id).where(
+            Lesson.course_id == course_id, Lesson.id != lesson_id, Lesson.is_required.is_(True),
+        ).limit(1))
+        if not another_required:
+            raise HTTPException(409, "Đây là bài bắt buộc cuối cùng. Hãy chọn bài bắt buộc khác trong Điều kiện khóa học trước khi xóa.")
     for resource in (Progress, Quiz, LessonMaterial):
         if await db.scalar(select(resource.id).where(resource.lesson_id == lesson.id).limit(1)):
             raise HTTPException(409, "Bài học đã có tiến độ, đề kiểm tra hoặc học liệu. Hãy giữ bài học để bảo toàn dữ liệu.")
@@ -173,100 +202,52 @@ async def delete_lesson(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{lesson_id}/summarize")
-async def summarize_lesson(
-    course_id: int,
-    lesson_id: int,
+@router.get("/{lesson_id}/summarize")
+async def read_review(
+    course_id: int, lesson_id: int,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Tóm tắt bài học thành điểm chính, flashcards và từ khóa bằng AI.
-    Tổng hợp nội dung từ video transcript, tài liệu đính kèm (document chunks) hoặc bài học.
-    """
     await require_course_access(db, current_user, course_id)
-    await enforce_ai_quota(db, current_user.id, "summarizer")
+    await _get_lesson_or_404(lesson_id, course_id, db)
+    return await review_status(db, lesson_id)
 
-    lesson = await _get_lesson_or_404(lesson_id, course_id, db)
 
-    # 1. Thu thập nội dung bài học
-    parts: list[str] = []
-    if lesson.transcript and len(lesson.transcript.strip()) > 30:
-        parts.append(f"Phụ đề / Transcript video:\n{lesson.transcript.strip()}")
+@router.post("/{lesson_id}/summarize")
+async def summarize_lesson(
+    course_id: int, lesson_id: int, retry: bool = False,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_course_access(db, current_user, course_id)
+    await _get_lesson_or_404(lesson_id, course_id, db)
+    if retry:
+        await db.execute(text("""
+            UPDATE lesson_reviews SET state='queued',due_at=now()
+            WHERE lesson_id=:id AND state='failed' AND due_at<=now()
+        """), {"id": lesson_id})
+    return await review_status(db, lesson_id, prepare=True)
 
-    # 2. Lấy chunks tài liệu từ pgvector
-    try:
-        async with db.begin_nested():
-            chunks_res = await db.execute(
-                text(
-                    "SELECT content FROM document_chunks "
-                    "WHERE lesson_id = :lesson_id "
-                    "ORDER BY id ASC LIMIT 25"
-                ),
-                {"lesson_id": lesson_id},
-            )
-            chunk_texts = [r[0] for r in chunks_res.fetchall() if r[0]]
-        if chunk_texts:
-            parts.append("Tài liệu bài học:\n" + "\n\n".join(chunk_texts))
-    except Exception:
-        # Bảng chưa có hoặc truy vấn lỗi thì bỏ qua phần chunk
-        pass
 
-    if not parts and (description := (lesson.description or "").strip()):
-        parts.append(f"Nội dung bài học:\n{description}")
+class PracticeResponse(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    question: str = Field(min_length=1, max_length=2000)
+    response: str = Field(min_length=1, max_length=2000)
 
-    full_text = "\n\n".join(parts).strip()
-    if not full_text:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Bài học chưa có nội dung văn bản, video transcript hoặc tài liệu số hóa để AI tóm tắt.",
-        )
 
-    # 3. Gửi sang AI Service
-    url = f"{settings.AI_SERVICE_URL.rstrip('/')}/api/v1/summarizer/summarize"
-    role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    headers = {
-        "X-User-Id": str(current_user.id),
-        "X-User-Role": role_str,
-        **settings.ai_service_headers,
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=settings.AI_SERVICE_TIMEOUT) as client:
-            res = await client.post(
-                url,
-                json={
-                    "content": full_text[:35000],
-                    "num_key_points": 8,
-                    "num_flashcards": 6,
-                    "lesson_id": lesson_id,
-                },
-                headers=headers,
-            )
-        if res.status_code >= 400:
-            detail = "AI Service không thể tóm tắt bài giảng"
-            try:
-                detail = res.json().get("detail", detail)
-            except Exception:
-                pass
-            raise HTTPException(status_code=res.status_code, detail=str(detail))
-        summary_result = res.json()
-    except httpx.RequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Không thể kết nối đến AI Service: {str(exc)}",
-        )
-
-    # 4. Ghi nhận sự kiện học tập
-    db.add(
-        LearningEvent(
-            user_id=current_user.id,
-            course_id=course_id,
-            lesson_id=lesson_id,
-            event_type="ai_summary",
-            event_metadata={"lesson_title": lesson.title},
-        )
-    )
-    await db.commit()
-
-    return {"success": True, "data": summary_result}
+@router.post("/{lesson_id}/practice")
+async def practice_lesson(
+    course_id: int, lesson_id: int, data: PracticeResponse,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.role != UserRole.student:
+        raise HTTPException(403, "Chỉ học viên được luyện tập.")
+    await require_course_access(db, current_user, course_id)
+    await _get_lesson_or_404(lesson_id, course_id, db)
+    review = await review_status(db, lesson_id)
+    cards = (review["data"] or {}).get("flashcards", [])
+    matches = [c for c in cards if c.get("question", "").strip() == data.question]
+    if review["state"] != "ready" or len(matches) != 1 or not matches[0].get("answer"):
+        raise HTTPException(409, "Bộ thẻ đã thay đổi. Hãy tải lại bài học.")
+    return await explain_answer(db, current_user, matches[0], data.response)

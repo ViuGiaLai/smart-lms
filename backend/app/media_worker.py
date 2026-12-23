@@ -54,6 +54,15 @@ async def process_next(client: httpx.AsyncClient) -> bool:
                     files={"file": (material.title, source, material.mime_type or "application/octet-stream")},
                 )
             response.raise_for_status()
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            # No connection was established. Keep the job queued until AI is reachable.
+            raise
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code in (429, 502, 503, 504):
+                raise
+            logger.warning("Document rejected for material %s (HTTP %s)", material.id, error.response.status_code)
+            material.status = "failed"
+            material.error_message = "Không thể xử lý tài liệu. Kiểm tra định dạng tệp hoặc thử lại."
         except Exception:
             logger.exception("Document processing failed for material %s", material.id)
             material.status = "failed"
@@ -67,10 +76,18 @@ async def process_next(client: httpx.AsyncClient) -> bool:
 async def main() -> None:
     try:
         async with httpx.AsyncClient(timeout=settings.AI_SERVICE_TIMEOUT) as client:
+            pause = 5
             while True:
                 try:
-                    if await process_next(client):
+                    worked = await process_next(client)
+                    pause = 5
+                    if worked:
                         continue
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.HTTPStatusError):
+                    logger.warning("AI unavailable. Document remains queued, retry in %ss", pause)
+                    await asyncio.sleep(pause)
+                    pause = min(120, pause * 2)
+                    continue
                 except Exception:
                     logger.exception("Could not claim a queued document")
                 await asyncio.sleep(3)

@@ -1,16 +1,26 @@
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+
+from app.services.search_text import matches_text
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Annotated
 
+from app.api.v1.notifications import notify
 from app.core.database import get_db
 from app.core.security import require_instructor
 from app.models.course import Course, CourseStatus
 from app.models.course_section import CourseSection
+from app.models.quiz import Quiz
+from app.models.teaching import ClassGradePolicy
 from app.models.lesson import Lesson
+from app.services.lesson_order import ordered_lessons
+from app.models.outcomes import Certificate, EnrollmentRequest
 from app.models.user import User, UserRole
 from app.services.audit_service import record_change
+from app.services.completion import check_admission
 from app.services.enrollment_service import ensure_enrollment
 
 router = APIRouter(prefix="/courses/{course_id}/curriculum", tags=["Curriculum"])
@@ -129,3 +139,162 @@ async def save_order(course_id: int, payload: CurriculumOrder, user: User = Depe
             lesson.order_index = lesson_index
             lesson_index += 1
     return {"saved": True}
+
+
+class CourseRules(BaseModel):
+    minimum_grade: int = Field(ge=0, le=10)
+    certificate_enabled: bool
+    required_lessons: list[int]
+    optional_quizzes: list[int] | None = None
+    enrollment_limit: int | None = Field(None, ge=1)
+    enrollment_deadline: AwareDatetime | None = None
+    approval_required: bool = False
+    prerequisite_id: int | None = Field(None, gt=0)
+
+
+async def check_manager(db, user, course_id):
+    course = await db.get(Course, course_id)
+    if not course or (user.role != UserRole.admin and course.instructor_id != user.id):
+        raise HTTPException(404, "Không tìm thấy khóa học.")
+    return course
+
+
+def pending_for(course_id):
+    return (select(User.id, User.name, EnrollmentRequest.requested_at)
+            .join(EnrollmentRequest, User.id == EnrollmentRequest.user_id)
+            .where(EnrollmentRequest.course_id == course_id, EnrollmentRequest.state == "pending"))
+
+
+async def records_page(db, course_id, kind, q, offset, size):
+    if kind == "admissions":
+        query = pending_for(course_id).order_by(EnrollmentRequest.requested_at, User.id)
+        if q:
+            query = query.where(matches_text(User.name, q))
+        rows = (await db.execute(query.offset(offset).limit(size + 1))).all()
+        items = [{"id": x.id, "name": x.name, "requestedAt": x.requested_at} for x in rows[:size]]
+    else:
+        query = (select(Certificate, User.name).join(User, Certificate.user_id == User.id)
+                 .where(Certificate.course_id == course_id).order_by(Certificate.id.desc()))
+        if q:
+            query = query.where(matches_text(User.name, q) | Certificate.code.icontains(q, autoescape=True))
+        rows = (await db.execute(query.offset(offset).limit(size + 1))).all()
+        items = [{"id": x.id, "name": name, "code": x.code, "issued": x.issued_at,
+                  "revoked": x.revoked_at, "reason": x.reason} for x, name in rows[:size]]
+    return {"data": items, "nextOffset": offset + size if len(rows) > size else None}
+
+
+@router.get("/records")
+async def records(course_id: int, kind: Literal["admissions", "certificates"], q: str = Query("", max_length=100),
+                  offset: int = Query(0, ge=0), user: User = Depends(require_instructor), db: AsyncSession = Depends(get_db)):
+    await check_manager(db, user, course_id)
+    return await records_page(db, course_id, kind, q.strip(), offset, 15)
+
+
+@router.get("/rules")
+async def rules(course_id: int, user: User = Depends(require_instructor), db: AsyncSession = Depends(get_db),
+                summary: bool = False):
+    course = await check_manager(db, user, course_id)
+    lessons = (await db.execute(ordered_lessons(course_id, Lesson.id, Lesson.title, Lesson.is_required))).all()
+    quizzes = (await db.execute(select(Quiz.id, Quiz.title, Quiz.is_required, Quiz.lesson_id)
+                               .where(Quiz.course_id == course_id).order_by(Quiz.id))).all()
+    result = {"quizzes": [{"id": q.id, "title": q.title, "lessonId": q.lesson_id} for q in quizzes],
+              "rules": {**{key: getattr(course, key) for key in CourseRules.model_fields
+                           if key not in {"required_lessons", "optional_quizzes"}},
+                        "optional_quizzes": [q.id for q in quizzes if not q.is_required],
+                        "required_lessons": [x.id for x in lessons if x.is_required]},
+              "lessons": [{"id": x.id, "title": x.title} for x in lessons],
+              "pendingCount": await db.scalar(pending_for(course_id).with_only_columns(func.count(User.id)))}
+    if not summary:
+        result["requests"] = (await records_page(db, course_id, "admissions", "", 0, 50))["data"]
+        result["certificates"] = (await records_page(db, course_id, "certificates", "", 0, 100))["data"]
+    return result
+
+
+@router.put("/rules")
+async def save_rules(course_id: int, payload: CourseRules, user: User = Depends(require_instructor),
+                     db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import text
+    await db.execute(text("SELECT pg_advisory_xact_lock(61730438)"))
+    course = await require_editor(db, user, course_id)
+    if payload.approval_required and (course.price or course.is_internal):
+        raise HTTPException(422, "Duyệt yêu cầu chỉ áp dụng cho khóa công khai cho phép cấu hình.")
+    seen = {course_id}
+    parent = payload.prerequisite_id
+    while parent:
+        if parent in seen:
+            raise HTTPException(422, "Các khóa tiên quyết không thể phụ thuộc vòng vào nhau.")
+        seen.add(parent)
+        item = await db.get(Course, parent)
+        if not item or item.status != CourseStatus.published or item.is_internal:
+            raise HTTPException(422, "Chọn khóa tiên quyết công khai đã xuất bản.")
+        parent = item.prerequisite_id
+    lessons = list(await db.scalars(select(Lesson).where(Lesson.course_id == course_id)))
+    required = set(payload.required_lessons)
+    if (lessons and not required) or not required.issubset({lesson.id for lesson in lessons}):
+        raise HTTPException(422, "Chọn ít nhất một bài bắt buộc thuộc khóa này.")
+    if payload.optional_quizzes is not None:
+        quizzes = list(await db.scalars(select(Quiz).where(Quiz.course_id == course_id)
+                                       .order_by(Quiz.id).with_for_update()))
+        optional = set(payload.optional_quizzes)
+        if not optional.issubset({q.id for q in quizzes}):
+            raise HTTPException(422, "Đề tự luyện phải thuộc khóa học đang chỉnh sửa.")
+        if optional and await db.scalar(select(ClassGradePolicy.class_id).where(
+            ClassGradePolicy.midterm_quiz_id.in_(optional) | ClassGradePolicy.final_quiz_id.in_(optional)
+        ).limit(1)):
+            raise HTTPException(409, "Đề giữa kỳ hoặc cuối kỳ đang dùng trong bảng điểm lớp phải là đề bắt buộc.")
+        for quiz in quizzes:
+            quiz.is_required = quiz.id not in optional
+    for lesson in lessons:
+        lesson.is_required = lesson.id in required
+    for key, value in payload.model_dump(exclude={"required_lessons", "optional_quizzes"}).items():
+        setattr(course, key, value)
+    record_change(db, user.id, "course.rules", "course", course_id, rules=payload.model_dump(mode="json"))
+    return {"saved": True}
+
+
+class Decision(BaseModel):
+    approve: bool
+    requestedAt: AwareDatetime | None = None
+
+
+@router.post("/requests/{student_id}")
+async def decide(course_id: int, student_id: int, payload: Decision, user: User = Depends(require_instructor),
+                 db: AsyncSession = Depends(get_db)):
+    course = await require_editor(db, user, course_id)
+    request = await db.get(EnrollmentRequest, (course_id, student_id), with_for_update=True)
+    if not request or request.state != "pending":
+        raise HTTPException(409, "Yêu cầu không còn chờ duyệt.")
+    if payload.requestedAt and request.requested_at != payload.requestedAt:
+        raise HTTPException(409, "Học viên đã gửi yêu cầu mới. Tải lại trước khi duyệt.")
+    if payload.approve:
+        student = await db.get(User, student_id)
+        if not student or not student.is_active or student.role != UserRole.student:
+            raise HTTPException(409, "Tài khoản học viên không còn hoạt động hoặc đã đổi vai trò.")
+        if course.is_internal or course.status != CourseStatus.published:
+            raise HTTPException(409, "Khóa học không còn mở ghi danh.")
+        await ensure_enrollment(db, student_id, course_id)
+    request.state = "approved" if payload.approve else "rejected"
+    request.reviewed_at = datetime.now(timezone.utc)
+    request.reviewer_id = user.id
+    notify(db, student_id, ("Đã duyệt ghi danh " if payload.approve else "Đã từ chối ghi danh ") + course.title,
+           f"/courses/{course_id}")
+    record_change(db, user.id, "course.admission", "course", course_id, studentId=student_id, state=request.state)
+    return {"state": request.state}
+
+
+class Revoke(BaseModel):
+    reason: str = Field(min_length=3, max_length=500, pattern=r"\S.{1,}\S")
+
+
+@router.post("/certificates/{entry_id}/revoke")
+async def revoke(course_id: int, entry_id: int, payload: Revoke, user: User = Depends(require_instructor),
+                 db: AsyncSession = Depends(get_db)):
+    await require_editor(db, user, course_id)
+    entry = await db.get(Certificate, entry_id, with_for_update=True)
+    if not entry or entry.course_id != course_id or entry.revoked_at:
+        raise HTTPException(409, "Không tìm thấy chứng nhận còn hiệu lực.")
+    entry.revoked_at = datetime.now(timezone.utc)
+    entry.reason = payload.reason.strip()
+    record_change(db, user.id, "certificate.revoke", "certificate", entry.id, reason=entry.reason)
+    notify(db, entry.user_id, "Chứng nhận đã bị thu hồi. " + entry.reason, f"/certificates/{course_id}")
+    return {"revoked": True}

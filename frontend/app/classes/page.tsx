@@ -15,6 +15,7 @@ import { useAuth } from '@/lib/auth-context'
 const endpoint = '/api/v1/classes'
 const panel = 'space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5'
 type ClassItem = {
+  facilitating?: boolean
   id: number; name: string; code: string; course_id: number; course_title: string; semester_id: number
   semester_name: string; instructor_name: string; starts_on: string; ends_on: string; is_open: boolean
 }
@@ -64,7 +65,7 @@ function ClassWorkspace({ owner, teaching }: { owner: string; teaching: boolean 
 
   return <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-5 lg:p-6">
     <PageHeader title={teaching ? 'Quản lý lớp học' : 'Lớp học của tôi'} description={teaching ?
-      'Tổ chức lớp theo khóa học và học kỳ. Mời học viên bằng mã tham gia.' : 'Tham gia lớp bằng mã được giảng viên cấp và xem lịch của từng lớp.'} />
+      'Tổ chức lớp theo khóa học. Mời học viên bằng mã tham gia.' : 'Tham gia lớp bằng mã được giảng viên cấp và xem lịch của từng lớp.'} />
     {teaching ? <Button type="button" onClick={() => { setNotice(''); setEditor('new') }}>Tạo lớp học</Button> :
       <form className={panel} onSubmit={join}>
         <div className="flex flex-wrap items-end gap-3">
@@ -101,8 +102,9 @@ function ClassWorkspace({ owner, teaching }: { owner: string; teaching: boolean 
           </div>
           {teaching ? <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setRoster(roster === row.id ? null : row.id)}>Học viên</Button>
+            {row.facilitating ? <Button asChild size="sm"><Link href={`/classes/${row.id}#meetings`}>Lịch và điểm danh</Link></Button> : <>
             <Button type="button" size="sm" variant="outline" onClick={() => { setNotice(''); setEditor(row) }}>Chỉnh sửa</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={() => { setNotice(''); setError(''); setRotate(row.id) }}>Đổi mã mời</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => { setNotice(''); setError(''); setRotate(row.id) }}>Đổi mã mời</Button></>}
           </div> : <Button asChild size="sm" variant="outline"><Link href={`/classes/${row.id}`}>Mở lớp học</Link></Button>}
         </div>
         {teaching && rotate === row.id && <EditorDialog title="Đổi mã mời" busy={busy} close={() => { setRotate(null); setError('') }}>
@@ -130,7 +132,7 @@ function ClassWorkspace({ owner, teaching }: { owner: string; teaching: boolean 
 function ClassEditor({ item, owner, onSaved, onCancel }: { item?: ClassItem; owner: string; onSaved: (invite?: string) => Promise<void>; onCancel: () => void }) {
   const [year, setYear] = useState<CatalogItem>()
   const [semester, setSemester] = useState<CatalogItem>()
-  const [newSemester, setNewSemester] = useState(!item)
+  const [newSemester, setNewSemester] = useState(false)
   const [course, setCourse] = useState<CourseOption>()
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
@@ -176,11 +178,12 @@ function ClassEditor({ item, owner, onSaved, onCancel }: { item?: ClassItem; own
       </div>}
     </div>}
     {newSemester ? <div className="grid items-start gap-3 sm:grid-cols-2">
+      <Button className="sm:col-span-2" type="button" variant="ghost" onClick={() => setNewSemester(false)}>Giữ lịch mặc định</Button>
       <AcademicSelect kind="academic_year" value={year} onChange={(chosen) => { setYear(chosen); setSemester(undefined) }} disabled={busy} />
       <AcademicSelect key={year?.id} kind="semester" parentId={year?.id} value={semester} onChange={setSemester} disabled={busy} />
     </div> : <div className="flex flex-wrap items-center gap-2 text-sm">
-      <p>Học kỳ · {item?.semester_name}</p>
-      <Button type="button" variant="ghost" size="sm" onClick={() => setNewSemester(true)}>Đổi học kỳ</Button>
+      <p>{item?.semester_name || 'Theo ngày bắt đầu và kết thúc lớp'}</p>
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setNewSemester(true)}>Chọn học kỳ (tùy chọn)</Button>
     </div>}
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="space-y-1 text-sm font-medium">Ngày bắt đầu<input name="start" type="date" className={fieldClass} defaultValue={item?.starts_on} required /></label>

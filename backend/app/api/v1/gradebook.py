@@ -18,19 +18,25 @@ from app.models.user import User, UserRole
 from app.services.audit_service import record_change
 
 router = APIRouter(prefix="/classes/{class_id}/gradebook", tags=["Gradebook"])
-COMPONENTS = ("assignments", "quizzes", "final")
+COMPONENTS = ("assignments", "quizzes", "midterm", "final")
 
 
 class PolicyInput(BaseModel):
     assignments: int = Field(ge=0, le=100)
     quizzes: int = Field(ge=0, le=100)
+    midterm: int = Field(0, ge=0, le=100)
+    midterm_quiz_id: int | None = Field(None, gt=0)
     final: int = Field(ge=0, le=100)
     final_quiz_id: int | None = Field(None, gt=0)
 
     @model_validator(mode="after")
     def validate_weights(self):
-        if self.assignments + self.quizzes + self.final != 100:
+        if self.assignments + self.quizzes + self.midterm + self.final != 100:
             raise ValueError("Tổng trọng số phải bằng 100%.")
+        if self.midterm and not self.midterm_quiz_id:
+            raise ValueError("Chọn đề giữa kỳ.")
+        if self.midterm_quiz_id and self.midterm_quiz_id == self.final_quiz_id:
+            raise ValueError("Đề giữa kỳ và cuối khóa phải khác nhau.")
         if self.final and self.final_quiz_id is None:
             raise ValueError("Chọn đề cuối khóa trước khi đặt trọng số.")
         return self
@@ -46,7 +52,7 @@ def component(items: list[dict]) -> dict:
 def calculate_total(components: dict, weights: dict) -> float | None:
     weighted = Decimal(0)
     for name in COMPONENTS:
-        if not weights[name]:
+        if not weights.get(name):
             continue
         score = components[name]["score"]
         if score is None:
@@ -66,7 +72,7 @@ async def calculate_rows(db: AsyncSession, classroom, policy: ClassGradePolicy |
         Assignment.course_id == classroom.course_id,
         Assignment.class_id.is_(None) | (Assignment.class_id == classroom.id)
     ).order_by(Assignment.id))).all()
-    quizzes = (await db.scalars(select(Quiz).where(Quiz.course_id == classroom.course_id).order_by(Quiz.id))).all()
+    quizzes = (await db.scalars(select(Quiz).where(Quiz.course_id == classroom.course_id, Quiz.is_required).order_by(Quiz.id))).all()
     latest = {}
     for entry in await db.scalars(select(AssignmentSubmission).where(
         AssignmentSubmission.student_id.in_(member_ids),
@@ -75,7 +81,7 @@ async def calculate_rows(db: AsyncSession, classroom, policy: ClassGradePolicy |
         latest.setdefault((entry.student_id, entry.assignment_id), entry)
     best = dict(((student, quiz), float(score)) for student, quiz, score in (await db.execute(
         select(QuizSubmission.user_id, QuizSubmission.quiz_id, func.max(QuizSubmission.score))
-        .where(QuizSubmission.user_id.in_(member_ids), QuizSubmission.quiz_id.in_([quiz.id for quiz in quizzes]))
+        .where(QuizSubmission.pending_review.is_(False), QuizSubmission.user_id.in_(member_ids), QuizSubmission.quiz_id.in_([quiz.id for quiz in quizzes]))
         .group_by(QuizSubmission.user_id, QuizSubmission.quiz_id)
     )).all())
     exemptions = {(e.student_id, e.assignment_id): e.reason for e in await db.scalars(
@@ -94,6 +100,8 @@ async def calculate_rows(db: AsyncSession, classroom, policy: ClassGradePolicy |
             items["assignments"].append({"id": task.id, "title": task.title, "score": score, "state": state})
         for quiz in quizzes:
             key = "final" if policy and policy.final_quiz_id == quiz.id else "quizzes"
+            if policy and policy.midterm_quiz_id == quiz.id:
+                key = "midterm"
             raw = best.get((student_id, quiz.id))
             items[key].append({"id": quiz.id, "title": quiz.title, "score": raw * 10 if raw is not None else None,
                                "state": "missing" if raw is None else "graded"})
@@ -116,9 +124,9 @@ async def get_gradebook(class_id: int, user: User = Depends(get_current_active_u
         return {"result": published.result if published else None, "publishedAt": published.published_at if published else None}
     classroom = await class_for_editor(db, user, class_id)
     policy = await db.get(ClassGradePolicy, class_id)
-    quizzes = (await db.execute(select(Quiz.id, Quiz.title).where(Quiz.course_id == classroom.course_id).order_by(Quiz.id))).all()
+    quizzes = (await db.execute(select(Quiz.id, Quiz.title).where(Quiz.course_id == classroom.course_id, Quiz.is_required).order_by(Quiz.id))).all()
     return {"rows": await calculate_rows(db, classroom, policy),
-            "policy": {**policy.weights, "final_quiz_id": policy.final_quiz_id} if policy else None,
+            "policy": {"midterm": 0, **policy.weights, "midterm_quiz_id": policy.midterm_quiz_id, "final_quiz_id": policy.final_quiz_id} if policy else None,
             "quizzes": [{"id": quiz.id, "title": quiz.title} for quiz in quizzes]}
 
 
@@ -126,14 +134,15 @@ async def get_gradebook(class_id: int, user: User = Depends(get_current_active_u
 async def save_policy(class_id: int, payload: PolicyInput, user: User = Depends(require_instructor),
                       db: AsyncSession = Depends(get_db)):
     classroom = await class_for_editor(db, user, class_id)
-    if payload.final_quiz_id is not None:
-        quiz = await db.get(Quiz, payload.final_quiz_id)
-        if not quiz or quiz.course_id != classroom.course_id:
-            raise HTTPException(422, "Đề cuối khóa phải thuộc khóa học của lớp.")
+    for quiz_id in sorted({qid for qid in (payload.midterm_quiz_id, payload.final_quiz_id) if qid}):
+        quiz = await db.get(Quiz, quiz_id, with_for_update=True)
+        if not quiz or quiz.course_id != classroom.course_id or not quiz.is_required:
+            raise HTTPException(422, "Chọn đề bắt buộc thuộc khóa học của lớp cho giữa kỳ và cuối kỳ.")
     previous = await db.get(ClassGradePolicy, class_id)
-    old = {**previous.weights, "final_quiz_id": previous.final_quiz_id} if previous else None
+    old = {**previous.weights, "midterm_quiz_id": previous.midterm_quiz_id, "final_quiz_id": previous.final_quiz_id} if previous else None
     policy = previous or ClassGradePolicy(class_id=class_id)
-    policy.weights = payload.model_dump(exclude={"final_quiz_id"})
+    policy.weights = payload.model_dump(exclude={"final_quiz_id", "midterm_quiz_id"})
+    policy.midterm_quiz_id = payload.midterm_quiz_id
     policy.final_quiz_id = payload.final_quiz_id
     db.add(policy)
     record_change(db, user.id, "gradebook.policy", "class", class_id, previous=old, current=payload.model_dump())
@@ -156,7 +165,7 @@ async def publish_gradebook(class_id: int, user: User = Depends(require_instruct
                 .where(PublishedClassGrade.class_id == class_id))}
     for row in rows:
         student_id = row["studentId"]
-        result = {"components": row["components"], "total": row["total"], "weights": policy.weights}
+        result = {"components": row["components"], "total": row["total"], "weights": policy.weights, "midterm": policy.midterm_quiz_id, "final": policy.final_quiz_id}
         entry = existing.get(student_id)
         if entry and entry.result == result:
             continue
@@ -214,7 +223,7 @@ async def request_review(class_id: int, payload: ReviewDecision, user: User = De
         raise HTTPException(409, "Bạn đã gửi phúc khảo cho lần công bố này.")
     db.add(ClassGradeAppeal(class_id=class_id, student_id=user.id, published_at=grade.published_at, reason=payload.reason.strip()))
     teacher = await db.scalar(select(Course.instructor_id).join(CourseClass, CourseClass.course_id == Course.id).where(CourseClass.id == class_id))
-    notify(db, teacher, "Có yêu cầu phúc khảo mới", f"/classes/{class_id}#gradebook")
+    notify(db, teacher, "Có yêu cầu phúc khảo mới", f"/classes/{class_id}#appeals")
     return {"success": True}
 
 
@@ -229,7 +238,7 @@ async def review_appeal(class_id: int, student_id: int, payload: ReviewDecision,
     entry.reviewer_id = user.id
     entry.reviewed_at = datetime.now(timezone.utc)
     record_change(db, user.id, "gradebook.review", "class", class_id, studentId=student_id)
-    notify(db, student_id, "Đã có phản hồi phúc khảo", f"/classes/{class_id}#gradebook")
+    notify(db, student_id, "Đã có phản hồi phúc khảo", f"/classes/{class_id}#appeals")
     return {"success": True}
 
 

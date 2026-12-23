@@ -27,6 +27,7 @@ class DiscoveryJob(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    converted_course_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("courses.id", ondelete="SET NULL"))
     topic: Mapped[str] = mapped_column(String(512), nullable=False)
     target_level: Mapped[str | None] = mapped_column(String(100), nullable=True)
     domain_category: Mapped[str | None] = mapped_column(String(100), nullable=True)

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Clock3, FileText, Play, ThumbsDown, ThumbsUp, User } from 'lucide-react';
 import StreamingText from './StreamingText';
 import { ChatMessage as ChatMessageType, ChatSourceRef } from '@/types';
+import { clock } from '@/components/course/video-study';
 import { aiTutorApi } from '@/lib/api';
 
 interface ChatMessageProps {
@@ -19,9 +20,21 @@ function asSource(value: string | ChatSourceRef): ChatSourceRef | null {
   return typeof value === 'string' ? null : value;
 }
 
-export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
+function isDocument(source: ChatSourceRef) {
+  return source.page != null || ['pdf', 'slide', 'document'].includes(source.source_type ?? '') ||
+    [source.filename, source.document_id].some(name => /\.(pdf|docx?|pptx?|xlsx?)(?:$|[?#])/i.test(name ?? ''))
+}
+
+function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
   const isUser = message.role === 'user';
   const sources = message.metadata?.sources ?? [];
+  const [openSource, setOpenSource] = useState<number | null>(null);
+  const literal = sources.some(source => asSource(source)?.source_type === 'literal_excerpt')
+  const selectedSource = openSource === null ? null : asSource(sources[openSource]);
+  const passage = React.useRef<HTMLQuoteElement>(null);
+  useEffect(() => {
+    if (openSource !== null) passage.current?.scrollIntoView({block: 'nearest'});
+  }, [openSource]);
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(message.feedback ?? null);
   const [feedbackSaving, setFeedbackSaving] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
@@ -58,6 +71,9 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
     onSeek && (!messageLessonId || !currentLessonId || messageLessonId === String(currentLessonId))
       ? onSeek
       : undefined;
+  const videoSources = sources.map(asSource).filter((s): s is ChatSourceRef =>
+    !!s && !isDocument(s) && typeof s.start_seconds === 'number' &&
+    (!currentLessonId || !s.lesson_id || String(s.lesson_id) === String(currentLessonId)))
   const sourceLessonTitle = sources
     .map((item) => asSource(item)?.lesson_title)
     .find((title): title is string => Boolean(title));
@@ -65,24 +81,25 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
   return (
     <div className={`my-3 flex ${isUser ? 'flex-row-reverse gap-3' : 'flex-row'}`}>
       {isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
           <User className="h-4 w-4" />
         </div>
       )}
 
       <div
-        className={`rounded-lg py-3 text-sm ${
+        className={`min-w-0 rounded-2xl py-3 text-sm leading-6 ${
           isUser
-            ? 'max-w-[85%] rounded-tr-none bg-primary px-4 text-primary-foreground'
-            : 'w-full max-w-none rounded-tl-none border border-border bg-card px-3 text-foreground sm:px-4'
+            ? 'max-w-[85%] rounded-tr-sm bg-accent px-4 text-accent-foreground [overflow-wrap:anywhere]'
+            : 'w-full max-w-none bg-transparent px-1 text-foreground sm:px-2'
         }`}
       >
         <StreamingText
           content={message.content}
           isStreaming={message.isStreaming}
-          renderMarkdown={!isUser}
-          inverted={isUser}
-          onTimestampSeek={isUser ? undefined : seekHere}
+          renderMarkdown={!isUser && !literal}
+          onTimestampSeek={isUser || !videoSources.length ? undefined : seekHere}
+          canSeek={seconds => videoSources.some(s =>
+            seconds >= s.start_seconds! && seconds <= (s.end_seconds ?? s.start_seconds!))}
         />
 
         {!isUser && sources.length > 0 && (
@@ -90,7 +107,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
               {sourceLessonTitle ? `Nguồn tham khảo · ${sources.length}` : `Nguồn trong bài giảng · ${sources.length}`}
             </p>
-            <div className="scrollbar-slim mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
+            <div className="mt-1.5 flex flex-wrap gap-1.5 pb-1">
               {sources.map((item, idx) => {
                 const source = asSource(item);
                 if (!source) {
@@ -105,13 +122,13 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                 }
 
                 const label =
-                  source.video_title ||
+                  (!isDocument(source) && source.video_title) ||
                   source.filename ||
                   source.document_id ||
                   `Đoạn ${source.chunk_index ?? idx + 1}`;
                 const startSeconds =
-                  typeof source.start_seconds === 'number' ? source.start_seconds : null;
-                const timestamp = source.start_timestamp;
+                  !isDocument(source) && typeof source.start_seconds === 'number' ? source.start_seconds : null;
+                const timestamp = startSeconds !== null ? source.start_timestamp || clock(startSeconds) : undefined;
                 const timeLabel =
                   timestamp && source.end_timestamp
                     ? `${timestamp}–${source.end_timestamp}`
@@ -128,6 +145,7 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
 
                 const content = (
                   <>
+                    <span>[{idx + 1}]</span>
                     {timestamp ? (
                       <Play className="h-3 w-3 shrink-0" aria-hidden />
                     ) : source.page ? (
@@ -139,18 +157,18 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                         Video · {timeLabel}
                       </span>
                     ) : source.page ? (
-                      <span className="whitespace-nowrap text-muted-foreground">{label} · trang {source.page}</span>
+                      <span className="min-w-0 truncate text-muted-foreground">{label} · trang {source.page}</span>
                     ) : <span className="max-w-[150px] truncate" title={label}>{label}</span>}
                   </>
                 );
 
                 const className =
-                  'inline-flex shrink-0 items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-1 text-xs text-muted-foreground';
+                  'inline-flex max-w-full items-center gap-1.5 rounded border border-border bg-muted/60 px-2 py-1 text-xs text-muted-foreground';
                 const interactiveClass = `${className} transition-colors hover:border-ai-300 hover:bg-ai-50 dark:hover:bg-ai-950/60 hover:text-ai-800 dark:hover:text-ai-300`;
                 const title = snippet ? `${label}${snippet ? ` — ${snippet}` : ''}` : label;
 
                 // Đoạn trích thuộc bài đang mở → tua ngay tại chỗ.
-                if (seekHere && startSeconds !== null) {
+                if (seekHere && startSeconds !== null && videoSources.includes(source)) {
                   return (
                     <button
                       key={idx}
@@ -164,6 +182,14 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                   );
                 }
 
+                if (!canReplay && snippet) {
+                  return <button key={idx} type="button" className={interactiveClass}
+                    aria-expanded={openSource === idx}
+                    aria-label={`${openSource === idx ? 'Ẩn' : 'Xem'} trích đoạn ${idx + 1} · ${label}`}
+                    onClick={() => setOpenSource(openSource === idx ? null : idx)}>
+                    {content}
+                  </button>
+                }
                 return canReplay ? (
                   <Link
                     key={idx}
@@ -180,9 +206,13 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
                 );
               })}
             </div>
+            {selectedSource?.content && <blockquote ref={passage} tabIndex={0} className="mt-2 max-h-48 scroll-mb-3 overflow-y-auto whitespace-pre-wrap break-words rounded-r-lg border-l-2 border-primary/50 bg-muted/60 px-3 py-2 text-sm leading-relaxed">
+              <span className="mb-1 block text-xs font-semibold text-primary">Trích đoạn · {selectedSource.filename || selectedSource.lesson_title || 'Bài học'}</span>
+              {selectedSource.content}
+            </blockquote>}
           </div>
         )}
-        {canRate && (
+        {canRate && !literal && (
           <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
             <span className="text-xs text-muted-foreground">Câu trả lời này có hữu ích?</span>
             <button
@@ -227,3 +257,5 @@ export default function ChatMessage({ message, onSeek, currentLessonId }: ChatMe
     </div>
   );
 }
+
+export default React.memo(ChatMessage);

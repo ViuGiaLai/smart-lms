@@ -18,7 +18,7 @@ from typing import AsyncGenerator, Iterable, List, Optional
 
 import google.generativeai as genai
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from core.config import settings
 from core.database import AsyncSessionLocal
@@ -84,8 +84,7 @@ def format_gemini_error(e: Exception) -> str:
             "Dịch vụ AI đang hết hạn mức sử dụng miễn phí (Gemini lỗi 429)"
             f"{retry}. Đây là giới hạn từ nhà cung cấp, không phải lỗi của khóa học."
         )
-    first_line = raw.splitlines()[0].strip() if raw.strip() else "lỗi không rõ"
-    return f"Gemini không phản hồi: {first_line[:300]}"
+    return "Dịch vụ AI chưa phản hồi. Vui lòng thử lại."
 
 
 def build_no_context_answer(lesson_id: int, lesson_title: Optional[str] = None) -> str:
@@ -131,13 +130,7 @@ def _is_summary_request(question: str) -> bool:
 
 
 async def call_groq_fallback(
-    question: str,
-    context: str,
-    lesson_id: int,
-    reason: str = "gemini_error",
-    chat_history: Optional[Iterable[dict]] = None,
-    lesson_title: Optional[str] = None,
-    course_level: Optional[str] = None,
+    user_message: str, system_prompt: str, lesson_id: int, reason: str
 ) -> str:
     """Gọi Groq khi Gemini hết quota hoặc trả nội dung rỗng, dùng cùng prompt."""
     if not has_valid_groq_key():
@@ -150,22 +143,14 @@ async def call_groq_fallback(
             "Gemini đã hết hạn mức hoặc gặp sự cố và chưa cấu hình fallback AI. Vui lòng thử lại sau."
         )
 
-    system_prompt = build_tutor_system_prompt(
-        lesson_id=lesson_id, lesson_title=lesson_title, course_level=course_level
-    )
-    user_message = build_rag_user_prompt(
-        question=question,
-        context=context,
-        chat_history=chat_history,
-        lesson_title=lesson_title or "",
-    )
-
     logger.info("Switching to Groq fallback because Gemini failed", lesson_id=lesson_id)
     try:
         answer = await groq_generate(prompt=user_message, system_prompt=system_prompt)
-        return answer.strip() if answer else "Groq không trả về phản hồi. Vui lòng thử lại."
+        if not answer or not answer.strip():
+            raise ValueError("empty response")
+        return answer.strip()
     except Exception as e:
-        logger.error("Groq fallback failed", error=str(e))
+        logger.error("Groq fallback failed", failure=type(e).__name__)
         raise RuntimeError("Gemini và Groq đều không khả dụng. Vui lòng thử lại sau.") from e
 
 
@@ -284,7 +269,7 @@ class RAGPipeline:
                     threshold=0.45,
                 )
         except Exception as e:
-            logger.error("pgvector similarity search failed", error=str(e))
+            logger.error("pgvector similarity search failed", failure=type(e).__name__)
             raise RuntimeError(
                 "Không thể truy xuất kho học liệu vector của bài học. Vui lòng thử lại sau."
             ) from e
@@ -305,75 +290,87 @@ class RAGPipeline:
         if window == 0 or not selected:
             return selected
 
-        existing_ids = {str(chunk.get("id")) for chunk in selected if chunk.get("id")}
-        added: list[dict] = []
-
-        async with AsyncSessionLocal() as db:
+        room = int(settings.RAG_MAX_CONTEXT_CHUNKS) - len(selected)
+        if room <= 0:
+            return selected
+        # Load adjacent chunks once, keeping each document paired with its own indices.
+        direct = {(c.get("document_id"), c.get("chunk_index")) for c in selected}
+        targets = {}
+        for distance in range(1, min(window, room) + 1):
             for chunk in selected:
-                document_id = chunk.get("document_id")
-                index = chunk.get("chunk_index")
-                if not document_id or not isinstance(index, int):
+                doc, index = chunk.get("document_id"), chunk.get("chunk_index")
+                if not doc or not isinstance(index, int):
                     continue
-                rows = (
-                    await db.execute(
-                        select(
-                            DocumentChunk.id,
-                            DocumentChunk.lesson_id,
-                            DocumentChunk.document_id,
-                            DocumentChunk.content,
-                            DocumentChunk.chunk_index,
-                            DocumentChunk.chunk_metadata,
-                        ).where(
-                            DocumentChunk.lesson_id == lesson_id,
-                            DocumentChunk.document_id == document_id,
-                            DocumentChunk.chunk_index.between(
-                                max(0, index - window), index + window
-                            ),
-                        )
-                    )
-                ).all()
-                for row in rows:
-                    key = str(row.id)
-                    if key in existing_ids:
-                        continue
-                    existing_ids.add(key)
-                    added.append(
-                        {
-                            "id": key,
-                            "lesson_id": row.lesson_id,
-                            "document_id": row.document_id,
-                            "content": row.content,
-                            "chunk_index": row.chunk_index,
-                            "metadata": row.chunk_metadata or {},
-                            "similarity": None,
-                            # Đánh dấu để prompt biết đây là ngữ cảnh bổ sung
-                            # quanh đoạn khớp trực tiếp, không phải nguồn hạng nhất.
-                            "neighbor": True,
-                        }
-                    )
-
-        if not added:
+                for neighbor in (index - distance, index + distance):
+                    if neighbor >= 0 and (doc, neighbor) not in direct:
+                        targets.setdefault((doc, neighbor), len(targets))
+        if not targets:
             return selected
 
-        merged = selected + added
-        # Luôn giữ đủ các đoạn khớp trực tiếp; chỉ cắt bớt phần ngữ cảnh lân
-        # cận nếu vượt trần, tránh việc mở rộng lấn át bằng chứng chính.
-        max_total = max(len(selected), int(settings.RAG_MAX_CONTEXT_CHUNKS))
-        if len(merged) > max_total:
-            selected_ids = {str(chunk.get("id")) for chunk in selected}
-            keep = [chunk for chunk in merged if str(chunk.get("id")) in selected_ids]
-            extras = [
-                chunk for chunk in merged if str(chunk.get("id")) not in selected_ids
-            ][: max(0, max_total - len(keep))]
-            merged = keep + extras
-        merged.sort(
-            key=lambda item: (
-                str(item.get("document_id") or ""),
-                int(item.get("chunk_index") or 0),
-            )
-        )
-        cap = max(len(selected), int(settings.RAG_MAX_CONTEXT_CHUNKS))
-        return merged[:cap]
+        stmt = select(
+            DocumentChunk.id, DocumentChunk.lesson_id, DocumentChunk.document_id,
+            DocumentChunk.content, DocumentChunk.chunk_index, DocumentChunk.chunk_metadata,
+        ).where(
+            DocumentChunk.lesson_id == lesson_id,
+            tuple_(DocumentChunk.document_id, DocumentChunk.chunk_index).in_(list(targets)),
+        ).order_by(DocumentChunk.id)
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(stmt)).all()
+        extras = {}
+        for row in rows:
+            key = (row.document_id, row.chunk_index)
+            extras.setdefault(key, {
+                "id": str(row.id), "lesson_id": row.lesson_id, "document_id": row.document_id,
+                "content": row.content, "chunk_index": row.chunk_index, "metadata": row.chunk_metadata or {},
+                "similarity": None, "neighbor": True,
+            })
+        merged = selected + [extras[key] for key in sorted(extras, key=targets.__getitem__)[:room]]
+        return sorted(merged, key=lambda c: (str(c.get("document_id") or ""), c.get("chunk_index") or 0))
+
+    async def _lesson_evidence(self, question, lesson_id, top_k, chat_history, lesson_title,
+                               course_id, lesson_excerpt, use_index=True, video_start=None, video_end=None):
+        """Use a literal passage selected by the LMS if the vector index has no evidence."""
+        excerpt = (lesson_excerpt or "").strip()
+        if video_start is not None and excerpt:
+            # The LMS has already isolated the authorized passage under the playhead.
+            def timestamp(value):
+                if value is None:
+                    return None
+                minutes, sec = divmod(value, 60)
+                hours, minutes = divmod(minutes, 60)
+                return (f"{hours:02}:" if hours else "") + f"{minutes:02}:{sec:02}"
+            return [{"content": excerpt, "chunk_index": 0, "similarity": None,
+                     "metadata": {"source_type": "youtube_subtitle", "lesson_id": lesson_id,
+                                  "course_id": course_id, "filename": lesson_title or "Phụ đề",
+                                  "start_seconds": video_start, "end_seconds": video_end,
+                                  "start_timestamp": timestamp(video_start), "end_timestamp": timestamp(video_end)}}]
+        try:
+            chunks = []
+            if use_index and has_valid_google_key():
+                chunks = await asyncio.wait_for(
+                    self._retrieve_chunks(question, lesson_id, top_k, chat_history=chat_history),
+                    timeout=8 if excerpt else 30,
+                )
+        except (RuntimeError, asyncio.TimeoutError):
+            if not excerpt:
+                raise
+            chunks = []
+        # Lesson ids are global. Ignore stale chunks with a conflicting explicit scope.
+        chunks = [c for c in chunks if all(
+            source.get(key) is None or expected is None or str(source[key]) == str(expected)
+            for source in (c, c.get("metadata") or {})
+            for key, expected in (("lesson_id", lesson_id), ("course_id", course_id))
+        )]
+        if re.search(r"\b(?:video|phụ đề|clip)\b", question, re.I):
+            chunks = [c for c in chunks if self._source_ref(c)["source_type"] in
+                      ("youtube_subtitle", "transcript", "video")]
+        if chunks or not excerpt:
+            return chunks
+        return [{
+            "content": excerpt, "chunk_index": 0, "similarity": None,
+            "metadata": {"source_type": "lesson_excerpt", "lesson_id": lesson_id,
+                         "course_id": course_id, "filename": lesson_title or "Nội dung bài học"},
+        }]
 
     async def ask(
         self,
@@ -389,13 +386,18 @@ class RAGPipeline:
         language: Optional[str] = None,
         tutor_mode: Optional[str] = "socratic",
         user_id: Optional[int] = None,
+        course_id: Optional[int] = None,
+        lesson_excerpt: Optional[str] = None,
+        video_start: Optional[int] = None,
+        video_end: Optional[int] = None,
+        use_index: bool = True,
     ) -> dict:
         """RAG không streaming; trả lời thật hoặc nói rõ chưa có trong bài."""
-        if not has_valid_google_key():
+        if not has_valid_google_key() and not (lesson_excerpt and has_valid_groq_key()):
             raise RuntimeError(NO_API_KEY_MESSAGE)
 
-        chunks = await self._retrieve_chunks(
-            question, lesson_id, top_k, chat_history=chat_history
+        chunks = await self._lesson_evidence(
+            question, lesson_id, top_k, chat_history, lesson_title, course_id, lesson_excerpt, use_index, video_start, video_end
         )
         if not chunks:
             return {
@@ -424,34 +426,19 @@ class RAGPipeline:
         )
         full_prompt = f"{system_prompt}\n\n{user_message}"
 
-        try:
-            loop = asyncio.get_running_loop()
-            response = await asyncio.wait_for(
-                loop.run_in_executor(None, lambda: self.model.generate_content(full_prompt)),
-                timeout=60.0,
-            )
-        except Exception as e:
-            logger.warning("Gemini generate_content failed, switching to Groq fallback", error=str(e))
-            answer = await call_groq_fallback(
-                question,
-                context,
-                lesson_id,
-                reason="gemini_error",
-                chat_history=chat_history,
-                lesson_title=lesson_title,
-                course_level=course_level,
-            )
-            await record_usage(
-                feature="tutor",
-                provider="groq",
-                prompt_tokens=estimate_tokens(full_prompt),
-                completion_tokens=estimate_tokens(answer),
-                is_estimated=True,
-                user_id=user_id,
-                lesson_id=lesson_id,
-            )
-        else:
-            answer = (response.text or "").strip() if response else ""
+        answer, response, reason = "", None, "gemini_unconfigured"
+        if has_valid_google_key():
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(self.model.generate_content, full_prompt), timeout=60.0
+                )
+                answer = (response.text or "").strip() if response else ""
+                reason = "empty"
+            except Exception as e:
+                logger.warning("Gemini unavailable", failure=type(e).__name__)
+                reason = "gemini_error"
+
+        if response:
             prompt_tokens, completion_tokens, total_tokens, is_real = usage_from_metadata(
                 getattr(response, "usage_metadata", None)
             )
@@ -460,26 +447,16 @@ class RAGPipeline:
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
             await record_usage(
-                feature="tutor",
-                model=settings.GEMINI_MODEL,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                total_tokens=total_tokens,
-                is_estimated=not is_real,
-                user_id=user_id,
-                lesson_id=lesson_id,
+                feature="tutor", model=settings.GEMINI_MODEL, prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens, total_tokens=total_tokens, is_estimated=not is_real,
+                user_id=user_id, lesson_id=lesson_id,
             )
-            if not answer:
-                logger.warning("Gemini returned empty content; switching to Groq fallback")
-                answer = await call_groq_fallback(
-                    question,
-                    context,
-                    lesson_id,
-                    reason="empty",
-                    chat_history=chat_history,
-                    lesson_title=lesson_title,
-                    course_level=course_level,
-                )
+        if not answer:
+            answer = await call_groq_fallback(user_message, system_prompt, lesson_id, reason)
+            await record_usage(
+                feature="tutor", provider="groq", prompt_tokens=estimate_tokens(full_prompt),
+                completion_tokens=estimate_tokens(answer), is_estimated=True, user_id=user_id, lesson_id=lesson_id,
+            )
 
         return {
             "answer": answer,
@@ -502,40 +479,37 @@ class RAGPipeline:
         language: Optional[str] = None,
         tutor_mode: Optional[str] = "socratic",
         user_id: Optional[int] = None,
+        course_id: Optional[int] = None,
+        lesson_excerpt: Optional[str] = None,
+        video_start: Optional[int] = None,
+        video_end: Optional[int] = None,
+        use_index: bool = True,
     ) -> AsyncGenerator[str, None]:
         """Stream SSE; sources được gửi trước khi sinh câu trả lời."""
 
         def sse(payload: dict) -> str:
             return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-        async def stream_text(text: str) -> AsyncGenerator[str, None]:
-            for word in text.split(" "):
-                yield sse({"type": "chunk", "content": word + " ", "token": word + " "})
-                await asyncio.sleep(0.015)
-
-        if not has_valid_google_key():
+        if not has_valid_google_key() and not (lesson_excerpt and has_valid_groq_key()):
             logger.error("GOOGLE_API_KEY is not configured for AI Service")
             yield sse({"type": "error", "error": NO_API_KEY_MESSAGE})
             yield sse({"type": "done", "done": True})
             return
 
         try:
-            chunks = await self._retrieve_chunks(
-                question, lesson_id, top_k, chat_history=chat_history
+            chunks = await self._lesson_evidence(
+                question, lesson_id, top_k, chat_history, lesson_title, course_id, lesson_excerpt, use_index, video_start, video_end
             )
-        except RuntimeError as e:
-            logger.error("Embedding failed during document retrieval", error=str(e))
-            yield sse({"type": "error", "error": str(e)})
+        except Exception as e:
+            logger.error("Chunk retrieval failed during streaming", failure=type(e).__name__)
+            yield sse({"type": "error", "error": "Không thể truy xuất học liệu. Vui lòng thử lại."})
             yield sse({"type": "done", "done": True})
             return
-        except Exception as e:
-            logger.error("Chunk retrieval failed during streaming", error=str(e))
-            chunks = []
 
         # Không có bằng chứng → nói thật, không gọi LLM để tránh bịa.
         if not chunks:
-            async for event in stream_text(build_no_context_answer(lesson_id, lesson_title)):
-                yield event
+            message = build_no_context_answer(lesson_id, lesson_title)
+            yield sse({"type": "chunk", "content": message, "token": message})
             yield sse({"type": "sources", "data": []})
             yield sse({"type": "done", "done": True})
             return
@@ -567,23 +541,30 @@ class RAGPipeline:
         gemini_error = None
         response_usage = None
         streamed_chars = 0
-        try:
-            stream_response = await asyncio.get_running_loop().run_in_executor(
-                None,
-                lambda: self.model.generate_content(full_prompt, stream=True),
-            )
-
-            for chunk in stream_response:
-                if getattr(chunk, "usage_metadata", None):
-                    response_usage = chunk.usage_metadata
-                if chunk.text:
-                    streamed_any = True
-                    streamed_chars += len(chunk.text)
-                    yield sse({"type": "chunk", "content": chunk.text, "token": chunk.text})
-                    await asyncio.sleep(0.01)
-        except Exception as e:
-            gemini_error = e
-            logger.warning("Gemini streaming failed; switching to Groq fallback", error=str(e))
+        if has_valid_google_key():
+            try:
+                # The SDK also performs blocking network reads when advancing the iterator.
+                stream_response = await asyncio.wait_for(
+                    asyncio.to_thread(lambda: iter(self.model.generate_content(full_prompt, stream=True))),
+                    timeout=60.0,
+                )
+                while True:
+                    chunk = await asyncio.wait_for(asyncio.to_thread(next, stream_response, None), timeout=45.0)
+                    if chunk is None:
+                        break
+                    if getattr(chunk, "usage_metadata", None):
+                        response_usage = chunk.usage_metadata
+                    if chunk.text and (streamed_any or chunk.text.strip()):
+                        streamed_any = True
+                        streamed_chars += len(chunk.text)
+                        yield sse({"type": "chunk", "content": chunk.text, "token": chunk.text})
+            except Exception as e:
+                gemini_error = e
+                logger.warning("Gemini streaming failed", failure=type(e).__name__, partial=streamed_any)
+                if streamed_any:
+                    yield sse({"type": "error", "error": "Phản hồi bị gián đoạn. Hãy thử lại."})
+                    yield sse({"type": "done", "done": True})
+                    return
 
         used_provider = "gemini"
         if not streamed_any:
@@ -594,15 +575,16 @@ class RAGPipeline:
                     async for chunk_text in groq_stream(
                         prompt=user_message, system_prompt=system_prompt
                     ):
-                        if chunk_text:
+                        if chunk_text and (streamed_any or chunk_text.strip()):
                             streamed_any = True
                             streamed_chars += len(chunk_text)
                             yield sse(
                                 {"type": "chunk", "content": chunk_text, "token": chunk_text}
                             )
-                            await asyncio.sleep(0.005)
+                    if not streamed_any:
+                        raise ValueError("empty response")
                 except Exception as groq_err:
-                    logger.error("Groq streaming fallback failed", error=str(groq_err))
+                    logger.error("Groq streaming fallback failed", failure=type(groq_err).__name__)
                     yield sse(
                         {
                             "type": "error",
@@ -655,6 +637,13 @@ class RAGPipeline:
         start = metadata.get("start_seconds")
         end = metadata.get("end_seconds")
         source_type = metadata.get("source_type")
+        # Old uploads sometimes inherited video offsets from slide text.
+        document = (metadata.get("page") is not None or source_type in ("document", "pdf", "slide")
+                    or any(re.search(r"\.(?:pdf|docx?|pptx?|xlsx?)(?:$|[?#])", str(name or ""), re.I)
+                           for name in (metadata.get("filename"), chunk.get("document_id"))))
+        if document:
+            source_type = "document"
+            start = end = None
         if not source_type:
             # Tương thích chunk cũ chưa có source_type: suy ra từ dấu hiệu
             # thời gian/trang thay vì để trống trong trích dẫn.
@@ -664,9 +653,11 @@ class RAGPipeline:
                 source_type = "document"
             else:
                 source_type = "transcript" if chunk.get("document_id") else "document"
+        snippet = chunk.get("content") or ""
+        limit = 1400 if source_type == "lesson_excerpt" else 400
         return {
             "lesson_title": lesson_title,
-            "content": (chunk.get("content") or "")[:200] + "...",
+            "content": snippet[:limit] + ("…" if len(snippet) > limit else ""),
             "similarity": round(chunk["similarity"], 3)
             if isinstance(chunk.get("similarity"), (int, float))
             else None,
@@ -676,22 +667,22 @@ class RAGPipeline:
             "chunk_index": chunk.get("chunk_index", 1),
             "lesson_id": metadata.get("lesson_id"),
             "course_id": metadata.get("course_id"),
-            "youtube_video_id": metadata.get("youtube_video_id"),
-            "video_title": metadata.get("video_title"),
+            "youtube_video_id": None if document else metadata.get("youtube_video_id"),
+            "video_title": None if document else metadata.get("video_title"),
             "source_type": source_type,
             "start_seconds": start if isinstance(start, (int, float)) else None,
             "end_seconds": end if isinstance(end, (int, float)) else None,
-            "start_timestamp": metadata.get("start_timestamp"),
-            "end_timestamp": metadata.get("end_timestamp"),
+            "start_timestamp": None if document else metadata.get("start_timestamp"),
+            "end_timestamp": None if document else metadata.get("end_timestamp"),
         }
 
     def _build_context(self, chunks: List[dict]) -> str:
         """Ghép context có nguồn, tên video, mốc thời gian/trang để trích dẫn."""
-        sorted_chunks = sorted(chunks, key=lambda x: x.get("chunk_index", 0))
+        # Keep citation numbers in the exact order returned to the client.
         context_parts = []
 
-        for index, chunk in enumerate(sorted_chunks, 1):
-            metadata = chunk.get("metadata") or {}
+        for index, chunk in enumerate(chunks, 1):
+            metadata = self._source_ref(chunk)
             title = metadata.get("video_title") or metadata.get("filename") or chunk.get("document_id")
             start_ts = metadata.get("start_timestamp")
             end_ts = metadata.get("end_timestamp")

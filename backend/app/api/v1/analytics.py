@@ -16,6 +16,7 @@ from app.models.course import Course, CourseStatus
 from app.models.enrollment import Enrollment
 from app.models.learning_event import LearningEvent
 from app.models.lesson import Lesson
+from app.services.lesson_order import ordered_lessons
 from app.models.progress import Progress
 from app.models.quiz import Quiz, QuizSubmission
 from app.models.user import User, UserRole
@@ -27,8 +28,13 @@ def _is_admin(user: User) -> bool:
     return user.role == UserRole.admin or str(getattr(user.role, "value", user.role)) == "admin"
 
 
+VIETNAM = timezone(timedelta(hours=7))
+EVENT_DAY = func.date(func.timezone("Asia/Ho_Chi_Minh", LearningEvent.created_at))
+
+
 def _since(days: int) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(days=days)
+    first = datetime.now(VIETNAM).date() - timedelta(days=days - 1)
+    return datetime.combine(first, datetime.min.time(), VIETNAM)
 
 
 def _fill_daily(rows: list[tuple[Any, int, int]], days: int) -> list[dict[str, Any]]:
@@ -41,7 +47,7 @@ def _fill_daily(rows: list[tuple[Any, int, int]], days: int) -> list[dict[str, A
         }
         for row in rows
     }
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(VIETNAM).date()
     series: list[dict[str, Any]] = []
     for offset in range(days - 1, -1, -1):
         day = (today - timedelta(days=offset)).isoformat()
@@ -66,74 +72,32 @@ async def course_analytics(
 
     since = _since(days)
 
-    # ── Quy mô lớp ──
-    enrolled_user_ids = set(
-        (
-            await db.execute(
-                select(Enrollment.user_id).where(Enrollment.course_id == course_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    lessons = (
-        await db.execute(
-            select(Lesson.id, Lesson.title, Lesson.order_index)
-            .where(Lesson.course_id == course_id)
-            .order_by(Lesson.order_index, Lesson.id)
-        )
-    ).all()
-    lesson_ids = [row[0] for row in lessons]
-    total_lessons = len(lesson_ids)
-
-    completed_rows = (
-        await db.execute(
-            select(Progress.user_id, func.count(Progress.id))
-            .where(Progress.lesson_id.in_(lesson_ids), Progress.user_id.in_(enrolled_user_ids), Progress.is_completed.is_(True))
-            .group_by(Progress.user_id)
-        )
-    ).all() if lesson_ids else []
-    completed_by_user = {row[0]: int(row[1]) for row in completed_rows}
-    completed_lessons = sum(completed_by_user.values())
-    completion_rates = [
-        min(100.0, (completed_by_user.get(user_id, 0) / total_lessons) * 100)
-        for user_id in enrolled_user_ids
-    ] if total_lessons else []
-    avg_progress = round(sum(completion_rates) / len(completion_rates), 2) if completion_rates else 0.0
-
-    active_learners = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(LearningEvent.user_id))).where(
-                    LearningEvent.course_id == course_id,
-                    LearningEvent.created_at >= since,
-                )
-            )
-        ).scalar()
-        or 0
-    )
-
-    # ── Trắc nghiệm ──
-    quiz_submissions = int(
-        (
-            await db.execute(
-                select(func.count(QuizSubmission.id))
-                .join(Quiz, Quiz.id == QuizSubmission.quiz_id)
-                .where(Quiz.course_id == course_id)
-            )
-        ).scalar()
-        or 0
-    )
-    avg_quiz_score = float(
-        (
-            await db.execute(
-                select(func.coalesce(func.avg(QuizSubmission.score), 0.0))
-                .join(Quiz, Quiz.id == QuizSubmission.quiz_id)
-                .where(Quiz.course_id == course_id)
-            )
-        ).scalar()
-        or 0.0
-    )
+    # Current enrollments define the denominator even for learners with no progress rows.
+    members = select(Enrollment.user_id).where(Enrollment.course_id == course_id)
+    enrolled = await db.scalar(select(func.count(Enrollment.id)).where(Enrollment.course_id == course_id))
+    lessons = (await db.execute(
+        ordered_lessons(course_id, Lesson.id, Lesson.title, Lesson.is_required)
+    )).all()
+    required = {lid for lid, _, mandatory in lessons if mandatory}
+    completions = dict((await db.execute(
+        select(Progress.lesson_id, func.count(Progress.id))
+        .join(Lesson, Lesson.id == Progress.lesson_id)
+        .where(Lesson.course_id == course_id, Progress.is_completed, Progress.user_id.in_(members))
+        .group_by(Progress.lesson_id)
+    )).all())
+    completed_lessons = sum(completions.get(lid, 0) for lid in required)
+    possible = enrolled * len(required)
+    avg_progress = round(completed_lessons * 100 / possible, 2) if possible else None
+    event_scope = (LearningEvent.course_id == course_id, LearningEvent.user_id.in_(members),
+                   LearningEvent.created_at >= since)
+    active_learners = await db.scalar(select(func.count(LearningEvent.user_id.distinct())).where(*event_scope))
+    graded = QuizSubmission.pending_review.is_(False)
+    quiz_submissions, pending, avg_quiz_score = (await db.execute(
+        select(func.count(QuizSubmission.id), func.count().filter(QuizSubmission.pending_review),
+               func.avg(QuizSubmission.score).filter(graded))
+        .join(Quiz, Quiz.id == QuizSubmission.quiz_id)
+        .where(Quiz.course_id == course_id, QuizSubmission.user_id.in_(members))
+    )).one()
 
     # ── Gia sư AI ──
     ai_messages = int(
@@ -142,6 +106,7 @@ async def course_analytics(
                 select(func.count(ChatMessage.id)).where(
                     ChatMessage.course_id == course_id,
                     ChatMessage.role == "assistant",
+                    ChatMessage.user_id.in_(members),
                     ChatMessage.created_at >= since,
                 )
             )
@@ -152,7 +117,7 @@ async def course_analytics(
         await db.execute(
             select(AiMessageFeedback.rating, func.count(AiMessageFeedback.id))
             .join(ChatMessage, ChatMessage.id == AiMessageFeedback.message_id)
-            .where(ChatMessage.course_id == course_id, AiMessageFeedback.created_at >= since)
+            .where(ChatMessage.course_id == course_id, ChatMessage.user_id.in_(members), AiMessageFeedback.created_at >= since)
             .group_by(AiMessageFeedback.rating)
         )
     ).all()
@@ -162,75 +127,45 @@ async def course_analytics(
     daily_rows = (
         await db.execute(
             select(
-                func.date(LearningEvent.created_at),
+                EVENT_DAY,
                 func.count(LearningEvent.id),
                 func.count(func.distinct(LearningEvent.user_id)),
             )
-            .where(
-                LearningEvent.course_id == course_id,
-                LearningEvent.created_at >= _since(14),
-            )
-            .group_by(func.date(LearningEvent.created_at))
-            .order_by(func.date(LearningEvent.created_at))
+            .where(*event_scope)
+            .group_by(EVENT_DAY)
+            .order_by(EVENT_DAY)
         )
     ).all()
 
     type_rows = (
         await db.execute(
             select(LearningEvent.event_type, func.count(LearningEvent.id))
-            .where(
-                LearningEvent.course_id == course_id,
-                LearningEvent.created_at >= since,
-            )
+            .where(*event_scope)
             .group_by(LearningEvent.event_type)
             .order_by(func.count(LearningEvent.id).desc())
         )
     ).all()
 
-    view_rows = (
-        await db.execute(
-            select(LearningEvent.lesson_id, func.count(LearningEvent.id))
-            .where(
-                LearningEvent.course_id == course_id,
-                LearningEvent.event_type == "lesson_view",
-                LearningEvent.created_at >= since,
-            )
-            .group_by(LearningEvent.lesson_id)
-        )
-    ).all()
-    views = {row[0]: int(row[1]) for row in view_rows if row[0] is not None}
-
-    material_rows = (
-        await db.execute(
-            select(LearningEvent.lesson_id, func.count(LearningEvent.id))
-            .where(
-                LearningEvent.course_id == course_id,
-                LearningEvent.event_type == "material_open",
-                LearningEvent.created_at >= since,
-            )
-            .group_by(LearningEvent.lesson_id)
-        )
-    ).all()
-    materials = {row[0]: int(row[1]) for row in material_rows if row[0] is not None}
-
-    completion_rows = (
-        await db.execute(
-            select(Progress.lesson_id, func.count(Progress.id))
-            .where(Progress.lesson_id.in_(lesson_ids), Progress.user_id.in_(enrolled_user_ids), Progress.is_completed.is_(True))
-            .group_by(Progress.lesson_id)
-        )
-    ).all() if lesson_ids else []
-    completions = {row[0]: int(row[1]) for row in completion_rows}
+    lesson_rows = (await db.execute(
+        select(LearningEvent.lesson_id,
+               func.count().filter(LearningEvent.event_type == "lesson_view"),
+               func.count().filter(LearningEvent.event_type == "material_open"))
+        .where(*event_scope, LearningEvent.lesson_id.is_not(None),
+               LearningEvent.event_type.in_(["lesson_view", "material_open"]))
+        .group_by(LearningEvent.lesson_id)
+    )).all()
+    engagement = {lid: (views, opens) for lid, views, opens in lesson_rows}
 
     lesson_engagement = [
         {
             "lessonId": lesson_id,
             "title": title,
-            "views": views.get(lesson_id, 0),
-            "materialsOpened": materials.get(lesson_id, 0),
+            "required": mandatory,
+            "views": engagement.get(lesson_id, (0, 0))[0],
+            "materialsOpened": engagement.get(lesson_id, (0, 0))[1],
             "completions": completions.get(lesson_id, 0),
         }
-        for lesson_id, title, _order in lessons
+        for lesson_id, title, mandatory in lessons
     ]
 
     return {
@@ -240,18 +175,20 @@ async def course_analytics(
             "courseTitle": course.title,
             "windowDays": days,
             "summary": {
-                "enrollments": len(enrolled_user_ids),
+                "enrollments": enrolled,
                 "activeLearners": active_learners,
                 "completedLessons": completed_lessons,
                 "avgProgressPercent": avg_progress,
-                "totalLessons": total_lessons,
+                "totalLessons": len(lessons),
+                "requiredLessons": len(required), "possibleCompletions": possible,
+                "pendingReviews": pending,
                 "quizSubmissions": quiz_submissions,
-                "avgQuizScorePercent": round(avg_quiz_score * 100, 2),
+                "avgQuizScorePercent": round(avg_quiz_score * 100, 2) if avg_quiz_score is not None else None,
                 "aiMessages": ai_messages,
                 "aiFeedbackUp": feedback.get("up", 0),
                 "aiFeedbackDown": feedback.get("down", 0),
             },
-            "dailyActivity": _fill_daily(daily_rows, 14),
+            "dailyActivity": _fill_daily(daily_rows, days),
             "activityByType": [
                 {"type": str(row[0]), "count": int(row[1])} for row in type_rows
             ],
@@ -351,13 +288,13 @@ async def admin_analytics_overview(
     daily_rows = (
         await db.execute(
             select(
-                func.date(LearningEvent.created_at),
+                EVENT_DAY,
                 func.count(LearningEvent.id),
                 func.count(func.distinct(LearningEvent.user_id)),
             )
             .where(LearningEvent.created_at >= _since(14))
-            .group_by(func.date(LearningEvent.created_at))
-            .order_by(func.date(LearningEvent.created_at))
+            .group_by(EVENT_DAY)
+            .order_by(EVENT_DAY)
         )
     ).all()
 

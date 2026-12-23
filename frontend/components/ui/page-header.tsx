@@ -39,11 +39,11 @@ export function PageHeader({ badges, title, description, actions, className }: P
   return (
     <header
       className={cn(
-        'flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between',
+        'studio-title flex flex-wrap items-center justify-between gap-3',
         className,
       )}
     >
-      <div className="min-w-0 space-y-1">
+      <div className="min-w-0 space-y-1.5">
         {badges && badges.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {badges.map((badge) => (
@@ -54,7 +54,7 @@ export function PageHeader({ badges, title, description, actions, className }: P
           </div>
         )}
         <h1 className="break-words font-sans text-xl font-bold leading-tight text-foreground sm:text-2xl">{title}</h1>
-        {description && <p className="max-w-3xl text-sm leading-5 text-muted-foreground">{description}</p>}
+        {description && <p className="max-w-2xl text-[13px] leading-5 text-muted-foreground">{description}</p>}
       </div>
 
       {actions && actions.length > 0 && (

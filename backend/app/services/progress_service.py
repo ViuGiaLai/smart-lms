@@ -37,11 +37,11 @@ class ProgressService:
         if user.role != UserRole.student:
             raise HTTPException(status_code=403, detail="Chỉ học viên có thể lưu tiến độ học tập.")
 
-        # Bắt buộc học viên phải đã ghi danh khóa học (hoặc là chủ khóa/admin) trước
-        # khi lưu tiến độ bài học, tránh lỗ hổng tự ghi danh qua API progress.
+        # Saving a playback position never completes the lesson. The completion
+        # endpoint also checks the lesson against the course in the request.
         await require_course_access(db, user, lesson.course_id)
 
-        return await ProgressService.save(db, user_id, lesson_id, payload.percent_complete, payload.last_position)
+        return await ProgressService.save(db, user_id, lesson_id, min(payload.percent_complete, 99), payload.last_position)
 
     @staticmethod
     async def save(db: AsyncSession, user_id: int, lesson_id: int, percent: float, position: int | None) -> Progress:
@@ -68,38 +68,14 @@ class ProgressService:
         user_id: int,
         course_id: int,
     ) -> CourseSummary:
-        """Aggregate progress across all lessons in a course."""
-        # Count total lessons
-        total_result = await db.execute(
-            select(func.count(Lesson.id)).where(Lesson.course_id == course_id)
-        )
-        total_lessons: int = total_result.scalar_one() or 0
-
-        if total_lessons == 0:
-            return CourseSummary(
-                course_id=course_id,
-                total_lessons=0,
-                completed_lessons=0,
-                overall_percent=0.0,
-            )
-
-        # Get all progress records for this user in this course
-        progress_result = await db.execute(
-            select(Progress)
-            .join(Lesson, Lesson.id == Progress.lesson_id)
-            .where(
-                Lesson.course_id == course_id,
-                Progress.user_id == user_id,
-            )
-        )
-        records = progress_result.scalars().all()
-
-        completed_lessons = sum(1 for r in records if r.is_completed)
-        overall_percent = completed_lessons * 100 / total_lessons
-
+        """Count only mandatory lessons, including those with no progress yet."""
+        total, completed = (await db.execute(
+            select(func.count(Lesson.id), func.count(Progress.id))
+            .outerjoin(Progress, (Progress.lesson_id == Lesson.id) & (Progress.user_id == user_id)
+                       & Progress.is_completed)
+            .where(Lesson.course_id == course_id, Lesson.is_required)
+        )).one()
         return CourseSummary(
-            course_id=course_id,
-            total_lessons=total_lessons,
-            completed_lessons=completed_lessons,
-            overall_percent=round(overall_percent, 2),
+            course_id=course_id, total_lessons=total, completed_lessons=completed,
+            overall_percent=round(completed * 100 / total, 1) if total else 0.0,
         )

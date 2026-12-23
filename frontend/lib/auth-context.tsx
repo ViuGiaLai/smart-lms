@@ -86,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     (userData: AuthUser, accessToken: string, refreshToken: string) => {
+      localStorage.setItem('loginId', crypto.randomUUID?.() ?? String(Date.now()))
       localStorage.setItem('accessToken', accessToken)
       localStorage.setItem('refreshToken', refreshToken)
       localStorage.setItem('currentUser', JSON.stringify(userData))
@@ -103,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(async (options?: { localOnly?: boolean }) => {
+    const loginId = localStorage.getItem('loginId')
     // Thu hồi token phía server trước khi xóa phiên cục bộ, để token cũ
     // không còn dùng được đến khi hết hạn. Lỗi mạng không chặn đăng xuất.
     try {
@@ -113,6 +115,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       /* bỏ qua: vẫn xóa phiên cục bộ bên dưới */
     }
+    if (loginId !== localStorage.getItem('loginId')) return
+    localStorage.removeItem('loginId')
     localStorage.removeItem('accessToken')
     localStorage.removeItem('refreshToken')
     localStorage.removeItem('currentUser')

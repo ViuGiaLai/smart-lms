@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+import { GuidePanel } from '@/components/layout/RoleGuide'
 import { SupportPanel } from './SupportPanel'
 import Link from 'next/link'
 import { PublicShell } from '@/components/layout/PublicShell'
@@ -7,6 +9,7 @@ export default function HelpPage() {
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
       <h1 className="text-2xl font-semibold">Trợ giúp SmartTutor LMS</h1>
       <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="min-w-0 space-y-4"><GuidePanel/>
       <section aria-label="Câu hỏi thường gặp" className="divide-y divide-border rounded-xl border border-border bg-card px-4 sm:px-6">
         <details className="py-4">
           <summary className="cursor-pointer font-medium">Tôi quên mật khẩu thì làm thế nào?</summary>
@@ -27,8 +30,8 @@ export default function HelpPage() {
           <summary className="cursor-pointer font-medium">Tôi liên hệ ai khi cần hỗ trợ?</summary>
           <p className="mt-2 text-sm text-muted-foreground">Liên hệ giảng viên phụ trách về học liệu, bài tập hoặc điểm. Với lỗi tài khoản và hồ sơ, liên hệ quản trị viên SmartTutor LMS của đơn vị đào tạo.</p>
         </details>
-      </section>
-      <SupportPanel />
+      </section></div>
+      <Suspense fallback={<p role="status">Đang tải hỗ trợ…</p>}><SupportPanel /></Suspense>
       </div>
     </div>
   </PublicShell>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 import unicodedata
 
 from fastapi import HTTPException, status
@@ -28,6 +29,13 @@ def slugify(value: str | None) -> str:
     ascii_text = ascii_text.replace("đ", "d").replace("Đ", "D")
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_text).strip("-").lower()
     return re.sub(r"-{2,}", "-", slug)[:200].strip("-")
+
+
+def has_lesson_content(lesson: Lesson, *, remove_video: bool = False) -> bool:
+    return any((value or "").strip() for value in (
+        lesson.description, lesson.resources_url, lesson.transcript,
+        None if remove_video else lesson.video_url,
+    ))
 
 
 class CourseService:
@@ -125,8 +133,7 @@ class CourseService:
     @staticmethod
     async def create(db: AsyncSession, payload: CourseCreate, instructor_id: int) -> Course:
         data = payload.model_dump()
-        if data["is_internal"] and data["price"] != 0:
-            raise HTTPException(422, "Khóa học nội bộ không thu học phí.")
+        data["price"] = 0
         requested_slug = data.pop("slug", None)
         # Một khóa học mới chưa thể thỏa điều kiện xuất bản vì bài học/học liệu
         # được tạo sau khi bản ghi course đã có id. Ép luồng tạo qua bản nháp để
@@ -151,39 +158,51 @@ class CourseService:
         return await CourseService._get_or_404(db, course.id)
 
     @staticmethod
-    def _publication_errors(course: Course) -> list[str]:
+    def publication_issues(course: Course) -> list[dict[str, str]]:
         """Các điều kiện nghiệp vụ còn thiếu trước khi công khai khóa học."""
-        errors: list[str] = []
+        issues: list[dict[str, str]] = []
+
+        def flag(target: str, message: str, lesson: Lesson | None = None) -> None:
+            issue = {"target": target, "message": message}
+            if lesson is not None and lesson.id is not None:
+                issue["lessonId"] = str(lesson.id)
+            issues.append(issue)
+
         if not (course.title or "").strip():
-            errors.append("Khóa học cần có tên.")
+            flag("title", "Khóa học cần có tên.")
         if not (course.description or "").strip():
-            errors.append("Khóa học cần có mô tả.")
+            flag("description", "Khóa học cần có mô tả.")
         if course.category_id is None:
-            errors.append("Hãy chọn danh mục cho khóa học.")
+            flag("categoryId", "Hãy chọn danh mục cho khóa học.")
+        elif course.learning_category is not None and not course.learning_category.is_active:
+            flag("categoryId", "Lĩnh vực đã ngừng sử dụng. Hãy chọn lĩnh vực khác.")
         if course.education_level_id is None:
-            errors.append("Hãy chọn cấp học/trình độ cho khóa học.")
+            flag("levelId", "Hãy chọn cấp học/trình độ cho khóa học.")
+        elif course.education_level_rel is not None and not course.education_level_rel.is_active:
+            flag("levelId", "Cấp học đã ngừng sử dụng. Hãy chọn cấp học khác.")
 
         lessons = list(course.lessons or [])
         if not lessons:
-            errors.append("Khóa học cần ít nhất một bài học.")
+            flag("newLesson", "Khóa học cần ít nhất một bài học.")
+        elif all(lesson.is_required is False for lesson in lessons):
+            flag("rules", "Chọn ít nhất một bài bắt buộc để học viên có thể hoàn thành khóa học.")
 
         for position, lesson in enumerate(lessons, start=1):
             label = (lesson.title or "").strip() or f"Bài học {position}"
             materials = list(getattr(lesson, "materials", None) or [])
-            has_content = bool(
-                (lesson.description or "").strip()
-                or (lesson.video_url or "").strip()
-                or (lesson.resources_url or "").strip()
-                or (lesson.transcript or "").strip()
-                or materials
-            )
-            if not has_content:
-                errors.append(f'"{label}" chưa có nội dung, video hoặc tài liệu.')
+            if not has_lesson_content(lesson) and not materials:
+                flag("lesson", f'"{label}" chưa có nội dung, video hoặc tài liệu.', lesson)
                 continue
             unfinished = [m for m in materials if getattr(m, "status", "ready") != "ready"]
             if unfinished:
-                errors.append(f'"{label}" còn học liệu đang xử lý hoặc bị lỗi.')
-        return errors
+                failed = any(m.status == "failed" for m in unfinished)
+                message = "có học liệu bị lỗi." if failed else "có học liệu đang xử lý."
+                flag("materials", f'"{label}" {message}', lesson)
+        return issues
+
+    @staticmethod
+    def _publication_errors(course: Course) -> list[str]:
+        return [issue["message"] for issue in CourseService.publication_issues(course)]
 
     @staticmethod
     def _ensure_publishable(course: Course) -> None:
@@ -204,14 +223,17 @@ class CourseService:
         course = await CourseService._get_or_404(db, course_id, lock=True)
         CourseService._check_ownership(course, user)
         data = payload.model_dump(exclude_unset=True)
-        old_price = course.price
+        data.pop("price", None)
         if "is_internal" in data and data["is_internal"] is None:
             raise HTTPException(422, "Phạm vi khóa học không hợp lệ.")
-        if data.get("is_internal", course.is_internal) and data.get("price", course.price) != 0:
-            raise HTTPException(422, "Khóa học nội bộ không thu học phí.")
-        if course.status == CourseStatus.in_review and user.role != UserRole.admin:
+        if course.status == CourseStatus.in_review:
             if data != {"status": "draft"}:
                 raise HTTPException(status_code=409, detail="Hãy rút yêu cầu duyệt trước khi chỉnh sửa khóa học.")
+        if course.status == CourseStatus.published and data.get("status", course.status) == CourseStatus.published:
+            if any(key in data and not (data[key] or "").strip() for key in ("title", "description")):
+                raise HTTPException(422, "Khóa học đã xuất bản cần giữ tên và mô tả.")
+            if any(key in data and data[key] is None for key in ("category_id", "education_level_id")):
+                raise HTTPException(422, "Khóa học đã xuất bản cần giữ lĩnh vực và cấp học.")
         if data.get("status") == "in_review" or (settings.REQUIRE_COURSE_REVIEW and data.get("status") == "published"):
             raise HTTPException(status_code=409, detail="Hãy chuyển trạng thái qua thao tác gửi duyệt hoặc xuất bản.")
         if "status" in data and data["status"] is None:
@@ -224,10 +246,11 @@ class CourseService:
                 data.get("category_id", course.category_id),
                 data.get("education_level_id", course.education_level_id),
             )
+        if any(k in data and data[k] != getattr(course, k) for k in ("title", "category_id", "category")):
+            from app.services.lesson_review import refresh_review_context
+            await refresh_review_context(db, course.id)
         for field, value in data.items():
             setattr(course, field, value)
-        if course.price != old_price:
-            record_change(db, user.id, "course.price", "course", course.id, previous=str(old_price), current=str(course.price))
         if requested_slug is not None:
             course.slug = await CourseService._unique_slug(
                 db, requested_slug or payload.title or course.title, exclude_id=course.id
@@ -244,10 +267,14 @@ class CourseService:
 
     @staticmethod
     async def change_status(
-        db: AsyncSession, course_id: int, new_status: CourseStatus, user: User, review_note: str | None = None
+        db: AsyncSession, course_id: int, new_status: CourseStatus, user: User, review_note: str | None = None,
+        *, expected_revision: datetime | None = None, expected_status: CourseStatus | None = None,
     ) -> Course:
         course = await CourseService._get_or_404(db, course_id, lock=True)
         CourseService._check_ownership(course, user)
+        if ((expected_status is not None and course.status != expected_status)
+                or (expected_revision is not None and course.updated_at != expected_revision)):
+            raise HTTPException(409, "Khóa học đã thay đổi. Hãy tải lại để kiểm tra trước khi tiếp tục.")
         if settings.REQUIRE_COURSE_REVIEW and new_status == CourseStatus.published:
             if user.role != UserRole.admin:
                 if course.status != CourseStatus.draft:
@@ -268,6 +295,12 @@ class CourseService:
         if course.status != new_status:
             record_change(db, user.id, "course.status", "course", course.id,
                           previous=course.status.value, current=new_status.value, reason=course.review_note)
+            if new_status == CourseStatus.in_review:
+                reviewers = await db.scalars(select(User.id).where(
+                    User.role == UserRole.admin, User.is_active.is_(True), User.id != user.id
+                ))
+                for reviewer_id in reviewers:
+                    notify(db, reviewer_id, f"Khóa học chờ duyệt · {course.title}", f"/courses/{course.id}/manage")
             if user.role == UserRole.admin and course.instructor_id != user.id:
                 if new_status == CourseStatus.published:
                     notify(db, course.instructor_id, f"Khóa học đã xuất bản: {course.title}", f"/courses/{course.id}/manage")

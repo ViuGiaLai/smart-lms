@@ -11,7 +11,7 @@ import { ActionDialog } from '@/components/ui/action-dialog'
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXTAUTH_URL || 'http://localhost:3000'),
   title: {
-    default: 'SmartTutor LMS · Nền tảng học tập số ',
+    default: 'Smart Tutor LMS · Đào tạo trực tuyến tích hợp Gia sư AI',
     template: '%s | SmartTutor LMS',
   },
   description:
@@ -21,18 +21,11 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'vi_VN',
-    url: 'https://smartlms.example.com',
+
     siteName: 'SmartTutor LMS',
-    title: 'SmartTutor LMS · Nền tảng học tập số ',
+    title: 'Smart Tutor LMS · Đào tạo trực tuyến tích hợp Gia sư AI',
     description: 'Giáo trình số, bài luyện trắc nghiệm và trợ lý học tập theo từng bài giảng.',
-    images: [
-      {
-        url: '/og-image.png',
-        width: 1200,
-        height: 630,
-        alt: 'SmartTutor LMS',
-      },
-    ],
+
   },
 }
 
@@ -69,7 +62,7 @@ export default function RootLayout({
         ` }} />
       </head>
       <body className="font-sans antialiased">
-        <ThemeProvider attribute="class" defaultTheme="light" disableTransitionOnChange>
+        <ThemeProvider attribute="class" defaultTheme="dark" disableTransitionOnChange>
           <Providers>{children}</Providers>
           <ActionDialog />
         </ThemeProvider>

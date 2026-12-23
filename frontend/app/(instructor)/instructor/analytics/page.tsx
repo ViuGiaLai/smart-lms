@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 
+import Link from 'next/link';
 import { coursesApi, instructorApi } from '@/lib/api';
 import { useRoleGuard } from '@/lib/hooks/useRoleGuard';
 import { PageHeader } from '@/components/ui/page-header';
@@ -51,6 +52,7 @@ interface LessonEngagementRow {
   views: number;
   materialsOpened: number;
   completions: number;
+  required: boolean;
 }
 
 interface AnalyticsPayload {
@@ -61,10 +63,13 @@ interface AnalyticsPayload {
     enrollments: number;
     activeLearners: number;
     completedLessons: number;
-    avgProgressPercent: number;
+    avgProgressPercent: number | null;
+    requiredLessons: number;
+    possibleCompletions: number;
+    pendingReviews: number;
     totalLessons: number;
     quizSubmissions: number;
-    avgQuizScorePercent: number;
+    avgQuizScorePercent: number | null;
     aiMessages: number;
     aiFeedbackUp: number;
     aiFeedbackDown: number;
@@ -76,13 +81,15 @@ interface AnalyticsPayload {
 
 const EVENT_LABELS: Record<string, string> = {
   login: 'Đăng nhập',
+  study_start: 'Bắt đầu học',
+  study_pulse: 'Ghi nhận thời gian học',
   lesson_view: 'Mở bài học',
   video_play: 'Phát video',
   video_pause: 'Tạm dừng video',
   video_complete: 'Xem hết video',
   material_open: 'Mở học liệu',
   quiz_start: 'Bắt đầu làm đề',
-  quiz_submit: 'Nộp bài trắc nghiệm',
+  quiz_submit: 'Nộp bài kiểm tra',
   ai_chat: 'Hỏi trợ lý AI',
   ai_feedback: 'Đánh giá câu trả lời AI',
   course_view: 'Xem khóa học',
@@ -91,7 +98,7 @@ const EVENT_LABELS: Record<string, string> = {
 function formatDay(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 }
 
 export default function InstructorAnalyticsPage() {
@@ -102,14 +109,18 @@ export default function InstructorAnalyticsPage() {
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!isAuthorized) return;
+    setError('');
+    setLoading(true);
     let mounted = true;
     (async () => {
       try {
-        const res = await instructorApi.getCourses();
+        const res = await instructorApi.courseOptions();
         const rows: CourseOption[] = Array.isArray(res.data?.data)
           ? res.data.data.map((course: { id: number | string; title: string; status?: string }) => ({
               id: String(course.id),
@@ -139,29 +150,38 @@ export default function InstructorAnalyticsPage() {
     return () => {
       mounted = false;
     };
-  }, [isAuthorized]);
+  }, [isAuthorized, retry]);
 
   const loadAnalytics = useCallback(async () => {
     if (!courseId) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoadingAnalytics(true);
     setError('');
     try {
-      const res = await coursesApi.getCourseAnalytics(courseId, Number(days));
+      const res = await coursesApi.getCourseAnalytics(courseId, Number(days), controller.signal);
       const payload = res.data?.data as AnalyticsPayload | undefined;
-      setData(payload ?? null);
+      if (!payload) throw new Error();
+      if (!controller.signal.aborted) setData(payload);
     } catch (err: unknown) {
+      if (controller.signal.aborted) return;
       const detail =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
         'Không tải được số liệu phân tích của khóa học.';
       setError(detail);
     } finally {
-      setLoadingAnalytics(false);
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoadingAnalytics(false);
+        setLoading(false);
+      }
     }
   }, [courseId, days]);
 
   useEffect(() => {
+    setData(null);
     if (isAuthorized && courseId) void loadAnalytics();
+    return () => { request.current?.abort(); };
   }, [isAuthorized, courseId, days, loadAnalytics]);
 
   const maxDailyEvents = useMemo(
@@ -180,12 +200,12 @@ export default function InstructorAnalyticsPage() {
   }
 
   return (
-    <main className="px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+    <main className="p-4 sm:p-6">
+      <div className="mx-auto max-w-6xl space-y-4">
         <PageHeader
           badges={[{ label: 'Giảng viên', variant: 'info' }]}
           title="Phân tích học tập"
-          description="Số liệu thật từ sự kiện học tập, tiến độ và bài nộp. Dùng để biết bài nào cần cải thiện, không dùng để xếp hạng học viên."
+          description="Lọc hoạt động theo giờ Việt Nam. Tiến độ và điểm tính từ đầu khóa."
           actions={[
             {
               label: loadingAnalytics ? 'Đang tải…' : 'Làm mới',
@@ -197,7 +217,7 @@ export default function InstructorAnalyticsPage() {
         />
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="w-full sm:max-w-md">
+          <div className="w-full min-w-0 sm:max-w-md">
             <Select value={courseId} onValueChange={setCourseId}>
               <SelectTrigger aria-label="Chọn khóa học">
                 <SelectValue placeholder="Chọn khóa học" />
@@ -211,7 +231,7 @@ export default function InstructorAnalyticsPage() {
               </SelectContent>
             </Select>
           </div>
-          <div className="w-full sm:w-44">
+          <div className="w-full sm:w-44 sm:shrink-0">
             <Select value={days} onValueChange={setDays}>
               <SelectTrigger aria-label="Khoảng thời gian">
                 <SelectValue />
@@ -223,9 +243,11 @@ export default function InstructorAnalyticsPage() {
               </SelectContent>
             </Select>
           </div>
+          {courseId && <Link className="shrink-0 text-sm font-semibold text-primary hover:underline" href={'/instructor/students?courseId=' + courseId}>Xem học viên</Link>}
         </div>
 
-        {error && <ErrorState message={error} actionLabel="Thử lại" onAction={() => void loadAnalytics()} />}
+        {loadingAnalytics && !data && <PageSkeleton cards={4} />}
+        {error && <ErrorState message={error} actionLabel="Thử lại" onAction={() => courseId ? void loadAnalytics() : setRetry(value => value + 1)} />}
 
         {!error && courses.length === 0 && (
           <EmptyState
@@ -235,11 +257,11 @@ export default function InstructorAnalyticsPage() {
           />
         )}
 
-        {!error && courseId && data && (
+        {!error && data && String(data.courseId) === courseId && data.windowDays === Number(days) && (
           <>
             <div className="grid gap-5 xl:grid-cols-2">
-            <section className="grid gap-4 sm:grid-cols-2 rounded-xl border bg-muted/50 p-4">
-              <h2 className="text-base font-semibold sm:col-span-2">Hoạt động học tập</h2>
+            <section className="studio-metrics studio-panel grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 sm:gap-3 sm:p-4">
+              <h2 className="col-span-2 text-base font-semibold">Hoạt động học tập</h2>
               <StatCard
                 icon={Users}
                 label="Học viên ghi danh"
@@ -248,39 +270,39 @@ export default function InstructorAnalyticsPage() {
               />
               <StatCard
                 icon={Activity}
-                label={`Học viên hoạt động (${data.windowDays} ngày)`}
+                label={`Hoạt động (${data.windowDays} ngày)`}
                 value={data.summary.activeLearners}
                 accent="emerald"
                 loading={loadingAnalytics}
               />
               <StatCard
                 icon={Target}
-                label="Tiến độ trung bình"
-                value={`${data.summary.avgProgressPercent}%`}
+                label="Tiến độ bài bắt buộc"
+                value={data.summary.avgProgressPercent === null ? '—' : `${data.summary.avgProgressPercent}%`}
                 accent="violet"
                 loading={loadingAnalytics}
               />
               <StatCard
                 icon={BarChart3}
-                label="Bài hoàn thành"
-                value={`${data.summary.completedLessons}/${data.summary.totalLessons}`}
+                label="Lượt hoàn thành bắt buộc"
+                value={data.summary.possibleCompletions ? `${data.summary.completedLessons}/${data.summary.possibleCompletions}` : '—'}
                 accent="amber"
                 loading={loadingAnalytics}
               />
             </section>
 
-            <section className="grid gap-4 sm:grid-cols-2 rounded-xl border bg-muted/50 p-4">
-              <h2 className="text-base font-semibold sm:col-span-2">Kiểm tra và đánh giá</h2>
+            <section className="studio-metrics studio-panel grid grid-cols-2 gap-2 rounded-2xl border bg-card p-3 sm:gap-3 sm:p-4">
+              <h2 className="col-span-2 text-base font-semibold">Kiểm tra và đánh giá <span className="text-xs font-normal text-muted-foreground">· {data.summary.pendingReviews} lượt chờ chấm</span></h2>
               <StatCard
                 icon={BarChart3}
-                label="Lượt nộp trắc nghiệm"
+                label="Lượt nộp bài kiểm tra"
                 value={data.summary.quizSubmissions}
                 loading={loadingAnalytics}
               />
               <StatCard
                 icon={Target}
-                label="Điểm trắc nghiệm TB"
-                value={`${data.summary.avgQuizScorePercent}%`}
+                label="Điểm TB đã chấm"
+                value={data.summary.avgQuizScorePercent === null ? '—' : `${data.summary.avgQuizScorePercent}%`}
                 accent="emerald"
                 loading={loadingAnalytics}
               />
@@ -304,11 +326,11 @@ export default function InstructorAnalyticsPage() {
             <section className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
               <Card>
                 <CardHeader>
-                  <CardTitle>Hoạt động 14 ngày gần nhất</CardTitle>
+                  <CardTitle>Hoạt động {data.windowDays} ngày gần nhất</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-2">
-                    {data.dailyActivity.map((point) => (
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-2" key={data.windowDays}>
+                    {[...data.dailyActivity].reverse().map((point) => (
                       <div key={point.date} className="flex items-center gap-3">
                         <span className="w-12 shrink-0 text-xs text-muted-foreground">
                           {formatDay(point.date)}
@@ -352,6 +374,7 @@ export default function InstructorAnalyticsPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Mức độ tương tác theo bài học</CardTitle>
+                <p className="text-xs text-muted-foreground">{data.summary.requiredLessons}/{data.summary.totalLessons} bài bắt buộc. Lượt mở trong {data.windowDays} ngày, số học viên hoàn thành từ đầu khóa.</p>
               </CardHeader>
               <CardContent>
                 {data.lessonEngagement.length === 0 ? (
@@ -370,7 +393,7 @@ export default function InstructorAnalyticsPage() {
                       <tbody>
                         {data.lessonEngagement.map((lesson) => (
                           <tr key={lesson.lessonId} className="border-b border-border/60 last:border-0">
-                            <td className="py-2.5 pr-3 text-foreground">{lesson.title}</td>
+                            <td className="py-2.5 pr-3 text-foreground">{lesson.title}{!lesson.required && <span className="ml-2 text-muted-foreground">· Tự chọn</span>}</td>
                             <td className="py-2.5 pr-3 text-right text-muted-foreground">{lesson.views}</td>
                             <td className="py-2.5 pr-3 text-right text-muted-foreground">
                               {lesson.materialsOpened}

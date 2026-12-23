@@ -10,7 +10,7 @@ from app.api.v1.curriculum import require_editor
 from app.api.v1.grading import GradeEssayRequest, evaluate_essay
 from app.core.database import get_db
 from app.core.security import get_current_active_user, require_instructor
-from app.models.assignment import Assignment, AssignmentSubmission
+from app.models.assignment import Assignment, AssignmentSubmission, latest_submission_id
 from app.api.v1.notifications import notify
 from app.models.enrollment import Enrollment
 from app.models.teaching import ClassMembership, CourseClass
@@ -32,14 +32,15 @@ class AssignmentInput(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
     instructions: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
     due_at: AwareDatetime | None = None
+    late_until: AwareDatetime | None = None
     max_attempts: int = Field(1, ge=1, le=10)
     max_score: int = Field(100, ge=1, le=1000)
-
-
     rubric: list[Criterion] | None = Field(None, min_length=1, max_length=10)
 
     @model_validator(mode="after")
     def valid_rubric(self):
+        if self.late_until and (not self.due_at or self.late_until <= self.due_at):
+            raise ValueError("Hạn nộp muộn phải sau hạn nộp chính thức.")
         if self.rubric:
             if len({item.name.casefold() for item in self.rubric}) != len(self.rubric):
                 raise ValueError("Tên tiêu chí phải khác nhau.")
@@ -49,6 +50,7 @@ class AssignmentInput(BaseModel):
 
 
 class SubmissionInput(BaseModel):
+    expected_attempt: int | None = Field(None, ge=1, le=10)
     content: str | None = Field(None, max_length=12000)
     repository_url: HttpUrl | None = None
 
@@ -61,7 +63,7 @@ class GradeInput(BaseModel):
 
 
 def assignment_data(item: Assignment) -> dict:
-    return {key: getattr(item, key) for key in ("id", "class_id", "title", "instructions", "due_at", "max_attempts", "max_score", "rubric")}
+    return {key: getattr(item, key) for key in ("id", "class_id", "title", "instructions", "due_at", "late_until", "max_attempts", "max_score", "rubric")}
 
 
 def submission_data(item: AssignmentSubmission) -> dict:
@@ -116,21 +118,26 @@ async def create_assignment(course_id: int, payload: AssignmentInput, user: User
 
 @router.get("/{assignment_id}/submissions")
 async def list_submissions(course_id: int, assignment_id: int, before: int | None = Query(None, gt=0),
-                           user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
+                           user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db),
+                           focus: Annotated[int | None, Query(gt=0)] = None):
     await require_course_access(db, user, course_id)
     await load_assignment(db, course_id, assignment_id, user)
-    query = (select(AssignmentSubmission, User.name)
+    query = (select(AssignmentSubmission, User.name, latest_submission_id())
              .join(User, User.id == AssignmentSubmission.student_id)
-             .where(AssignmentSubmission.assignment_id == assignment_id)
-             .order_by(AssignmentSubmission.id.desc()).limit(31))
+             .where(AssignmentSubmission.assignment_id == assignment_id))
     if before is not None:
         query = query.where(AssignmentSubmission.id < before)
+        if focus is not None:
+            query = query.where(AssignmentSubmission.id != focus)
+    elif focus is not None:
+        query = query.order_by((AssignmentSubmission.id == focus).desc())
+    query = query.order_by(AssignmentSubmission.id.desc()).limit(31)
     if user.role == UserRole.student:
         query = query.where(AssignmentSubmission.student_id == user.id)
     rows = (await db.execute(query)).all()
     return {"data": [
-        {**submission_data(item), "student_name": name,
-         **({"draft_grade": item.draft_grade} if user.role != UserRole.student else {})} for item, name in rows[:30]
+        {**submission_data(item), "student_name": name, "latest_id": latest_id,
+         **({"draft_grade": item.draft_grade} if user.role != UserRole.student else {})} for item, name, latest_id in rows[:30]
     ], "nextBefore": rows[29][0].id if len(rows) > 30 else None}
 
 
@@ -147,18 +154,21 @@ async def submit_assignment(course_id: int, assignment_id: int, payload: Submiss
         raise HTTPException(422, "Liên kết mã nguồn phải dùng HTTPS và không chứa thông tin đăng nhập.")
     if not content and not url:
         raise HTTPException(422, "Hãy nhập nội dung hoặc liên kết mã nguồn.")
-    if item.due_at is not None and datetime.now(timezone.utc) >= item.due_at:
+    deadline = item.late_until or item.due_at
+    if deadline is not None and datetime.now(timezone.utc) >= deadline:
         raise HTTPException(409, "Bài tập đã hết hạn nộp.")
     attempts = await db.scalar(select(func.count(AssignmentSubmission.id)).where(
         AssignmentSubmission.assignment_id == item.id, AssignmentSubmission.student_id == user.id,
     ))
     if attempts >= item.max_attempts:
         raise HTTPException(409, "Bạn đã dùng hết số lần nộp bài.")
+    if payload.expected_attempt is not None and payload.expected_attempt != attempts + 1:
+        raise HTTPException(409, "Lượt nộp đã thay đổi. Kiểm tra bài đã nộp trước khi gửi lại.")
     submission = AssignmentSubmission(assignment_id=item.id, student_id=user.id,
                                       attempt=attempts + 1, content=content or None, repository_url=url)
     db.add(submission)
     await db.flush()
-    notify(db, course.instructor_id, f"Bài nộp mới: {item.title}", f"/courses/{course_id}/manage#assignments")
+    notify(db, course.instructor_id, f"Bài nộp mới: {item.title}", f"/courses/{course_id}/manage?assignment={item.id}&submission={submission.id}#assignments")
     return submission_data(submission)
 
 
@@ -186,12 +196,17 @@ async def suggest_feedback(course_id: int, assignment_id: int, submission_id: in
 async def grade_submission(course_id: int, assignment_id: int, submission_id: int, payload: GradeInput,
                            user: User = Depends(require_instructor), db: AsyncSession = Depends(get_db)):
     await require_editor(db, user, course_id)
-    item = await load_assignment(db, course_id, assignment_id, user)
+    # Serialize with resubmission before deciding which attempt counts.
+    item = await load_assignment(db, course_id, assignment_id, user, lock=True)
     submission = await db.scalar(select(AssignmentSubmission).where(
         AssignmentSubmission.id == submission_id, AssignmentSubmission.assignment_id == item.id,
     ).with_for_update())
     if not submission:
         raise HTTPException(404, "Không tìm thấy bài nộp.")
+    current_id = await db.scalar(select(latest_submission_id()).select_from(AssignmentSubmission)
+                                 .where(AssignmentSubmission.id == submission.id))
+    if current_id != submission.id:
+        raise HTTPException(409, "Học viên đã nộp lại. Hãy mở lần nộp mới nhất để chấm.")
     score = payload.score
     if item.rubric:
         scores = payload.rubric_scores

@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -32,38 +32,65 @@ async def calendar(start: date, end: date, user: User = Depends(get_current_acti
         scope = Course.id.in_(select(Enrollment.course_id).where(Enrollment.user_id == user.id))
     elif user.role == UserRole.instructor:
         scope = Course.instructor_id == user.id
+    meeting_scope = or_(scope, CourseClass.facilitator_id == user.id) if user.role == UserRole.instructor else scope
     class_query = select(CourseClass, Course.title).join(Course, Course.id == CourseClass.course_id).where(
-        scope, or_(CourseClass.starts_on.between(start, end - timedelta(days=1)),
+        meeting_scope, or_(CourseClass.starts_on.between(start, end - timedelta(days=1)),
                    CourseClass.ends_on.between(start, end - timedelta(days=1))))
     if student:
         class_query = class_query.where(CourseClass.id.in_(select(ClassMembership.class_id)
                                        .where(ClassMembership.enrollment_id.in_(own_enrollments))))
     access = Course.status == CourseStatus.published if student else True
     assignments = (await db.execute(select(Assignment, Course.title).join(Course, Course.id == Assignment.course_id)
-                   .where(scope, access, assignment_scope(user.id) if student else True, Assignment.due_at >= lower, Assignment.due_at < upper))).all()
+                   .where(scope, access, assignment_scope(user.id) if student else True, or_(
+                       (Assignment.due_at >= lower) & (Assignment.due_at < upper),
+                       (Assignment.late_until >= lower) & (Assignment.late_until < upper))))).all()
     quizzes = (await db.execute(select(Quiz, Course.title).join(Course, Course.id == Quiz.course_id).where(
         scope, access, or_((Quiz.opens_at >= lower) & (Quiz.opens_at < upper),
                            (Quiz.closes_at >= lower) & (Quiz.closes_at < upper))))).all()
     classes = (await db.execute(class_query)).all()
     events = []
+    if student:
+        goals = await db.execute(text("""SELECT id, title, goal_date FROM study_sources
+            WHERE user_id=:uid AND goal_date>=:start AND goal_date<:end"""),
+            {"uid": user.id, "start": start, "end": end})
+        for source in goals:
+            events.append({"id": f"goal-{source.id}", "kind": "study_goal", "title": source.title,
+                           "course": "Tài liệu cá nhân", "at": source.goal_date.isoformat(),
+                           "href": f"/tutor?id={source.id}"})
+        reviews = await db.execute(text("""
+            SELECT s.id, s.title, (p.due_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS day,
+                   min(p.due_at) AS first_due, count(*) AS total
+            FROM study_sources s JOIN study_prompts p ON p.source_id=s.id
+            WHERE s.user_id=:uid AND p.attempts>0 AND p.due_at>=:lower AND p.due_at<:upper
+            GROUP BY s.id, day"""), {"uid": user.id, "lower": lower, "upper": upper})
+        for entry in reviews:
+            events.append({"id": f"recall-{entry.id}-{entry.day}", "kind": "study_review",
+                           "title": entry.title, "course": f"{entry.total} câu ôn trong ngày",
+                           "at": entry.first_due.astimezone(VIETNAM).isoformat(),
+                           "href": f"/tutor?id={entry.id}&tab=practice"})
     meeting_query = (select(ClassMeeting, Course.title).join(CourseClass, CourseClass.id == ClassMeeting.class_id)
                      .join(Course, Course.id == CourseClass.course_id)
-                     .where(scope, ClassMeeting.starts_at >= lower, ClassMeeting.starts_at < upper))
+                     .where(meeting_scope, ClassMeeting.starts_at >= lower, ClassMeeting.starts_at < upper))
     if student:
         meeting_query = meeting_query.where(ClassMeeting.class_id.in_(select(ClassMembership.class_id)
             .where(ClassMembership.enrollment_id.in_(own_enrollments))))
     for meeting, course in (await db.execute(meeting_query)).all():
         events.append({"id": f"meeting-{meeting.id}", "kind": "class_meeting", "title": meeting.title,
                        "course": course, "at": meeting.starts_at.astimezone(VIETNAM).isoformat(),
-                       "href": f"/classes/{meeting.class_id}#meetings"})
+                       "endsAt": meeting.ends_at.astimezone(VIETNAM).isoformat(),
+                       "href": f"/classes/{meeting.class_id}#meeting-{meeting.id}"})
     for item, course in assignments:
-        href = f"/courses/{item.course_id}?assignment={item.id}#assignments" if student else f"/courses/{item.course_id}/manage#assignments"
-        events.append({"id": f"assignment-{item.id}", "kind": "assignment_due", "title": item.title,
-                       "course": course, "at": item.due_at.astimezone(VIETNAM).isoformat(), "href": href})
+        path = f"/courses/{item.course_id}" + ("" if student else "/manage")
+        for kind, at in (("assignment_due", item.due_at), ("assignment_late", item.late_until)):
+            if at is not None and lower <= at < upper:
+                event_id = f"assignment-{item.id}" if kind == "assignment_due" else f"{kind}-{item.id}"
+                events.append({"id": event_id, "kind": kind, "title": item.title,
+                               "course": course, "at": at.astimezone(VIETNAM).isoformat(),
+                               "href": f"{path}?assignment={item.id}#assignments"})
     for item, course in quizzes:
         for kind, at in (("quiz_open", item.opens_at), ("quiz_close", item.closes_at)):
             if at is not None and lower <= at < upper:
-                href = f"/quiz/{item.id}" if student else f"/courses/{item.course_id}/manage"
+                href = f"/quiz/{item.id}?courseId={item.course_id}" if student else f"/quiz/bank?preview={item.id}"
                 events.append({"id": f"{kind}-{item.id}", "kind": kind, "title": item.title,
                                "course": course, "at": at.astimezone(VIETNAM).isoformat(), "href": href})
     for item, course in classes:

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from typing import Any
 
@@ -137,7 +137,8 @@ async def _request_ai_quiz(
     difficulty: str,
     bloom_level: str = "mixed",
     current_user: User | None = None,
-    lesson_id: int | None = None,
+    course: Course | None = None,
+    lesson: Lesson | None = None,
 ) -> dict[str, Any]:
     """Gọi AI Service đúng một nơi để preview và lưu DB luôn đồng bộ."""
     ai_url = f"{settings.AI_SERVICE_URL}/api/v1/quiz/generate"
@@ -146,7 +147,9 @@ async def _request_ai_quiz(
         "num_questions": num_questions,
         "difficulty": difficulty,
         "bloom_level": bloom_level,
-        "lesson_id": lesson_id,
+        "lesson_id": lesson.id if lesson else None,
+        "course_title": course.title if course else None,
+        "lesson_title": lesson.title if lesson else None,
     }
     headers = dict(settings.ai_service_headers)
     if current_user is not None:
@@ -169,6 +172,31 @@ async def _request_ai_quiz(
         )
 
 
+async def _validate_scope(
+    db: AsyncSession, user: User, payload: AIQuizGenRequest | AIQuizGenPreviewRequest,
+) -> tuple[Course | None, Lesson | None]:
+    """Kiểm tra cùng phạm vi cho bản xem trước và đề được lưu, trước khi tính lượt AI."""
+    if not payload.topic.strip():
+        raise HTTPException(status_code=422, detail="Hãy nhập nội dung để tạo đề.")
+    course = None
+    if payload.course_id is not None:
+        course = await db.get(Course, payload.course_id)
+        if course is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy khóa học")
+        if getattr(user.role, "value", user.role) != "admin" and course.instructor_id != user.id:
+            raise HTTPException(status_code=403, detail="Bạn không có quyền tạo đề cho khóa học này.")
+    lesson = None
+    if payload.lesson_id is not None:
+        if payload.course_id is None:
+            raise HTTPException(status_code=400, detail="Hãy chọn khóa học của bài giảng.")
+        lesson = await db.scalar(select(Lesson).where(
+            Lesson.id == payload.lesson_id, Lesson.course_id == payload.course_id,
+        ))
+        if lesson is None:
+            raise HTTPException(status_code=400, detail="Bài học không thuộc khóa học này")
+    return course, lesson
+
+
 @router.post("/preview")
 async def preview_ai_quiz(
     payload: AIQuizGenPreviewRequest,
@@ -176,21 +204,15 @@ async def preview_ai_quiz(
     db: AsyncSession = Depends(get_db),
 ):
     """Sinh đề AI và trả ngay cho người dùng xem trước, không lưu DB."""
-    role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    if role_str not in ("admin", "instructor"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ giảng viên hoặc quản trị viên mới có quyền sinh đề AI",
-        )
+    course, lesson_obj = await _validate_scope(db, current_user, payload)
     await enforce_ai_quota(db, current_user.id, "quiz")
-
     ai_data = await _request_ai_quiz(
         payload.topic,
         payload.num_questions,
         payload.difficulty,
         payload.bloom_level,
         current_user=current_user,
-        lesson_id=None,
+        course=course, lesson=lesson_obj,
     )
     questions = _normalize_ai_questions(ai_data)
 
@@ -210,39 +232,15 @@ async def generate_quiz(
     db: AsyncSession = Depends(get_db),
 ) -> Quiz:
     """Sinh đề AI rồi lưu vào PostgreSQL. Chỉ giảng viên/admin được gọi."""
-    result = await db.execute(select(Course).where(Course.id == payload.course_id))
-    course = result.scalar_one_or_none()
-    if not course:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-    role_str = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    if role_str not in ("admin", "instructor"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Chỉ giảng viên hoặc quản trị viên mới có quyền sinh đề AI")
-    if role_str != "admin" and course.instructor_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bạn không thể tạo đề thi cho khóa học của giảng viên khác")
+    course, lesson_obj = await _validate_scope(db, current_user, payload)
     await enforce_ai_quota(db, current_user.id, "quiz")
-
-    lesson_obj: Lesson | None = None
-    if payload.lesson_id is not None:
-        lesson_res = await db.execute(
-            select(Lesson).where(
-                Lesson.id == payload.lesson_id,
-                Lesson.course_id == payload.course_id,
-            )
-        )
-        lesson_obj = lesson_res.scalar_one_or_none()
-        if lesson_obj is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Bài học không thuộc khóa học này",
-            )
-
     ai_data = await _request_ai_quiz(
         payload.topic,
         payload.num_questions,
         payload.difficulty,
         payload.bloom_level,
         current_user=current_user,
-        lesson_id=payload.lesson_id,
+        course=course, lesson=lesson_obj,
     )
     questions = _normalize_ai_questions(ai_data)
 
