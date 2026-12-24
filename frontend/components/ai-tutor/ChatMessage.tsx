@@ -55,6 +55,8 @@ function SavedFrame({ frame }: { frame: NonNullable<ChatMessageType['frame']> })
       {open ? 'Ẩn ảnh' : 'Xem khung hình'} · {clock(frame.second)}
     </button>
     {open && <div className="mt-2 space-y-1">
+      {/* Blob URLs stay local and must be revoked when the preview closes. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       {src ? <img src={src} alt={`Khung hình tại ${clock(frame.second)}`} className="w-full rounded-lg" />
         : <span role="status">{failed ? 'Không tải được ảnh. Đóng rồi mở lại để thử.' : 'Đang tải ảnh…'}</span>}
       <p>Ảnh hết hạn lúc {new Date(expires).toLocaleString('vi-VN')}</p>
@@ -158,10 +160,10 @@ function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
         />
 
         {!isUser && sources.length > 0 && (
-          <div className="mt-2.5 border-t border-border pt-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          <details className="mt-2 border-t border-border pt-1.5">
+            <summary className="cursor-pointer text-xs font-medium text-primary">
               {sourceLessonTitle ? `Nguồn tham khảo · ${sources.length}` : `Nguồn trong bài giảng · ${sources.length}`}
-            </p>
+            </summary>
             <div className="mt-1.5 flex flex-wrap gap-1.5 pb-1">
               {sources.map((item, idx) => {
                 const source = asSource(item);
@@ -265,7 +267,7 @@ function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
               <span className="mb-1 block text-xs font-semibold text-primary">Trích đoạn · {selectedSource.filename || selectedSource.lesson_title || 'Bài học'}</span>
               {selectedSource.content}
             </blockquote>}
-          </div>
+          </details>
         )}
         {canRate && !literal && (
           <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">

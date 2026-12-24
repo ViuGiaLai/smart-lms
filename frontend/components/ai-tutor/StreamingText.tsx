@@ -23,7 +23,7 @@ interface StreamingTextProps {
 
 // Mốc thời gian dạng mm:ss hoặc hh:mm:ss, có thể là một mốc hoặc một khoảng.
 const CLOCK = String.raw`\d{1,3}:\d{2}(?::\d{2})?`;
-const CITATION_RE = new RegExp(String.raw`\[\s*(${CLOCK})\s*(?:[–—−-]\s*(${CLOCK}))?\s*\]`, 'g');
+const CITATION_RE = new RegExp(String.raw`\[\s*(?:Nguồn\s+(\d+)\s*\|\s*)?(${CLOCK})\s*(?:[–—−-]\s*(${CLOCK}))?\s*\]`, 'gi');
 
 /** Đổi "01:20" / "1:01:20" thành số giây. */
 export function clockToSeconds(value: string): number | null {
@@ -39,10 +39,11 @@ export function clockToSeconds(value: string): number | null {
  * Chỉ thay khi đã đủ cặp ngoặc nên văn bản đang stream dở vẫn hiển thị bình thường.
  */
 function linkifyCitations(content: string): string {
-  return content.replace(CITATION_RE, (match, start: string, end?: string) => {
+  return content.replace(CITATION_RE, (match, source: string | undefined, start: string, end?: string) => {
     const seconds = clockToSeconds(start);
     if (seconds === null) return match;
-    const label = end ? `${start}–${end}` : start;
+    const time = end ? `${start}–${end}` : start;
+    const label = source ? `${source} · ${time}` : time;
     return `[${label}](#seek=${seconds})`;
   });
 }
@@ -89,7 +90,7 @@ export default function StreamingText({
   }
 
   return (
-    <div className="prose prose-sm max-w-none leading-relaxed text-foreground prose-headings:mt-3 prose-headings:mb-1.5 prose-headings:font-bold prose-headings:text-foreground prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:font-mono prose-code:text-[0.85em] prose-code:before:content-none prose-code:after:content-none prose-pre:overflow-x-auto prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:p-3 prose-pre:text-xs prose-pre:text-slate-100">
+    <div className="prose prose-sm min-w-0 max-w-none leading-relaxed [overflow-wrap:anywhere] [&_p+p]:mt-2 [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 text-foreground prose-headings:mt-3 prose-headings:mb-1.5 prose-headings:font-bold prose-headings:text-foreground prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:font-mono prose-code:text-[0.85em] prose-code:before:content-none prose-code:after:content-none prose-pre:overflow-x-auto prose-pre:rounded-lg prose-pre:bg-slate-900 prose-pre:p-3 prose-pre:text-xs prose-pre:text-slate-100">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -124,7 +125,7 @@ export default function StreamingText({
             );
           },
           table: ({ children }) => (
-            <div className="my-2 overflow-x-auto">
+            <div className="my-2 max-w-full overflow-x-auto">
               <table className="w-full border-collapse text-xs">{children}</table>
             </div>
           ),

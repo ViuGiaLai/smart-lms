@@ -704,6 +704,23 @@ export default function YouTubeRoom(props: Props) {
               <Sparkles size={20} />
             </div>
             <strong>Gia sư AI</strong>
+          <div className={s.switcher}>
+            <button
+              aria-pressed={!chat}
+              onClick={() => {
+                setChat(false)
+                setPin(undefined)
+                setWholeLesson(false)
+              }}
+            >
+              <BookOpen size={15} />
+              {item ? 'Câu đang luyện' : 'Đồng hành'}
+            </button>
+            <button aria-pressed={chat} onClick={message}>
+              <MessageCircle size={15} />
+              Hỏi đáp
+            </button>
+          </div>
             {questions.some((q) => q.check) && (
               <button
                 className={s.toggle}
@@ -721,23 +738,6 @@ export default function YouTubeRoom(props: Props) {
                 <span />
               </button>
             )}
-          </div>
-          <div className={s.switcher}>
-            <button
-              aria-pressed={!chat}
-              onClick={() => {
-                setChat(false)
-                setPin(undefined)
-                setWholeLesson(false)
-              }}
-            >
-              <BookOpen size={15} />
-              {item ? 'Câu đang luyện' : 'Đồng hành'}
-            </button>
-            <button aria-pressed={chat} onClick={message}>
-              <MessageCircle size={15} />
-              Hỏi đáp
-            </button>
           </div>
           <ChatBox
             courseId={courseId}

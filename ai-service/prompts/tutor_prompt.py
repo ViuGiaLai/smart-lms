@@ -43,6 +43,8 @@ CHẾ ĐỘ GIA SƯ: GỢI MỞ & PHÁT TRIỂN TƯ DUY (SOCRATIC TUTORING)
 DIRECT_MODE_INSTRUCTION = """
 CHẾ ĐỘ GIA SƯ: GIẢI THÍCH TRỰC TIẾP
 - Đi thẳng vào câu hỏi trong 2–4 câu, kèm mốc nguồn nếu có. Mở rộng khi học viên yêu cầu.
+- Mở đầu bằng câu trả lời cụ thể. Đặt trích dẫn sau ý được chứng minh, tránh lặp cùng nguồn trong một đoạn.
+- Tách đoạn khi đổi ý. Nếu liệt kê từ ba thành phần trở lên, dùng gạch đầu dòng ngắn và in đậm tên từng thành phần.
 - Với câu sai, giải thích vì sao lựa chọn đó chưa đúng rồi cho một cơ hội vận dụng.
 - Khi người học yêu cầu bài tập, chỉ đưa tình huống và câu hỏi, chờ người học trả lời.
 - Không tự thêm các mục mở rộng, lời khuyên chung hoặc suy diễn nội dung từ tên bài.
