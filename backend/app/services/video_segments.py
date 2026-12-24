@@ -44,6 +44,46 @@ def cues(source):
             for i, (start, end, body) in enumerate(lines)]
 
 
+def lesson_captions(lesson):
+    """Return text and its provenance. Never promote a chapter outline to speech."""
+    raw = lesson.transcript or ""
+    track = lesson.subtitle_srt or ""
+    stored_id = getattr(lesson, "youtube_video_id", None)
+    url = getattr(lesson, "video_url", None)
+    actual_id = None
+    if url and "youtu" in url:
+        from app.services.youtube_service import lesson_video_id
+        actual_id = lesson_video_id(url)
+    if stored_id and actual_id and stored_id != actual_id:
+        return "", "invalid"
+    if not (actual_id or stored_id or getattr(lesson, "source_type", "") == "youtube"):
+        return raw or track, "text" if raw or track else "none"
+    if track:
+        try:
+            # An instructor's outline can coexist with a newly synced caption file.
+            parsed = parse_srt(track)
+            validate_caption_duration(parsed, lesson.duration)
+            return transcript_text(parsed), "track"
+        except SubtitleParseError:
+            return "", "invalid"
+    if not raw.strip():
+        return "", "none"
+    rows = cues(raw)
+    if not rows:
+        return "", "notes"
+    duration = lesson.duration or 0
+    if duration and any(row.start >= duration or row.end > duration + 2 for row in rows):
+        return "", "mismatch"
+    if sum(row.end - row.start > 60 for row in rows) * 2 >= len(rows):
+        return "", "notes"
+    return raw, "manual"
+
+
+def validate_caption_duration(rows, duration):
+    if duration and any(row.start_ms >= duration * 1000 or row.end_ms > (duration + 2) * 1000 for row in rows):
+        raise SubtitleParseError("Mốc phụ đề vượt thời lượng video. Hãy kiểm tra lại tệp và video đã chọn.")
+
+
 def passage_at(source, position):
     """Include the current line and a short lead-in. Never substitute a distant cue."""
     if position is None:

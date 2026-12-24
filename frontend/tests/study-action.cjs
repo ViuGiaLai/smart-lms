@@ -49,3 +49,15 @@ test('resume a timed attempt and distinguish retry from first attempt', () => {
   assert.equal(action({...item,availability:'open',state:'failed'}).label, 'Làm lại')
   assert.equal(action({...item,availability:'open'}).href, '/quiz/3?courseId=4')
 })
+
+test('resume the saved lesson, preserve deadlines and separate watched time from completion', () => {
+  const resumeLesson = {id:'12', section:'Mạch LED', number:2, title:'Điều khiển', position:90}
+  const data = {courseId:'7', resumeLesson, progress:0}
+  const next = lib.studyAction(data)
+  assert.equal(next.href, '/courses/7/learn?lessonId=12')
+  assert.equal(next.label, 'Tiếp tục từ 01:30')
+  assert.equal(next.hint, 'Mạch LED / Bài 2 · Điều khiển')
+  assert.equal(lib.videoTime(3605),'01:00:05')
+  assert.equal(lib.studyAction({...data, outcome:{nextActivity:{...item,availability:'resume'}}}).label,'Tiếp tục thi')
+  assert.equal(lib.studyAction({...data, outcome:{isComplete:true}}).href,'/certificates/7')
+})

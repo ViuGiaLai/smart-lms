@@ -350,11 +350,16 @@ export const quizApi = {
 
 // Phụ đề của bài giảng
 export const youtubeApi = {
+  duration: (videoId: string, signal: AbortSignal) =>
+    api.get<{seconds: number}>(`/api/v1/youtube/videos/${videoId}/duration`, {signal}),
+  requestCaptions: (courseId: string, lessonId: string) =>
+    api.post<{transcript:string; status:string; language?:string; source?:string}>(
+      `/api/v1/courses/${courseId}/lessons/${lessonId}/captions`, null, {timeout:195000}),
   getCourseLessons: (courseId: string | number) =>
     api.get(`/api/v1/youtube/courses/${courseId}/lessons`),
 
   fetchSubtitle: (lessonId: string | number) =>
-    api.post(`/api/v1/youtube/lessons/${lessonId}/subtitle/fetch`),
+    api.post(`/api/v1/youtube/lessons/${lessonId}/subtitle/fetch`, null, {timeout:210000}),
 
   uploadSubtitle: (lessonId: string | number, formData: FormData) =>
     api.post(`/api/v1/youtube/lessons/${lessonId}/subtitle/upload`, formData, {
@@ -363,7 +368,7 @@ export const youtubeApi = {
     }),
 
   reingestSubtitle: (lessonId: string | number) =>
-    api.post(`/api/v1/youtube/lessons/${lessonId}/subtitle/reingest`),
+    api.post(`/api/v1/youtube/lessons/${lessonId}/subtitle/reingest`, null, {timeout:190000}),
 }
 
 // Public (không cần xác thực)

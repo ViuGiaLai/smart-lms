@@ -20,3 +20,31 @@ def test_real_intervals_only():
     assert all(w.start % 60 == 0 and w.end == w.start + 40 for w in windows)
     assert all(a.end < b.start for a, b in zip(windows, windows[1:]))
     assert windows[-1].end < 520
+
+
+def test_youtube_outline_is_not_a_caption_track():
+    from types import SimpleNamespace
+    from app.services.video_segments import lesson_captions
+
+    lesson = SimpleNamespace(video_url="https://youtu.be/0sOvCWFmrtA", source_type="external",
+                             duration=674, transcript="[00:00 - 05:00] Intro\n[28:01 - 45:00] Closing",
+                             subtitle_srt=None)
+    assert lesson_captions(lesson) == ("", "mismatch")
+    lesson.duration = 7200
+    assert lesson_captions(lesson) == ("", "notes")
+    lesson.transcript = "[00:00 - 00:05] Hello"
+    assert lesson_captions(lesson) == (lesson.transcript, "manual")
+    lesson.subtitle_srt = "1\n00:00:00,000 --> 00:00:03,500\nSynced"
+    assert lesson_captions(lesson) == ("[00:00–00:03] Synced", "track")
+    lesson.duration = 1
+    assert lesson_captions(lesson) == ("", "invalid")
+    lesson.youtube_video_id = "bD05uGo_sVI"
+    assert lesson_captions(lesson) == ("", "invalid")
+
+
+def test_plain_lesson_still_has_reading_material():
+    from types import SimpleNamespace
+    from app.services.video_segments import lesson_captions
+
+    lesson = SimpleNamespace(transcript="My course notes", subtitle_srt=None)
+    assert lesson_captions(lesson) == ("My course notes", "text")

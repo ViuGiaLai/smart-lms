@@ -6,6 +6,8 @@ import { useQuery } from '@tanstack/react-query'
 import { showResults } from '@/components/ui/workspace-action'
 import { useState, useEffect, useMemo } from 'react'
 import CourseCover from '@/components/course/CourseCover';
+import { useQueryClient } from '@tanstack/react-query'
+import { prepareCourse } from '@/lib/course-load'
 import Link from 'next/link'
 import { useCourses } from '@/lib/hooks/useCourse'
 import { coursesApi, categoriesApi, educationLevelsApi } from '@/lib/api'
@@ -52,6 +54,7 @@ function CourseCard({
   course: CourseListItem
   membership?: 'enrolled' | 'pending'
 }) {
+  const courseCache = useQueryClient()
   const levelLabel =
     course.level === 'beginner'
       ? 'Cơ bản'
@@ -62,7 +65,8 @@ function CourseCard({
       : 'Đa trình độ'
 
   return (
-    <Link href={`/courses/${course.slug || course.id}`} className="soft-enter group block h-full min-w-0">
+    <Link onPointerDown={() => { if (membership === 'enrolled') prepareCourse(courseCache, String(course.slug || course.id)) }}
+      href={`/courses/${course.slug || course.id}`} className="soft-enter group block h-full min-w-0">
       <Card className="flex h-full flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md border border-border">
         <div className="relative m-2 mb-0 aspect-video overflow-hidden rounded-lg bg-muted">
           <CourseCover
@@ -161,6 +165,7 @@ export default function CoursesPage() {
     sortBy: 'popularity',
   })
   const [search, setSearch] = useState('')
+  const [instructorId, setInstructorId] = useState<number>()
   const [selectedCategory, setSelectedCategory] = useState<number | 'All'>('All')
   const [selectedLevelId, setSelectedLevelId] = useState<number | 'All'>('All')
   const [selectedAudience, setSelectedAudience] = useState<string>('All')
@@ -186,6 +191,8 @@ export default function CoursesPage() {
     // Nhận bộ lọc từ URL để link sâu từ trang chủ hoạt động: /courses?category_id=…
     if (typeof window === 'undefined') return
     const params = new URLSearchParams(window.location.search)
+    const owner = Number(params.get('instructor_id'))
+    if (Number.isInteger(owner) && owner > 0 && owner <= 2147483647) setInstructorId(owner)
     const categoryId = Number(params.get('category_id'))
     if (Number.isFinite(categoryId) && categoryId > 0) setSelectedCategory(categoryId)
     const levelId = Number(params.get('education_level_id'))
@@ -205,7 +212,7 @@ export default function CoursesPage() {
     if (!filtersReady) return
     const url = new URL(window.location.href)
     const values = {
-      search, category_id: selectedCategory, education_level_id: selectedLevelId,
+      search, instructor_id: instructorId, category_id: selectedCategory, education_level_id: selectedLevelId,
       target_audience: selectedAudience, sortBy: filters.sortBy === 'popularity' ? '' : filters.sortBy,
       page: filters.page === 1 ? '' : filters.page,
     }
@@ -214,11 +221,12 @@ export default function CoursesPage() {
       else url.searchParams.set(key, String(value))
     }
     if (url.href !== window.location.href) window.history.replaceState(null, '', url)
-  }, [filtersReady, search, selectedCategory, selectedLevelId, selectedAudience, filters.page, filters.sortBy])
+  }, [filtersReady, search, instructorId, selectedCategory, selectedLevelId, selectedAudience, filters.page, filters.sortBy])
 
   const { data, isLoading: catalogLoading, isPlaceholderData, error, refetch } = useCourses({
     ...filters,
     search: search || undefined,
+    instructor_id: instructorId,
     category_id: selectedCategory !== 'All' ? selectedCategory : undefined,
     education_level_id: selectedLevelId !== 'All' ? selectedLevelId : undefined,
     target_audience: selectedAudience !== 'All' ? selectedAudience : undefined,
@@ -251,8 +259,9 @@ export default function CoursesPage() {
     staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async ({signal}) => (await coursesApi.membership(pageIds, signal)).data.data,
   })
-  const hasFilters = (filters.page ?? 1) > 1 || search || selectedCategory !== 'All' || selectedLevelId !== 'All' || selectedAudience !== 'All' || filters.sortBy !== 'popularity'
+  const hasFilters = instructorId || (filters.page ?? 1) > 1 || search || selectedCategory !== 'All' || selectedLevelId !== 'All' || selectedAudience !== 'All' || filters.sortBy !== 'popularity'
   function resetFilters() {
+    setInstructorId(undefined)
     setSearch(''); setTerm(''); setSelectedCategory('All'); setSelectedLevelId('All'); setSelectedAudience('All')
     setFilters({ page: 1, limit: 12, sortBy: 'popularity' })
   }
@@ -275,6 +284,16 @@ export default function CoursesPage() {
           <p className="text-sm text-muted-foreground max-w-2xl leading-relaxed">
             Tìm theo tên, giảng viên hoặc chọn lĩnh vực phù hợp với mục tiêu học tập của bạn.
           </p>
+
+          {instructorId && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <span className="rounded-md bg-muted px-3 py-1.5 font-medium">
+              Giảng viên · {courses.find(c => Number(c.instructor?.id) === instructorId)?.instructor.fullName || `#${instructorId}`}
+            </span>
+            <button type="button" className="text-primary underline underline-offset-2" onClick={() => {
+              setInstructorId(undefined)
+              setFilters(prev => ({ ...prev, page: 1 }))
+            }}>Bỏ lọc giảng viên</button>
+          </div>}
 
           {/* Search Bar */}
           <form onSubmit={handleSearch} className="mt-5 flex max-w-3xl gap-2">

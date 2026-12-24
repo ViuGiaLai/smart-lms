@@ -6,6 +6,7 @@ Chỉ dùng API chính thức để lấy metadata. Không tải video, không t
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -519,3 +520,30 @@ async def fetch_single_video(video_id: str) -> dict[str, Any]:
     if not video["available"]:
         raise YouTubeError("video_unavailable", video["unavailableReason"], 422)
     return video
+
+
+def lesson_video_id(url: str | None) -> str | None:
+    try:
+        parsed = parse_youtube_url(url or "")
+    except (YouTubeError, ValueError):
+        return None
+    return parsed["id"] if parsed["type"] == "video" else None
+
+
+async def lesson_duration(video_id: str) -> int:
+    """Only cache verified YouTube durations. An unavailable lookup must not fabricate minutes."""
+    if not _VIDEO_ID_RE.fullmatch(video_id):
+        raise YouTubeError("invalid_id", "Mã video không hợp lệ.")
+    key = f"yt:duration:{video_id}"
+    cached = await cache_get_json(key)
+    if cached:
+        return cached["seconds"]
+    try:
+        video = await asyncio.wait_for(fetch_single_video(video_id), timeout=6)
+    except (asyncio.TimeoutError, httpx.HTTPError) as exc:
+        raise YouTubeError("timeout", "Chưa đọc được thời lượng từ YouTube.", 503) from exc
+    seconds = int(video.get("durationSeconds") or 0)
+    if seconds <= 0:
+        raise YouTubeError("unavailable", "Video chưa có thời lượng xác định.", 422)
+    await cache_set_json(key, {"seconds": seconds}, ttl=ANALYZE_CACHE_TTL)
+    return seconds

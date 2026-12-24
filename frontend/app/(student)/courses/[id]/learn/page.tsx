@@ -1,7 +1,10 @@
 'use client';
+
+import { loadCourse, loadProgress } from '@/lib/course-load'
 import { LessonNextStep } from '@/components/course/LessonNextStep';
 import { courseDuration } from '@/lib/course-duration'
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useVideoControl } from '@/components/course/StudyPlayer'
 import { useLessonPlayback } from '@/lib/hooks/useLessonPlayback';
 import { CreateStudyCard } from '@/components/course/StudyCards';
 
@@ -41,7 +44,7 @@ import dynamic from 'next/dynamic';
 const ChatBox = dynamic(() => import('@/components/ai-tutor/ChatBox'), {
   loading: () => <p role="status" className="p-4 text-sm">Đang mở Gia sư AI…</p>,
 });
-import { coursesApi } from '@/lib/api';
+import { coursesApi, youtubeApi } from '@/lib/api';
 import { trackLearningEvent } from '@/lib/analytics';
 
 interface LessonItem {
@@ -58,6 +61,7 @@ interface LessonItem {
   transcript?: string;
   subtitleStatus?: 'none' | 'ready' | 'ingested' | 'failed' | 'missing' | string;
   subtitleLanguage?: string | null;
+  captionSource?: string;
   description?: string;
   resources_url?: string;
 }
@@ -170,7 +174,7 @@ export default function LearnPage() {
   const [materialsError, setMaterialsError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [completion, setCompletion] = useState<Record<string,'idle'|'saving'|'error'>>({});
-  const [resourceNotice, setResourceNotice] = useState('');
+
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [courseInstructorId, setCourseInstructorId] = useState<number | null>(null);
   // Yêu cầu tua video tại chỗ khi học viên bấm mốc thời gian trong câu trả lời AI.
@@ -238,15 +242,16 @@ export default function LearnPage() {
       setSeekRequest(null);
       try {
         // Progress has its own access checks. Its failure must not hide a valid lesson.
-        const progress = (id: string) => coursesApi.getProgress(id).catch(() => null);
+        const progress = (id: string) => loadProgress(cache, id).catch(error => {
+          const status = error?.response?.status;
+          return [401, 403, 404].includes(status) ? { denied: true } : null;
+        });
         const pendingProgress = /^\d+$/.test(courseId) ? progress(courseId) : null;
-        const res = /^\d+$/.test(courseId)
-          ? await coursesApi.getById(courseId)
-          : await coursesApi.getBySlug(courseId);
+        const res = await loadCourse(cache, courseId);
         let numericCourseId = /^\d+$/.test(courseId) ? courseId : '';
         let loadedLessons: LessonItem[] = [];
-        if (res.data?.data && isMounted) {
-          const c = res.data.data;
+        if (res?.data && isMounted) {
+          const c = res.data;
           if (!c.canAccessLessons) {
             setLessons([]);
             setAccessError('not-enrolled');
@@ -277,9 +282,17 @@ export default function LearnPage() {
         // Lỗi tiến độ (403 khi chưa ghi danh) KHÔNG được làm mất danh sách bài đã có.
         if (numericCourseId && isMounted) {
           const progRes = await (pendingProgress ?? progress(numericCourseId));
-          if (isMounted && !progRes?.data?.data) setProgressFailed(true);
-          if (progRes?.data?.data && isMounted) {
-            const p = progRes.data.data;
+          // A prefetched position is single-use. Reopening after playback reads the server again.
+          if (isMounted) cache.removeQueries({queryKey: ['courses', 'progress', numericCourseId], exact: true});
+          if (isMounted && progRes?.denied) {
+            cache.removeQueries({ queryKey: ['courses', 'detail'] });
+            setLessons([]);
+            setAccessError('not-enrolled');
+            return;
+          }
+          if (isMounted && !progRes?.data) setProgressFailed(true);
+          if (progRes?.data && isMounted) {
+            const p = progRes.data;
             if (Array.isArray(p.completedLessons)) setCompletedLessonIds(p.completedLessons.map(String));
             setSavedPositions(p.positions ?? {});
             setWatched(p.percentages ?? {});
@@ -309,7 +322,7 @@ export default function LearnPage() {
     return () => {
       isMounted = false;
     };
-  }, [courseId, progressRetry]);
+  }, [cache, courseId, progressRetry]);
 
   // A different deep link can target this course while its lesson list is already loaded.
   useEffect(() => {
@@ -484,7 +497,7 @@ export default function LearnPage() {
     const position = playback.position(String(lessonId))
     if (position != null) setSavedPositions(prev => ({...prev, [String(lessonId)]:position}))
     document.getElementById('lesson-content')?.scrollTo({top:0})
-    setResourceNotice('');
+
     setMobilePlaylistOpen(false);
     setShowFullTranscript(false);
     setActiveTab('overview');
@@ -492,6 +505,10 @@ export default function LearnPage() {
   };
 
   const youtube = getYouTubeVideoId(currentLesson?.video_url || currentLesson?.videoUrl);
+  const videoControl = useVideoControl()
+  useEffect(() => {
+    if (!isLoading && currentLesson && !youtube) videoControl?.clear()
+  }, [videoControl, isLoading, currentLesson, youtube])
   const reviewId = currentLesson?.id;
   const review = useQuery<Review>({
     queryKey: ['lesson-review', currentUser?.id, resolvedCourseId, reviewId],
@@ -556,10 +573,20 @@ export default function LearnPage() {
 
   if (isLoading) {
     return (
-      <div className="lesson-room flex flex-col h-dvh bg-[#0c1212] text-zinc-100 items-center justify-center font-sans">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-semibold text-zinc-400">Đang nạp bài giảng từ cơ sở dữ liệu...</p>
+      <div role="status" className="lesson-room h-dvh overflow-hidden bg-background text-foreground">
+        <div className="flex h-16 items-center gap-5 border-b bg-card px-8">
+          <Link href={`/courses/${courseId}`} className="text-sm font-semibold">← Quay lại</Link>
+          <span className="truncate text-sm">{courseTitle || 'Đang mở bài học…'}</span>
+        </div>
+        <div className="grid grid-cols-[2fr_1fr] gap-5 p-6 motion-safe:animate-pulse">
+          <div className="space-y-4">
+            <div className="aspect-video rounded-2xl bg-slate-950" />
+            <div className="h-32 rounded-2xl border bg-card" />
+          </div>
+          <div className="space-y-5 rounded-2xl border bg-card p-5">
+            <div className="h-7 w-36 rounded-lg bg-muted" />
+            <div className="h-28 rounded-xl bg-muted" />
+          </div>
         </div>
       </div>
     );
@@ -794,43 +821,16 @@ export default function LearnPage() {
                               {sourceLabel(resourceUrl)}
                             </p>
                             <p className="text-xs text-zinc-500 truncate">
-                              Tài liệu học tập chính thức của bài giảng
+                              {/^https?:\/\//i.test(resourceUrl) ? 'Liên kết tham khảo bên ngoài' : 'Tên tài liệu tham khảo · Chưa có đường dẫn'}
                             </p>
                           </div>
                         </div>
-                        {resourceUrl.startsWith('http') ? (
-                          <a
-                            href={resourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xs text-brand-400 hover:text-white bg-brand-500/10 hover:bg-brand-600 px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 shrink-0"
-                          >
-                            <Download className="w-3.5 h-3.5" /> Mở tài liệu
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setResourceNotice(
-                                `Học liệu “${resourceUrl}” đã được số hóa và dùng cho Tra cứu AI RAG.`
-                              )
-                            }
-                            className="text-xs text-brand-400 hover:text-white bg-brand-500/10 hover:bg-brand-600 px-3.5 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 shrink-0"
-                          >
-                            <Download className="w-3.5 h-3.5" /> Xem học liệu
-                          </button>
-                        )}
+                        {/^https?:\/\//i.test(resourceUrl) && <a href={resourceUrl} target="_blank" rel="noopener noreferrer"
+                          className="text-xs text-indigo-200 hover:text-white bg-indigo-500/20 px-3 py-2 rounded-lg font-bold shrink-0">
+                          Mở liên kết ↗
+                        </a>}
                       </div>
                     ) : null}
-
-                    {showResourceFallback && resourceNotice && (
-                      <p
-                        role="status"
-                        className="text-xs leading-relaxed text-brand-300 bg-brand-500/10 border border-brand-500/20 rounded-lg px-3 py-2"
-                      >
-                        {resourceNotice}
-                      </p>
-                    )}
 
                     {materialsError && (
                       <p
@@ -1048,6 +1048,14 @@ export default function LearnPage() {
       userId={String(currentUser?.id)} student={currentUser?.role==='student'}
       completed={completedLessonIds} progress={courseProgress}
       next={nextLessonId} change={handleLessonChange} complete={handleManualComplete} status={completeState}
+      hasMaterials={!!showResourceFallback || !!lessonMaterials.length || materialsLoading || !!materialsError}
+      hasQuiz={availableTests.length > 0}
+      fetchCaptions={async () => {
+        const {data} = await youtubeApi.requestCaptions(quizCourseId,lid)
+        setLessons(items => items.map(item => String(item.id) === lid ? {...item,
+          transcript:data.transcript,captionSource:data.source,subtitleLanguage:data.language,subtitleStatus:data.status} : item))
+        void review.refetch()
+      }}
       tools={lessonTools} tab={activeTab} select={tab=>{
         setActiveTab(tab)
         if (tab==='summary' && (review.isStale || !currentSummary)) void review.refetch({cancelRefetch:false})

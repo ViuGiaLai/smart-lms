@@ -39,11 +39,18 @@ export function activityLink(item: CourseActivity, course: string) {
     href:'/quiz/'+item.id+'?courseId='+course}
 }
 
-export function studyAction({courseId, outcome, progress}: Pick<Enrollment, 'courseId' | 'outcome' | 'progress'>) {
+export function studyAction({courseId, outcome, progress, resumeLesson}: Pick<Enrollment, 'courseId' | 'outcome' | 'progress' | 'resumeLesson'>) {
   const summary = '/certificates/'+courseId
   const item = outcome?.nextActivity
   if (outcome?.isComplete) {
     return {href:summary, label:outcome.isEligible ? 'Chứng nhận' : 'Xem kết quả', hint:'Đã hoàn thành khóa học'}
+  }
+  if (resumeLesson && !resumeLesson.completed && (!item || item.kind === 'lesson')) {
+    return {
+      href: '/courses/'+courseId+'/learn?lessonId='+resumeLesson.id,
+      label: resumeLesson.position ? 'Tiếp tục từ ' + videoTime(resumeLesson.position) : progress > 0 ? 'Học bài tiếp theo' : 'Bắt đầu học',
+      hint: lessonPath(resumeLesson),
+    }
   }
   if (item) {
     const link = activityLink(item, courseId)
@@ -51,4 +58,20 @@ export function studyAction({courseId, outcome, progress}: Pick<Enrollment, 'cou
   }
   if (progress >= 100) return {href:summary, label:'Xem điều kiện', hint:outcome?.reasons[0] || 'Đã học xong các bài bắt buộc'}
   return {href:'/courses/'+courseId+'/learn', label:progress > 0 ? 'Tiếp tục học' : 'Bắt đầu học', hint:''}
+}
+
+export function videoTime(seconds: number) {
+  const n = Math.floor(Math.max(0,seconds))
+  const parts = [Math.floor(n/60)%60, n%60]
+  if (n >= 3600) parts.unshift(Math.floor(n/3600))
+  return parts.map(part => String(part).padStart(2,'0')).join(':')
+}
+
+export function lessonPath(lesson: NonNullable<Enrollment['resumeLesson']>) {
+  return [lesson.section, 'Bài '+lesson.number+' · '+lesson.title].filter(Boolean).join(' / ')
+}
+
+export function lastStudy(value?:string|null) {
+  if (!value || !Number.isFinite(Date.parse(value))) return ''
+  return new Date(value).toLocaleString('vi-VN',{hour:'2-digit', minute:'2-digit', day:'2-digit',month:'2-digit',year:'numeric'})
 }

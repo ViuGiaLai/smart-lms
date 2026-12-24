@@ -22,7 +22,7 @@ from app.services.srt_service import MAX_SRT_BYTES
 
 logger = logging.getLogger(__name__)
 
-_LANG_IN_FILENAME = re.compile(r"\.([a-z]{2,3}(?:-[A-Za-z0-9]+)?)\.srt$", re.IGNORECASE)
+_LANG_IN_FILENAME = re.compile(r"\.([a-z]{2,3}(?:-[A-Za-z0-9]+)?)\.(?:srt|vtt)$", re.IGNORECASE)
 
 
 class SubtitleFetchError(Exception):
@@ -140,9 +140,7 @@ def _download(video_id: str) -> dict:
             "--sub-langs",
             languages,
             "--sub-format",
-            "srt/best",
-            "--convert-subs",
-            "srt",
+            "srt/vtt",
             "--socket-timeout",
             "15",
             "--retries",
@@ -176,10 +174,8 @@ def _download(video_id: str) -> dict:
                 503,
             ) from exc
 
-        files = sorted(Path(tmpdir).glob("*.srt"))
+        files = sorted([*Path(tmpdir).glob("*.srt"), *Path(tmpdir).glob("*.vtt")])
         if not files:
-            raise _map_error(completed.stderr, completed.returncode)
-        if completed.returncode != 0 and not files:
             raise _map_error(completed.stderr, completed.returncode)
 
         path, language = _select_srt(files, _configured_languages())

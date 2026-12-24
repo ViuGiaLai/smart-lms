@@ -33,7 +33,10 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
                 User(name=role.value, email=f"{key}-{index}@example.org", hashed_password="unused", role=role)
                 for index, role in enumerate((UserRole.instructor, UserRole.admin, UserRole.student, UserRole.instructor))
             ]
-            category = LearningCategory(name="Danh mục QA", slug=key, is_active=True)
+            parent = LearningCategory(name="Nhóm ngành QA", slug=f"parent-{key}", is_active=True)
+            db.add(parent)
+            await db.flush()
+            category = LearningCategory(parent_id=parent.id, name="Danh mục QA", slug=key, is_active=True)
             level = EducationLevel(name="Cấp học QA", code=key, is_active=True)
             db.add_all([*teachers, category, level])
             await db.flush()
@@ -41,10 +44,10 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
                 {"Authorization": "Bearer " + create_access_token({"sub": str(user.id), "role": user.role.value})}
                 for user in teachers
             ]
-            return *headers, category.id, level.id
+            return *headers, category.id, level.id, parent.id
 
     with TestClient(app) as client:
-        instructor, admin, stranger, other_teacher, category_id, level_id = client.portal.call(seed)
+        instructor, admin, stranger, other_teacher, category_id, level_id, parent_id = client.portal.call(seed)
 
         def parse(response, expected=200):
             assert response.status_code == expected, response.text
@@ -60,6 +63,16 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
             "category_id": category_id, "education_level_id": level_id,
         }), 201)
         path = f"{api}/courses/{course['id']}"
+        listing = f"{api}/instructor/courses?category_id={parent_id}&limit=12"
+        owned = parse(client.get(listing, headers=instructor))
+        assert owned["total"] == 1
+        assert [str(item["id"]) for item in owned["data"]] == [str(course["id"])]
+        assert parse(client.get(listing, headers=other_teacher))["total"] == 0
+        assert client.get(listing, headers=student).status_code == 403
+        for term in (str(course["id"]), f"#{course['id']}"):
+            params = {"q": term}
+            assert parse(client.get(listing, headers=instructor, params=params))["total"] == 1
+            assert parse(client.get(listing, headers=other_teacher, params=params))["total"] == 0
         check = f"{path}/publication"
         assert client.get(check, headers=student).status_code == 403
         assert client.get(check, headers=other_teacher).status_code == 403
@@ -92,10 +105,21 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
             assert client.post(endpoint, headers=other_teacher, json=request).status_code == 403
             assert client.post(endpoint, headers=instructor, json={**request, "lesson_id": -1}).status_code == 400
             assert client.post(endpoint, headers=instructor, json={**request, "topic": "  "}).status_code == 422
-        parse(client.post(f"{path}/lessons", headers=instructor, json={
-            "title": "Bài học thử", "order_index": 1, "video_url": "https://youtu.be/0k2G_Z4qZpQ",
+        from app.services import youtube_service, subtitle_service
+
+        async def metadata(video_id):
+            assert video_id == "0k2G_Z4qZpQ"
+            return 476
+
+        monkeypatch.setattr(youtube_service, "lesson_duration", metadata)
+        video = parse(client.post(f"{path}/lessons", headers=instructor, json={
+            "title": "Bài học thử", "duration": 123, "order_index": 1, "video_url": "https://youtu.be/0k2G_Z4qZpQ",
             "transcript": "Phụ đề riêng",
         }), 201)
+        assert video["duration"] == 476
+        video_path = f"{path}/lessons/{video['id']}"
+        assert parse(client.put(video_path, headers=instructor, json={"duration": 33}))["duration"] == 476
+        assert client.put(video_path, headers=instructor, json={"resources_url": "javascript:void(0)"}).status_code == 422
         document_path = f"{path}/lessons/{lesson['id']}/documents"
         upload = parse(client.post(f"{document_path}/upload", headers=instructor, data={"run_in_background": "true"},
                                    files={"file": ("lesson.pdf", b"%PDF-1.7\nQA payload", "application/pdf")}))
@@ -176,6 +200,7 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
         assert all(not item["description"] for item in parse(client.get(path, headers=student))["data"]["lessons"])
         assert parse(client.get(path, headers=instructor))["data"]["lessons"][0]["description"] == "Nội dung bài đọc"
         assert public_lessons[1]["isFree"] and public_lessons[1]["youtubeVideoId"] == "0k2G_Z4qZpQ"
+        assert client.post(video_path + "/captions", headers=student).status_code == 403
         assert client.get(lesson_path, headers=student).status_code == 403
         assert client.get(document_path, headers=student).status_code == 403
         assert client.post(f"{api}/ai-tutor/chat", headers=student, json={
@@ -185,7 +210,38 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
         assert parse(client.post(f"{path}/enroll", headers=student))["data"]["status"] == "enrolled"
         assert parse(client.post(f"{path}/enroll", headers=student))["data"]["status"] == "enrolled"
         assert "demoAmount" not in parse(client.get(f"{api}/admin/stats", headers=admin))["data"]
+        assert parse(client.post(video_path + "/captions", headers=student))["transcript"] == "Phụ đề riêng"
+        parse(client.put(video_path, headers=instructor, json={"transcript": None}))
+        imports = []
+
+        async def subtitles(video_id):
+            imports.append(video_id)
+            return {"language": "vi", "content": "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nVí dụ thực tế"}
+
+        monkeypatch.setattr(subtitle_service, "subtitle_enabled", lambda: True)
+        monkeypatch.setattr(subtitle_service, "download_public_subtitles", subtitles)
+        for _ in range(2):
+            result = parse(client.post(video_path + "/captions", headers=student, json={"transcript": "ignored"}))
+            assert "Ví dụ thực tế" in result["transcript"] and result["status"] == "ready"
+        assert imports == ["0k2G_Z4qZpQ"]
+        assert client.post(video_path + "/captions", headers=stranger).status_code == 403
+        assert client.post(video_path + "/captions", headers=instructor).status_code == 403
+        assert client.post(lesson_path + "/captions", headers=student).status_code == 422
+
+        def enrollment_point():
+            data = parse(client.get(f"{api}/courses/enrolled", headers=student))["data"]
+            return next(item for item in data if item["courseId"] == str(course["id"]))
+
+        assert enrollment_point()["lastAccessedAt"] is None
+        parse(client.put(f"{api}/progress/lessons/{lesson['id']}", headers=student,
+                         json={"percent_complete": 14, "last_position": 39}))
+        resume = enrollment_point()["resumeLesson"]
+        assert resume["id"] == str(lesson["id"]) and resume["position"] == 39
+        assert resume["accessedAt"] and resume["title"] == lesson["title"]
+        assert enrollment_point()["learningStatus"] == "in_progress"
+        assert not parse(client.get(f"{api}/courses/enrolled", headers=stranger))["data"]
         parse(client.post(f"{lesson_path}/complete", headers=student, json={"watchedSeconds": 900}))
+        assert enrollment_point()["resumeLesson"]["id"] != resume["id"]
         time_stats = parse(client.get(f"{api}/student/dashboard", headers=student))["data"]
         assert time_stats["totalWatchTime"] == time_stats["studySeconds"] == 0
         assert parse(client.get(f"{path}/progress", headers=student))["data"]["percentage"] == 50

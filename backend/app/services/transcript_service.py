@@ -17,6 +17,7 @@ from app.models.course import Course
 from app.models.lesson import Lesson
 from app.models.user import User
 from app.services import srt_service
+from app.services.video_segments import validate_caption_duration
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ async def ingest_subtitle(
 
     try:
         cues, chunks = srt_service.parse_and_chunk(srt_content, extra_metadata=extra_metadata)
+        validate_caption_duration(cues, getattr(lesson, "duration", 0))
     except srt_service.SubtitleParseError as exc:
         raise TranscriptIngestError(str(exc), 422) from exc
 

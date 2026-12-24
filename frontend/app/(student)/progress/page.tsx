@@ -2,7 +2,8 @@
 
 import { elapsedTime } from '@/lib/course-duration';
 import { studyAction } from '@/lib/study-action'
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ReviewLessonLink } from '@/components/course/ReviewLessonLink';
@@ -35,49 +36,28 @@ import { PageSkeleton } from '@/components/ui/page-skeleton';
 
 export default function StudentProgressPage() {
   const { isAuthorized } = useRoleGuard(['student']);
-  const { isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [stats, setStats] = useState<StudentDashboardStats | null>(null);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [masteryData, setMasteryData] = useState<StudentTopicMasteryOverview | null>(null);
-
-  const loadData = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const [statsRes, enrolledRes, masteryRes] = await Promise.allSettled([
-        studentApi.getDashboardStats(),
-        coursesApi.getEnrolled(),
-        studentApi.getMastery(),
-      ]);
-
-      if (statsRes.status === 'rejected' && enrolledRes.status === 'rejected') {
-        throw statsRes.reason;
-      }
-
-      setStats(statsRes.status === 'fulfilled' ? statsRes.value.data?.data ?? null : null);
-      setEnrollments(
-        enrolledRes.status === 'fulfilled' ? enrolledRes.value.data?.data ?? [] : [],
-      );
-      setMasteryData(
-        masteryRes.status === 'fulfilled' ? masteryRes.value.data?.data ?? null : null,
-      );
-    } catch (err: any) {
-      setError(
-        err?.response?.data?.detail ||
-          'Không thể tải báo cáo tiến độ. Vui lòng kiểm tra kết nối và thử lại.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!isAuthorized || authLoading) return;
-    void loadData();
-  }, [authLoading, isAuthorized]);
+  const enabled = isAuthorized && !authLoading
+  const summary = useQuery<StudentDashboardStats>({
+    queryKey: ['student', user?.id, 'dashboard'], enabled, staleTime: 10_000,
+    queryFn: async () => (await studentApi.getDashboardStats()).data.data,
+  })
+  const courses = useQuery<{ data: Enrollment[] }>({
+    queryKey: ['student', user?.id, 'enrolled-dashboard'], enabled, staleTime: 10_000,
+    queryFn: async () => (await coursesApi.getEnrolled()).data,
+  })
+  const mastery = useQuery<StudentTopicMasteryOverview>({
+    queryKey: ['student', user?.id, 'mastery'], enabled, staleTime: 10_000,
+    queryFn: async () => (await studentApi.getMastery()).data.data,
+  })
+  const stats = summary.data
+  const enrollments = courses.data?.data ?? []
+  const masteryData = mastery.data
+  const loading = summary.isLoading || courses.isLoading
+  const error = summary.isError && courses.isError && !stats && !courses.data
+    ? 'Không tải được tiến độ học tập.' : ''
+  const loadData = () => Promise.all([summary.refetch(), courses.refetch(), mastery.refetch()])
 
   const totalCourses = stats?.totalEnrolled ?? enrollments.length;
   const totalCompleted = stats?.totalCompleted ?? enrollments.filter((e) => e.learningStatus === 'completed').length;
@@ -231,6 +211,8 @@ export default function StudentProgressPage() {
           </div>
 
           {/* ── Báo Cáo Năng Lực Thực Tế & Chủ Đề Cần Cải Thiện (AI Topic Mastery) ── */}
+          {mastery.isLoading && <Skeleton className="h-20 w-full" />}
+          {mastery.isError && !masteryData && <ErrorState message="Không tải được phân tích năng lực." actionLabel="Thử lại" onAction={() => void mastery.refetch()} />}
           {masteryData?.courses.length === 0 && <p className="text-sm text-muted-foreground">Chưa có kết quả đánh giá để phân tích năng lực.</p>}
           {masteryData && masteryData.courses && masteryData.courses.length > 0 && (
             <Card className="rounded-lg border-brand-200 dark:border-brand-800 bg-card">

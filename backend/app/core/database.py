@@ -13,6 +13,8 @@ engine = create_async_engine(
     echo=settings.DATABASE_ECHO,
     pool_pre_ping=settings.DATABASE_POOL_PRE_PING,
     pool_recycle=settings.DATABASE_POOL_RECYCLE,
+    # Reuse recently active connections first when the remote pooler expires idle ones.
+    pool_use_lifo=True,
     pool_size=10,
     max_overflow=20,
 )

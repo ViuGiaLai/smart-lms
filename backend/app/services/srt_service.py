@@ -139,12 +139,14 @@ def transcript_text(cues: list[Cue]) -> str:
     Định dạng mỗi dòng: ``[mm:ss–mm:ss] nội dung``. UI dùng chính mốc này,
     không tự sinh timestamp theo thứ tự dòng.
     """
-    seen: set[str] = set()
+    # A term can legitimately recur later. Keep the timeline intact for AI citations.
+    seen: set[tuple[int, int, str]] = set()
     lines: list[str] = []
     for cue in cues:
-        if cue.text in seen:
+        key = (cue.start_ms, cue.end_ms, cue.text)
+        if key in seen:
             continue
-        seen.add(cue.text)
+        seen.add(key)
         start = format_timestamp(cue.start_ms // 1000)
         end = format_timestamp(cue.end_ms // 1000)
         lines.append(f"[{start}–{end}] {cue.text}")

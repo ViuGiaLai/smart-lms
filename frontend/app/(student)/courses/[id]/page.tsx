@@ -1,5 +1,10 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query'
+import { loadCourse, prepareCourse } from '@/lib/course-load'
+
+import { useActiveVideo } from '@/components/course/StudyPlayer'
+import { videoTime } from '@/lib/study-action'
 import { courseDuration } from '@/lib/course-duration'
 import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useCallback, useState, useEffect } from 'react';
@@ -140,6 +145,7 @@ interface CourseDetail {
 
 export default function CourseDetailPage() {
   const router = useRouter();
+  const cache = useQueryClient();
   const params = useParams();
   const assignmentId = Number(useSearchParams().get('assignment')) || undefined;
   const courseId = (params?.id as string) || '';
@@ -169,6 +175,12 @@ export default function CourseDetailPage() {
   const [reviewNotice, setReviewNotice] = useState('');
   const [reviewDeleting, setReviewDeleting] = useState(false);
 
+  const active = useActiveVideo()
+  const live = active && active.courseId === String(course?.id) ? active : null
+  const learnHref = '/courses/' + course?.id + '/learn' + (live ? '?lessonId='+live.lessonId : '')
+  useEffect(() => {
+    if (isEnrolled && course?.id) router.prefetch(learnHref)
+  }, [course?.id, isEnrolled, learnHref, router])
   const isOwner = Boolean(
     currentUser?.id &&
     course?.instructor?.id &&
@@ -192,6 +204,7 @@ export default function CourseDetailPage() {
     setEnrolling(true);
     try {
       const reply = await coursesApi.enroll(course.id);
+      cache.removeQueries({ queryKey: ['courses', 'detail'] });
       if (reply.data?.data?.status === 'pending') {
         setAdmission(prev => ({...prev, state: 'pending', requestedAt: reply.data.data.requestedAt}))
         return
@@ -214,11 +227,9 @@ export default function CourseDetailPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = /^\d+$/.test(courseId)
-          ? await coursesApi.getById(courseId)
-          : await coursesApi.getBySlug(courseId);
-        if (res.data?.data && isMounted) {
-          const apiCourse = res.data.data;
+        const res = await loadCourse(cache, courseId);
+        if (res?.data && isMounted) {
+          const apiCourse = res.data;
           setAdmission(apiCourse.admission || {});
           setIsEnrolled(Boolean(apiCourse.isEnrolled));
           setCourse({
@@ -258,7 +269,7 @@ export default function CourseDetailPage() {
     return () => {
       isMounted = false;
     };
-  }, [courseId, currentUser?.id, authLoading]);
+  }, [cache, courseId, currentUser?.id, authLoading]);
 
   const focusAssignment = Boolean(assignmentId && isEnrolled && currentUser?.role === 'student');
   const categoryId = course?.category?.id;
@@ -375,9 +386,16 @@ export default function CourseDetailPage() {
   if (loading) {
     return (
       <div className="min-h-screen bg-background font-sans pb-36 md:pb-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-20 flex flex-col items-center justify-center">
-          <div className="w-10 h-10 border-4 border-brand-600 border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-semibold text-secondary-foreground">Đang tải khóa học…</p>
+        <div role="status" className="mx-auto max-w-7xl space-y-6 px-6 py-10 motion-safe:animate-pulse">
+          <span className="sr-only">Đang tải khóa học…</span>
+          <div className="h-6 w-44 rounded-full bg-muted" />
+          <div className="h-10 w-2/3 rounded-xl bg-muted" />
+          <div className="h-5 w-4/5 rounded bg-muted" />
+          <div className="h-12 w-64 rounded-xl bg-muted" />
+          <div className="grid grid-cols-3 gap-6 pt-6">
+            <div className="col-span-2 h-72 rounded-2xl border bg-card" />
+            <div className="aspect-video rounded-2xl bg-muted" />
+          </div>
         </div>
       </div>
     );
@@ -400,7 +418,7 @@ export default function CourseDetailPage() {
     return <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
       <nav className="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-primary">
         <Link href="/assignments" className="inline-flex items-center gap-1 hover:underline"><ArrowLeft size={16}/>Tất cả bài tập</Link>
-        <Link href={`/courses/${course.id}/learn`} className="inline-flex items-center gap-1 hover:underline"><BookOpen size={16}/>Mở bài học</Link>
+        <Link href={learnHref} onPointerDown={() => { if (!live) prepareCourse(cache, course.id, true) }} className="inline-flex items-center gap-1 hover:underline"><BookOpen size={16}/>Mở bài học</Link>
       </nav>
       <h1 className="break-words text-lg font-semibold sm:text-xl">{course.title}</h1>
       <AssignmentsPanel key={course.id} courseId={course.id} initialAssignmentId={assignmentId} />
@@ -446,11 +464,11 @@ export default function CourseDetailPage() {
         </div>
       </div>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-5 space-y-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-6 py-5 space-y-5">
             {/* Banner chính */}
-            <div className="studio-title space-y-4 sm:p-7">
+            <div className="studio-title course-intro space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 border border-brand-100 dark:border-brand-800">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-ai-50 dark:bg-ai-950/60 text-ai-700 dark:text-ai-300 border border-ai-200 dark:border-ai-800">
                   <Sparkles className="w-3.5 h-3.5 text-brand-600 dark:text-brand-300" /> Gia sư AI
                 </span>
                 <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-muted text-secondary-foreground">
@@ -467,7 +485,7 @@ export default function CourseDetailPage() {
               </p>
 
               {/* Meta stats */}
-              <div className="flex flex-wrap items-center gap-4 sm:gap-6 pt-3 text-xs text-secondary-foreground font-medium border-t border-border">
+              <div className="course-facts flex flex-wrap items-center gap-4 sm:gap-6 pt-3 text-xs text-secondary-foreground font-medium border-t border-border">
                 <div className="flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-muted-foreground" />
                   <span>{course.totalStudents?.toLocaleString()} học viên</span>
@@ -507,10 +525,16 @@ export default function CourseDetailPage() {
                       ? <Link className="underline underline-offset-2" href={`/instructors/${course.instructor.id}`}>{course.instructor.fullName}</Link>
                       : course.instructor?.fullName || 'Chưa cập nhật'}
                   </p>
+                  {course.instructor?.id && <Link
+                    className="text-sm font-medium text-primary underline underline-offset-2"
+                    href={isOwner ? '/instructor/courses' : `/courses?instructor_id=${course.instructor.id}`}>
+                    {isOwner ? 'Khóa học tôi phụ trách' : 'Xem các khóa của giảng viên'}
+                  </Link>}
                 </div>
               </div>
             </div>
-        <nav className="flex flex-wrap gap-4 border-b pb-3 text-sm font-semibold text-accent-foreground">
+        <nav className="course-nav flex flex-wrap items-center gap-3 text-sm font-semibold">
+          {live && <Link className="mr-auto" href={learnHref} onPointerDown={() => { if (!live) prepareCourse(cache, course.id, true) }}><PlayCircle className="mr-2 inline h-4 w-4"/>{live.title} · {videoTime(live.position)}</Link>}
           <a href="#syllabus">Chương trình học</a>
           <a href="#enrollment">Ghi danh</a>
           <a href="#reviews">Đánh giá</a>
@@ -593,7 +617,7 @@ export default function CourseDetailPage() {
                         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
                           <span className="flex items-center gap-1">
                             <Clock className="w-3 h-3 text-muted-foreground" />
-                            {courseDuration(lesson.duration ?? lesson.durationText)}
+                            {Number(lesson.duration) > 0 ? videoTime(Number(lesson.duration)) : courseDuration(lesson.duration ?? lesson.durationText)}
                           </span>
                           <span>•</span>
                           <span className="text-brand-600 dark:text-brand-300 font-medium">Hỗ trợ AI Tutor</span>
@@ -604,6 +628,7 @@ export default function CourseDetailPage() {
                     {isEnrolled || isOwner || isAdmin ? (
                       <Link
                         href={`/courses/${course.id}/learn?lessonId=${lesson.id}`}
+                        onPointerDown={() => { if (!live) prepareCourse(cache, course.id, true) }}
                         className="self-end sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-950/60 group-hover:bg-brand-600 text-brand-700 dark:text-brand-300 group-hover:text-white text-xs font-bold transition shadow-sm"
                       >
                         <PlayCircle className="w-3.5 h-3.5" />
@@ -695,10 +720,10 @@ export default function CourseDetailPage() {
                 </div>
               ) : isEnrolled ? (
                 <Link
-                  href={`/courses/${course.id}/learn`}
+                  href={learnHref} onPointerDown={() => { if (!live) prepareCourse(cache, course.id, true) }}
                   className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold py-3.5 rounded-lg shadow-md shadow-brand-100 transition"
                 >
-                  <PlayCircle className="w-5 h-5" /> Tiếp tục học
+                  <PlayCircle className="w-5 h-5" /> {live ? "Trở lại bài học · "+videoTime(live.position) : "Tiếp tục học"}
                 </Link>
               ) : (
                 <div className="space-y-2">
@@ -1092,7 +1117,7 @@ export default function CourseDetailPage() {
           </Link>
         ) : isEnrolled ? (
           <Link
-            href={`/courses/${course.id}/learn`}
+            href={learnHref} onPointerDown={() => { if (!live) prepareCourse(cache, course.id, true) }}
             className="inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 active:scale-95 text-white text-xs font-bold py-2.5 px-5 rounded-lg transition"
           >
             <PlayCircle className="w-4 h-4" />

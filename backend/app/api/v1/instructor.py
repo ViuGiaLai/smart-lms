@@ -13,7 +13,7 @@ from app.core.security import require_instructor
 from app.models.course import Course, CourseStatus
 from app.models.user import User, UserRole
 from app.models.enrollment import Enrollment
-from app.api.v1.courses import _format_course_dict
+from app.api.v1.courses import _format_course_dict, _matches_category
 from app.schemas.course import CourseCreate, CourseUpdate
 from app.services.course_service import CourseService
 
@@ -166,26 +166,36 @@ async def get_instructor_courses(
     db: AsyncSession = Depends(get_db),
 ):
     """Return courses taught by current instructor."""
-    from app.models.user import UserRole
-    stmt = (
-        select(Course)
-        .options(selectinload(Course.lessons), selectinload(Course.instructor))
-    )
-    if current_user.role != UserRole.admin and str(current_user.role) != "admin":
+    from app.models.lesson import Lesson
+
+    stmt = select(Course)
+    if current_user.role != UserRole.admin:
         stmt = stmt.where(Course.instructor_id == current_user.id)
-    if q.strip():
-        stmt = stmt.where(matches_text(Course.title, q.strip()))
+    term = q.strip()
+    if term:
+        code = term.removeprefix("#")
+        if code.isascii() and code.isdecimal() and 0 < int(code) <= 2147483647:
+            by_id = Course.id == int(code)
+            stmt = stmt.where(by_id if term.startswith("#") else by_id | matches_text(Course.title, term))
+        else:
+            stmt = stmt.where(matches_text(Course.title, term))
     if state == "returned":
         stmt = stmt.where(Course.status == CourseStatus.draft, Course.review_note.is_not(None))
     elif state:
         stmt = stmt.where(Course.status == state)
     if category_id:
-        stmt = stmt.where(Course.category_id == category_id)
+        stmt = stmt.where(_matches_category(category_id))
     if education_level_id:
         stmt = stmt.where(Course.education_level_id == education_level_id)
     size = (select(func.count(Enrollment.id)).where(Enrollment.course_id == Course.id).correlate(Course).scalar_subquery())
     order_by = {"created": Course.created_at, "updated": Course.updated_at, "students": size}[order]
-    stmt = stmt.order_by(order_by.desc(), Course.id.desc()).offset(offset)
+    total = await db.scalar(stmt.with_only_columns(func.count(Course.id))) if limit is not None or offset else None
+    stmt = stmt.options(
+        selectinload(Course.lessons).load_only(Lesson.id, Lesson.duration),
+        selectinload(Course.instructor),
+        selectinload(Course.learning_category),
+        selectinload(Course.education_level_rel),
+    ).order_by(order_by.desc(), Course.id.desc()).offset(offset)
     if limit is not None:
         stmt = stmt.limit(limit + 1)
 
@@ -209,6 +219,7 @@ async def get_instructor_courses(
 
     return {
         "success": True,
+        "total": total if total is not None else len(courses),
         "nextOffset": next_offset,
         "data": [
             {**_format_course_dict(

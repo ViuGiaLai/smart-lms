@@ -2,7 +2,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from core.config import settings
 from pipelines.rag_pipeline import RAGPipeline
@@ -50,6 +50,17 @@ class RAGQueryRequest(BaseModel):
     tutor_mode: Optional[str] = Field(default="socratic", max_length=32)
 
 
+class StreamQuery(RAGQueryRequest):
+    frame_jpeg: str | None = Field(default=None, max_length=1000000, repr=False)
+    frame_second: int | None = Field(default=None, ge=0, le=86400)
+
+    @model_validator(mode="after")
+    def check_frame(self):
+        if (self.frame_jpeg is None) != (self.frame_second is None) or self.frame_jpeg == "":
+            raise ValueError("Invalid video frame")
+        return self
+
+
 def _history_payload(req: RAGQueryRequest) -> Optional[List[dict]]:
     if not req.chat_history:
         return None
@@ -59,7 +70,7 @@ def _history_payload(req: RAGQueryRequest) -> Optional[List[dict]]:
 def _use_index(request: Request, req: RAGQueryRequest, user_id: Optional[str]) -> bool:
     if getattr(request.app.state, "vector_ready", True):
         return True
-    if not (req.course_id and _user_id_from_header(user_id) and (req.lesson_excerpt or "").strip()):
+    if not (req.course_id and _user_id_from_header(user_id) and ((req.lesson_excerpt or "").strip() or getattr(req, "frame_jpeg", None))):
         raise HTTPException(503, "Kho học liệu tạm thời chưa sẵn sàng.")
     return False
 
@@ -94,11 +105,12 @@ async def ask_tutor(req: RAGQueryRequest, request: Request, x_user_id: Optional[
     "/ask/stream",
     summary="Hỏi đáp gia sư ảo Real-time Streaming (SSE Server-Sent Events)",
 )
-async def ask_tutor_stream(req: RAGQueryRequest, request: Request, x_user_id: Optional[str] = Header(default=None)):
+async def ask_tutor_stream(req: StreamQuery, request: Request, x_user_id: Optional[str] = Header(default=None)):
     use_index = _use_index(request, req, x_user_id)
     try:
         return StreamingResponse(
             rag_pipeline.ask_stream(
+                frame_jpeg=req.frame_jpeg, frame_second=req.frame_second,
                 question=req.question,
                 lesson_id=req.lesson_id,
                 chat_history=_history_payload(req),

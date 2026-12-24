@@ -3,6 +3,8 @@
 import { confirmAction } from '@/components/ui/action-dialog'
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useQueryClient } from '@tanstack/react-query'
+import { prepareMenu } from '@/lib/menu-data'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Building2,
@@ -82,7 +84,7 @@ export function getNavSections(role: string): NavSection[] {
   ]
   if(role==='instructor') return [
     group('GIẢNG DẠY',link('Tổng quan','/instructor-dashboard',LayoutDashboard),
-      link('Khóa học','/instructor-dashboard#courses',BookOpen),link('Soạn khóa học','/courses/create',PlusCircle),library,
+      link('Khóa học của tôi','/instructor/courses',BookOpen),link('Soạn khóa học','/courses/create',PlusCircle),library,
       classes,calendar),
     group('ĐÁNH GIÁ',link('Kiểm tra','/quiz/bank',HelpCircle),
       link('Chấm bài và kết quả','/instructor/results',ClipboardCheck),
@@ -108,6 +110,20 @@ export function DashboardSidebar({
   const router = useRouter();
   const { user, logout } = useAuth();
   const currentUser = user as AuthUser | null;
+  const cache = useQueryClient()
+  const intent = React.useRef<ReturnType<typeof setTimeout>>()
+  const cancelIntent = () => clearTimeout(intent.current)
+  useEffect(() => cancelIntent, [cache])
+  const lastWarm = React.useRef({ href: '', at: 0 })
+  function warm(href: string) {
+    cancelIntent()
+    if (!currentUser?.id || !currentUser.role) return
+    const at = Date.now()
+    if (lastWarm.current.href === href && at - lastWarm.current.at < 500) return
+    lastWarm.current = { href, at }
+    if (href.split(/[?#]/)[0] !== pathname) router.prefetch(href)
+    prepareMenu(cache, currentUser.role, currentUser.id, href)
+  }
   const [currentHash, setCurrentHash] = useState('');
   const searchParams = useSearchParams();
 
@@ -163,6 +179,7 @@ export function DashboardSidebar({
     const [hrefWithoutHash, hrefHash = ''] = item.href.split('#');
     const [hrefPath, hrefQuery = ''] = hrefWithoutHash.split('?');
     const isExactPath = pathname === hrefPath ||
+      (hrefPath === '/instructor/courses' && /^\/courses\/[^/]+\/manage(?:\/|$)/.test(pathname)) ||
       (hrefPath === '/progress' && pathname === '/results') ||
       (hrefPath === '/quiz/bank' && ['/question-bank','/quiz/generate'].includes(pathname)) ||
       (hrefPath === '/classes' && pathname === '/instructor/students');
@@ -186,8 +203,24 @@ export function DashboardSidebar({
           collapsed && 'justify-center px-0',
         )}
       >
-        <Link href={item.href} onClick={event => {
+        <Link href={item.href} data-ai={item.isAI}
+          onMouseEnter={() => {
+            cancelIntent()
+            if (!isActive) intent.current = setTimeout(() => warm(item.href), 110)
+          }}
+          onMouseLeave={cancelIntent}
+          onFocus={() => { if (!isActive) warm(item.href) }}
+          onClick={event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+            if (!isActive) warm(item.href)
+            // The admin sections are local views of the same client component.
+            if (pathname === '/admin-dashboard' && hrefPath === pathname) {
+              event.preventDefault()
+              if (location.pathname + location.search + location.hash !== item.href) {
+                window.history.pushState(null, '', item.href)
+                window.scrollTo(0, 0)
+              }
+            }
             setCurrentHash(hrefHash ? '#' + hrefHash : '')
             onMobileClose?.()
           }} aria-label={collapsed ? item.label : undefined} aria-current={isActive ? 'page' : undefined}>

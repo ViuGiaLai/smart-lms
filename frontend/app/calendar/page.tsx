@@ -45,7 +45,7 @@ function Calendar() {
   const next = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1))
   const events = useQuery({
     queryKey: ['calendar', user?.id, month],
-    enabled: Boolean(user), staleTime: 0, refetchOnWindowFocus: true,
+    enabled: Boolean(user), staleTime: 10_000, refetchOnWindowFocus: true,
     queryFn: async () => (await api.get<{ data: Event[] }>('/api/v1/calendar', { params: { start: month, end: dayKey(next) } })).data.data,
   })
   const [kind, setKind] = useState('')

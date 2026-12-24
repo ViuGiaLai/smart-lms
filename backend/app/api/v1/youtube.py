@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.curriculum import require_editor
 from app.core.cache import invalidate_course_caches
 from app.core.config import settings
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.database import get_db
 from app.core.security import require_instructor
 from app.models.course import Course
@@ -31,6 +32,18 @@ from app.services.youtube_service import YouTubeError
 router = APIRouter(prefix="/youtube", tags=["YouTube Import"])
 
 _LANGUAGE_RE = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$")
+
+
+duration_limit = SlidingWindowRateLimiter(lambda: 60)
+
+
+@router.get("/videos/{video_id}/duration", dependencies=[Depends(duration_limit)])
+async def video_duration(video_id: str, current_user: User = Depends(require_instructor)):
+    try:
+        seconds = await youtube_service.lesson_duration(video_id)
+    except YouTubeError as exc:
+        raise HTTPException(exc.status_code, "Chưa đọc được thời lượng. Kiểm tra liên kết hoặc thử lại.") from exc
+    return {"seconds": seconds}
 
 
 class AnalyzeRequest(BaseModel):
@@ -207,14 +220,18 @@ async def upload_subtitle(
             document_name=f"youtube-{lesson.youtube_video_id or lesson.id}.{language}.srt",
         )
     except TranscriptIngestError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        if exc.status_code != 502 or not lesson.subtitle_srt:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        data = {"ingested": False}
 
+    await invalidate_course_caches()
     await db.refresh(lesson)
     return {
         "success": True,
         "data": {
             **data,
             "subtitle": _subtitle_payload(lesson),
+            "transcript": lesson.transcript,
         },
     }
 
@@ -256,14 +273,18 @@ async def fetch_subtitle(
             language=downloaded["language"],
         )
     except TranscriptIngestError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        if exc.status_code != 502 or not lesson.subtitle_srt:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        data = {"ingested": False}
 
+    await invalidate_course_caches()
     await db.refresh(lesson)
     return {
         "success": True,
         "data": {
             **data,
             "subtitle": _subtitle_payload(lesson),
+            "transcript": lesson.transcript,
         },
     }
 
@@ -283,4 +304,4 @@ async def reingest_subtitle(
     except TranscriptIngestError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     await db.refresh(lesson)
-    return {"success": True, "data": {**data, "subtitle": _subtitle_payload(lesson)}}
+    return {"success": True, "data": {**data, "subtitle": _subtitle_payload(lesson), "transcript": lesson.transcript}}

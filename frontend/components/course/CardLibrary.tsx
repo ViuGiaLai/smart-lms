@@ -148,7 +148,7 @@ export function CardLibrary({uid,student}:{uid:string;student:boolean}){
             <h2 className="font-semibold">{q||scope!=='all'?'Không có kết quả phù hợp':tab==='due'?'Không có bộ thẻ đến hạn':'Chưa có bộ thẻ ở đây'}</h2>
             <p className="text-muted-foreground">Bạn có thể tạo bộ thẻ hoặc mở bài học để sử dụng thẻ AI theo quyền ghi danh.</p>
             <Button variant="outline" onClick={()=>{change('discover');filter('all');type('');search('');page(0)}}>Xem tất cả</Button>
-            <Button asChild variant="ghost"><Link href={student?'/my-courses':'/instructor-dashboard'}>Khóa học của tôi →</Link></Button>
+            <Button asChild variant="ghost"><Link href={student?'/my-courses':'/instructor/courses'}>Khóa học của tôi →</Link></Button>
           </section>:<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {list.data.items.map(d=><article key={d.id} className="flex min-w-0 flex-col rounded-2xl border bg-card p-5 shadow-sm hover:border-primary/40">
               <div className="flex items-center justify-between gap-2">

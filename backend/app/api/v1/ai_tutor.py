@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from fastapi.responses import FileResponse, Response
+from app.services.tutor_frame import TutorFrame, frame_metadata, temporary_frame
 from typing import AsyncGenerator, Literal
 
 import httpx
@@ -9,26 +12,38 @@ from app.core.database import AsyncSessionLocal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_active_user
-from app.models.chat_message import ChatMessage
+from app.models.chat_message import ChatFrame, ChatMessage
 from app.models.ai_feedback import AiMessageFeedback
 from app.models.lesson import Lesson
 from app.models.learning_event import LearningEvent
 from app.models.user import User
 from app.services.ai_quota import enforce_ai_quota
 from app.services.lesson_excerpt import find_excerpt
-from app.services.video_segments import passage_at
+from app.services.video_segments import lesson_captions, passage_at
 from app.models.category import LearningCategory
 from app.services.enrollment_service import require_course_access
 
 router = APIRouter(prefix="/ai-tutor")
 
 MAX_STORED_MESSAGES = 200
+
+
+@router.get("/extensions/{tool}")
+async def download_extension(tool: Literal["frame", "dubbing"],
+                             current_user: User = Depends(get_current_active_user)):
+    name = {"frame": "smart-tutor-frame.zip", "dubbing": "youtube-dubbing-4.8.1.zip"}[tool]
+    archive = Path(__file__).resolve().parents[3] / "extension_packages" / name
+    if not archive.is_file():
+        raise HTTPException(404, "Gói tiện ích chưa có trên máy chủ.")
+    return FileResponse(archive, filename=name, media_type="application/zip",
+                        headers={"Cache-Control": "private, no-store"})
+
 
 
 class ChatTurn(BaseModel):
@@ -38,6 +53,7 @@ class ChatTurn(BaseModel):
 
 class TutorRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    frame: TutorFrame | None = Field(default=None, repr=False)
     video_second: int | None = Field(default=None, ge=0, le=86400)
     question: str = Field(..., min_length=2, max_length=4000)
     course_id: int | None = None
@@ -140,9 +156,13 @@ async def _stream_from_ai_service(
         yield 'data: {"error":"Phản hồi bị gián đoạn. Hãy thử lại."}\n\n'
         yield 'data: {"done":true}\n\n'
         return
+    if payload.get("frame_jpeg") and not "".join(answer_parts).strip():
+        yield 'data: {"error":"Gia sư chưa phân tích được ảnh. Hãy thử chụp lại hoặc bỏ ảnh để hỏi bằng văn bản."}\n\n'
+        yield 'data: {"done":true}\n\n'
+        return
     if not "".join(answer_parts).strip():
         excerpt = (payload["lesson_excerpt"] if "lesson_excerpt" in payload else
-                   find_excerpt(payload["question"], lesson.description, lesson.transcript))
+                   find_excerpt(payload["question"], lesson.description, lesson_captions(lesson)[0]))
         sources = []
         if excerpt:
             sources = [{"filename": lesson.title, "lesson_title": lesson.title, "source_type": "literal_excerpt",
@@ -213,6 +233,8 @@ async def ai_tutor_chat(
     if payload.course_id is not None and payload.course_id != lesson.course_id:
         raise HTTPException(status_code=400, detail="Bài học không thuộc khóa học đã chọn")
     course = await require_course_access(db, current_user, lesson.course_id)
+    frame = (await anyio.to_thread.run_sync(payload.frame.prepare, lesson, payload.video_second)
+             if payload.frame else {})
     await enforce_ai_quota(db, current_user.id, "tutor")
 
     # Giữ tối đa 6 lượt gần nhất; nội dung đã được Pydantic giới hạn kích thước.
@@ -221,19 +243,21 @@ async def ai_tutor_chat(
         if payload.chat_history
         else None
     )
-    passage = passage_at(lesson.transcript or lesson.subtitle_srt, payload.video_second)
+    transcript, _ = lesson_captions(lesson)
+    passage = passage_at(transcript, payload.video_second)
     category_name = None
     if course.category_id:
         category_name = await db.scalar(
             select(LearningCategory.name).where(LearningCategory.id == course.category_id)
         )
     ai_payload = {
+        **frame,
         **({"video_start": passage.start, "video_end": passage.end} if passage else {}),
         "question": payload.question,
         "lesson_id": lesson.id,
         "course_id": lesson.course_id,
         "lesson_excerpt": passage.text if passage else find_excerpt(payload.question, lesson.description,
-                                       lesson.transcript or lesson.subtitle_srt) or None,
+                                       transcript) or None,
         # Tên bài và trình độ lấy từ DB, không tin dữ liệu client gửi.
         "lesson_title": lesson.title,
         "course_level": course.level,
@@ -246,15 +270,19 @@ async def ai_tutor_chat(
     }
 
     # Lưu câu hỏi trước khi bắt đầu stream để không mất lượt hỏi khi mạng đứt.
-    db.add(
-        ChatMessage(
-            user_id=current_user.id,
-            course_id=lesson.course_id,
-            lesson_id=lesson.id,
-            role="user",
-            content=payload.question.strip(),
-        )
+    question = ChatMessage(
+        user_id=current_user.id,
+        course_id=lesson.course_id,
+        lesson_id=lesson.id,
+        role="user",
+        content=payload.question.strip(),
     )
+    db.add(question)
+    attachment = None
+    if frame:
+        await db.flush()
+        attachment = temporary_frame(question, frame)
+        db.add(attachment)
     db.add(
         LearningEvent(
             user_id=current_user.id,
@@ -266,14 +294,44 @@ async def ai_tutor_chat(
     )
     await db.commit()
 
+    async def stream():
+        if attachment is not None:
+            event = {"type": "frame_saved", "frame": frame_metadata(attachment)}
+            yield "data: " + json.dumps(event) + "\n\n"
+        async for chunk in _stream_from_ai_service(ai_payload, current_user, lesson):
+            yield chunk
+
     return StreamingResponse(
-        _stream_from_ai_service(ai_payload, current_user, lesson),
+        stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/frames/{message_id}")
+async def get_chat_frame(
+    message_id: int,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    course_id = await db.scalar(select(Lesson.course_id).join(
+        ChatMessage, ChatMessage.lesson_id == Lesson.id
+    ).where(ChatMessage.id == message_id, ChatMessage.user_id == current_user.id))
+    if course_id is None:
+        raise HTTPException(404, "Không tìm thấy ảnh.")
+    await require_course_access(db, current_user, course_id)
+    jpeg = await db.scalar(select(ChatFrame.jpeg).join(ChatMessage).where(
+        ChatFrame.message_id == message_id, ChatMessage.user_id == current_user.id,
+        ChatFrame.expires_at > func.clock_timestamp(),
+    ))
+    if jpeg is None:
+        raise HTTPException(404, "Không tìm thấy ảnh.")
+    return Response(jpeg, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/history")
@@ -294,7 +352,9 @@ async def get_chat_history(
 
     rows = (
         await db.execute(
-            select(ChatMessage)
+            select(ChatMessage, ChatFrame)
+            .outerjoin(ChatFrame, (ChatFrame.message_id == ChatMessage.id)
+                       & (ChatFrame.expires_at > func.clock_timestamp()))
             .where(
                 ChatMessage.user_id == current_user.id,
                 ChatMessage.lesson_id == lesson_id,
@@ -303,10 +363,16 @@ async def get_chat_history(
             .order_by(ChatMessage.id.desc())
             .limit(limit + 1)
         )
-    ).scalars().all()
-    next_before = rows[limit - 1].id if len(rows) > limit else None
-    rows = rows[:limit]
-    messages = [_serialize_message(row) for row in reversed(rows)]
+    ).all()
+    next_before = rows[limit - 1][0].id if len(rows) > limit else None
+    pairs = rows[:limit]
+    rows = [row for row, _ in pairs]
+    messages = []
+    for row, attachment in reversed(pairs):
+        message = _serialize_message(row)
+        if attachment is not None:
+            message["frame"] = frame_metadata(attachment)
+        messages.append(message)
     assistant_ids = [
         row.id for row in rows if row.role == "assistant"
     ]

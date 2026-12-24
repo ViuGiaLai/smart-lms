@@ -4,10 +4,10 @@ import hashlib
 import json
 import math
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import inspect as sa_inspect, select, func, or_
+from sqlalchemy import inspect as sa_inspect, select, func, or_, true
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.cache import cache_get_json, cache_set_json, invalidate_course_caches
@@ -156,6 +156,12 @@ def _format_course_dict(
     }
 
 
+def _matches_category(category_id: int):
+    """Include courses assigned to a child of the selected subject area."""
+    children = select(LearningCategory.id).where(LearningCategory.parent_id == category_id)
+    return or_(Course.category_id == category_id, Course.category_id.in_(children))
+
+
 def _matches_keyword(keyword: str):
     return or_(
         matches_text(Course.title, keyword),
@@ -174,6 +180,7 @@ async def list_courses(
     status: str | None = None,
     category: str | None = None,
     category_id: int | None = None,
+    instructor_id: Annotated[int | None, Query(gt=0, le=2147483647)] = None,
     education_level_id: int | None = None,
     target_audience: str | None = None,
     level: str | None = None,
@@ -193,7 +200,7 @@ async def list_courses(
     search = (search or "").strip()
     # Preserve literal dashes and separators in user input, including the search term.
     filters = json.dumps([
-        status or "published", category, category_id, education_level_id,
+        status or "published", category, category_id, education_level_id, instructor_id,
         target_audience, level, sortBy, search, page, skip, limit, ready,
     ])
     cache_key = "courses:list:v4:" + hashlib.sha256(filters.encode()).hexdigest()
@@ -202,6 +209,8 @@ async def list_courses(
         return cached
 
     conditions = [Course.is_internal.is_(False)]
+    if instructor_id is not None:
+        conditions.append(Course.instructor_id == instructor_id)
     if ready:
         conditions.append(select(Lesson.id).where(Lesson.course_id == Course.id).exists())
     if status:
@@ -210,14 +219,7 @@ async def list_courses(
         conditions.append(Course.status == CourseStatus.published)
 
     if category_id:
-        conditions.append(
-            or_(
-                Course.category_id == category_id,
-                Course.category_id.in_(
-                    select(LearningCategory.id).where(LearningCategory.parent_id == category_id)
-                )
-            )
-        )
+        conditions.append(_matches_category(category_id))
     elif category and category != "All":
         conditions.append(or_(
             Course.learning_category.has(LearningCategory.name.icontains(category, autoescape=True)),
@@ -338,6 +340,8 @@ async def get_enrolled_courses(
     db: AsyncSession = Depends(get_db),
 ):
     """Return enrolled courses with actual progress for the current authenticated user only."""
+    from sqlalchemy import case
+    from app.models.course_section import CourseSection
     from app.models.progress import Progress
     from app.models.enrollment import Enrollment
 
@@ -354,17 +358,42 @@ async def get_enrolled_courses(
     course_ids = [course.id for course, _ in rows]
     # Avoid transferring every transcript, lesson body and historic progress record.
     touched = Progress.is_completed | (Progress.last_position > 0) | (Progress.percent_complete > 0)
-    activity = (select(Lesson.course_id, func.count(Lesson.id), func.coalesce(func.sum(Lesson.duration), 0),
-                       func.max(Progress.updated_at).filter(touched))
-                .outerjoin(Progress, (Progress.lesson_id == Lesson.id) & (Progress.user_id == user_id))
-                .where(Lesson.course_id.in_(course_ids)).group_by(Lesson.course_id))
-    by_course = {cid: (n, duration, last) for cid, n, duration, last in await db.execute(activity)}
+    # Use the curriculum order and the same required-first rule as /progress.
+    # Rank in SQL so only one resume row per enrollment crosses the DB boundary.
+    order = (CourseSection.order_index.asc().nulls_last(), CourseSection.id.asc().nulls_last(),
+             Lesson.order_index, Lesson.id)
+    priority = case((Progress.is_completed.is_(True), 2), (Lesson.is_required.is_(True), 0), else_=1)
+    accessed = case((touched, Progress.updated_at))
+    window = {"partition_by": Lesson.course_id}
+    ranked = (
+        select(Lesson.course_id, Lesson.id, Lesson.title, Lesson.duration, Lesson.is_required,
+               CourseSection.title.label("section"), Progress.last_position, Progress.is_completed,
+               accessed.label("accessed"), func.max(accessed).over(**window).label("last_access"),
+               func.count().over(**window).label("lesson_count"),
+               func.sum(Lesson.duration).over(**window).label("seconds"),
+               func.row_number().over(**window, order_by=order).label("number"),
+               func.row_number().over(**window, order_by=(
+                   priority, accessed.desc().nulls_last(), case((touched, Progress.id)).desc().nulls_last(), *order,
+               )).label("rank"))
+        .outerjoin(CourseSection, CourseSection.id == Lesson.section_id)
+        .outerjoin(Progress, (Progress.lesson_id == Lesson.id) & (Progress.user_id == user_id))
+        .where(Lesson.course_id.in_(course_ids)).subquery()
+    )
+    by_course = {row.course_id: row for row in await db.execute(select(ranked).where(ranked.c.rank == 1))}
     student_counts = await student_counts_by_course(db, course_ids)
     rating_stats = await rating_stats_by_course(db, course_ids)
     decisions = await outcomes(db, user_id, course_ids)
     enrollments = []
     for c, enrolled_at in rows:
-        n, duration, last_accessed = by_course.get(c.id, (0, 0, None))
+        point = by_course.get(c.id)
+        n, duration = (point.lesson_count, point.seconds or 0) if point else (0, 0)
+        last_accessed = point.last_access if point else None
+        resume = {
+            "id": str(point.id), "title": point.title, "number": point.number,
+            "section": point.section, "duration": point.duration, "required": point.is_required,
+            "position": point.last_position or 0, "completed": bool(point.is_completed),
+            "accessedAt": point.accessed.isoformat() if point.accessed else None,
+        } if point else None
         decision = decisions.get(c.id, {})
         total_l = decision.get("totalLessons", 0)
         completed_count = decision.get("completedLessons", 0)
@@ -386,6 +415,7 @@ async def get_enrolled_courses(
             "progress": pct,
             "completedLessons": completed_count,
             "totalLessons": total_l,
+            "resumeLesson": resume,
             "lastAccessedAt": last_accessed.isoformat() if last_accessed else None,
             "outcome": decision,
             "learningStatus": "completed" if decision.get("isComplete") else "in_progress" if last_accessed else "not_started",
@@ -507,26 +537,6 @@ async def get_course_by_id_route(
     return await get_course(course_id, current_user=current_user, db=db)
 
 
-async def _has_course_access(db: AsyncSession, course: Course, user: User | None) -> bool:
-    """Chủ khóa/admin hoặc học viên đã ghi danh mới được xem đầy đủ nội dung bài giảng.
-
-    `/courses/{id}/lessons` đã chặn bằng require_course_access; endpoint chi tiết khóa học
-    phải chặn giống vậy, nếu không toàn bộ transcript/video/tài liệu bị lộ công khai.
-    """
-    if user is None:
-        return False
-    if _can_manage_course(course, user):
-        return True
-    if _role_value(user) != UserRole.student.value:
-        return False
-    row = await db.execute(
-        select(Enrollment.id)
-        .where(Enrollment.user_id == user.id, Enrollment.course_id == course.id)
-        .limit(1)
-    )
-    return row.scalar_one_or_none() is not None
-
-
 @router.get("/{course_id}")
 async def get_course(
     course_id: int,
@@ -534,23 +544,40 @@ async def get_course(
     db: AsyncSession = Depends(get_db),
 ):
     """Get a single course with its lessons and instructor."""
+    # Keep one row per course. Scalar aggregates avoid extra round trips and
+    # joining two collections would duplicate large transcripts per question.
+    student_count = select(func.count(func.distinct(Enrollment.user_id))).where(
+        Enrollment.course_id == Course.id
+    ).scalar_subquery()
+    enrolled = select(Enrollment.id).where(
+        Enrollment.course_id == Course.id,
+        Enrollment.user_id == (current_user.id if current_user else None),
+    ).exists()
+    ratings = select(
+        func.avg(CourseReview.rating).label("average"),
+        func.count(CourseReview.id).label("total"),
+    ).where(CourseReview.course_id == course_id).subquery()
     stmt = (
-        select(Course)
+        select(Course, student_count, enrolled, ratings.c.average, ratings.c.total, AcademicProfile.is_public)
+        .select_from(Course)
+        .outerjoin(AcademicProfile, AcademicProfile.user_id == Course.instructor_id)
+        .join(ratings, true())
         .options(
             selectinload(Course.lessons),
-            selectinload(Course.instructor),
-            selectinload(Course.quizzes).selectinload(Quiz.questions),
-            selectinload(Course.learning_category),
-            selectinload(Course.education_level_rel),
+            joinedload(Course.instructor),
+            selectinload(Course.quizzes).joinedload(Quiz.questions),
+            joinedload(Course.learning_category),
+            joinedload(Course.education_level_rel),
         )
         .where(Course.id == course_id)
     )
-    result = await db.execute(stmt)
-    course = result.scalar_one_or_none()
-    if not course:
+    row = (await db.execute(stmt)).one_or_none()
+    if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Khóa học không tồn tại")
-
-    has_access = await _has_course_access(db, course, current_user)
+    course, total_students, is_member, average, total_reviews, public_profile = row
+    has_access = _can_manage_course(course, current_user) or (
+        _role_value(current_user) == UserRole.student.value and is_member
+    )
     if course.is_internal and not has_access:
         raise HTTPException(status_code=404, detail="Khóa học không tồn tại")
     # Bản nháp/lưu trữ không được lộ cho học viên hoặc khách: coi như không tồn tại.
@@ -559,13 +586,11 @@ async def get_course(
 
     include_answers = await _can_view_answer_key(db, course, current_user)
 
-    student_counts = await student_counts_by_course(db, [course.id])
-    rating_stats = await rating_stats_by_course(db, [course.id])
     data = _format_course_dict(
         course,
-        total_students=student_counts.get(course.id, 0),
-        rating_average=rating_stats.get(course.id, (None, 0))[0],
-        rating_count=rating_stats.get(course.id, (None, 0))[1],
+        total_students=total_students,
+        rating_average=float(average) if average is not None else None,
+        rating_count=total_reviews,
     )
     from app.core.config import settings
     request = await db.get(EnrollmentRequest, (course.id, current_user.id)) if current_user and course.needs_approval else None
@@ -584,6 +609,7 @@ async def get_course(
     data["canAccessLessons"] = has_access
     from app.services.object_storage import resolve_media_url
     from app.api.v1.lessons import _youtube_video_id
+    from app.services.video_segments import lesson_captions
     from urllib.parse import urlparse
 
     sections = await curriculum_sections(db, course.id)
@@ -606,6 +632,7 @@ async def get_course(
         is_preview = preview_id is not None
         unlocked = has_access or is_preview
         resolved_video_url = (await resolve_media_url(lesson.video_url) or "") if unlocked else ""
+        transcript, origin = lesson_captions(lesson) if has_access else ("", "none")
         lessons_payload.append(
             {
                 "id": str(lesson.id),
@@ -618,7 +645,9 @@ async def get_course(
                 "durationText": _duration_label(lesson.duration),
                 "videoUrl": resolved_video_url,
                 "video_url": resolved_video_url,
-                "transcript": (lesson.transcript or lesson.subtitle_srt or "") if has_access else "",
+                "transcript": transcript,
+                "captionSource": origin,
+                **({"editorTranscript": lesson.transcript} if has_access and _can_manage_course(course, current_user) else {}),
                 "resources_url": (lesson.resources_url or "") if has_access else "",
                 "order": lesson.order_index,
                 "section_id": lesson.section_id,
@@ -632,8 +661,7 @@ async def get_course(
     data["lessons"] = lessons_payload
     data["quizCount"] = len(course.quizzes)
     if course.instructor and course.instructor.is_active and course.instructor.role == UserRole.instructor:
-        instructor_profile = await db.get(AcademicProfile, course.instructor_id)
-        data["instructor"]["publicProfile"] = bool(instructor_profile and instructor_profile.is_public)
+        data["instructor"]["publicProfile"] = bool(public_profile)
     data["quizzes"] = [
         {
             "id": str(quiz.id),
@@ -733,17 +761,12 @@ async def get_course_progress(
 
     await require_course_access(db, current_user, course_id)
 
-    l_stmt = ordered_lessons(course_id, Lesson.id, Lesson.is_required)
-    l_res = await db.execute(l_stmt)
-    lessons = l_res.all()
-    lesson_ids = [l.id for l in lessons]
-
-    if lesson_ids:
-        p_stmt = select(Progress).where(Progress.user_id == current_user.id, Progress.lesson_id.in_(lesson_ids))
-        p_res = await db.execute(p_stmt)
-        progress_records = p_res.scalars().all()
-    else:
-        progress_records = []
+    # Keep lessons with no progress, and never join another learner's records.
+    stmt = ordered_lessons(course_id, Lesson.id, Lesson.is_required, Progress).outerjoin(
+        Progress, (Progress.lesson_id == Lesson.id) & (Progress.user_id == current_user.id)
+    )
+    lessons = (await db.execute(stmt)).all()
+    progress_records = [row[2] for row in lessons if row[2] is not None]
 
     completed_ids = [str(p.lesson_id) for p in progress_records if p.is_completed]
     required = {str(l.id) for l in lessons if l.is_required}

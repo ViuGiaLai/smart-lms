@@ -1,19 +1,26 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { coursesApi } from '@/lib/api'
+import { sessionKey } from '@/lib/session-request'
 
 type Sample = { percent: number; position: number }
 type Checkpoint = { latest: Sample; saved?: Sample; inflight: boolean; last: number; flush: boolean }
 
+// The session owns the queue so docking and restoring cannot race each other.
+const sessions = new WeakMap<QueryClient, Map<string, Checkpoint>>()
+
 export function useLessonPlayback(lessonId: string, enabled: boolean) {
   const cache = useQueryClient()
-  const checkpoints = useRef(new Map<string,Checkpoint>())
+  const session = useRef(sessionKey())
+  const checkpoints = useRef(sessions.get(cache) ?? new Map<string,Checkpoint>())
+  if (!sessions.has(cache)) sessions.set(cache, checkpoints.current)
   const [failed, setFailed] = useState<Record<string,boolean>>({})
 
   // Serialize writes for each lesson. A pause during a slow request must save the newer position last.
   const persist = useCallback(async function persist(id: string, force: boolean) {
+    if (!session.current || session.current !== sessionKey()) return
     const row = checkpoints.current.get(id)
     if (!row || row.saved === row.latest) return
     if (row.inflight) {
@@ -29,6 +36,10 @@ export function useLessonPlayback(lessonId: string, enabled: boolean) {
       row.saved = point
       setFailed(old => old[id] ? {...old, [id]:false} : old)
       void cache.invalidateQueries({queryKey:['student'], refetchType:'none'})
+      if (force || row.flush) void cache.refetchQueries({
+        predicate: q => q.queryKey[0] === 'student' && q.queryKey[2] === 'enrolled-dashboard',
+        type: 'active',
+      })
     } catch {
       setFailed(old => ({...old, [id]:true}))
     } finally {

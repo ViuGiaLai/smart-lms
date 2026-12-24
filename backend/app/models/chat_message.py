@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -38,3 +38,14 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("ix_chat_messages_user_lesson_created", "user_id", "lesson_id", "created_at"),
     )
+
+
+class ChatFrame(Base):
+    __tablename__ = "chat_frames"
+
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    second: Mapped[int] = mapped_column(Integer, nullable=False)
+    jpeg: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)

@@ -16,6 +16,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.core.database import engine, Base
 from app.services.lesson_review import review_worker
+from app.services.tutor_frame import frame_cleanup_worker
 import app.models  # ensure models are registered in Base.metadata
 from app.api.v1 import (
     auth,
@@ -102,11 +103,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         except Exception as exc:  # pragma: no cover - không chặn khởi động
             logging.getLogger(__name__).warning("Không thể phục hồi học liệu kẹt: %s", exc)
 
+    frames = asyncio.create_task(frame_cleanup_worker())
     reviews = asyncio.create_task(review_worker())
     worker = asyncio.create_task(close_expired_attempts())
     try:
         yield
     finally:
+        frames.cancel()
+        with suppress(asyncio.CancelledError):
+            await frames
         reviews.cancel()
         worker.cancel()
         with suppress(asyncio.CancelledError):

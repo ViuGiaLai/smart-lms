@@ -227,7 +227,11 @@ export interface Enrollment {
   progress: number
   completedLessons?: number
   totalLessons?: number
-  lastAccessedAt?: string
+  lastAccessedAt?: string | null
+  resumeLesson?: {
+    id: string; title: string; section?: string | null; number: number; duration: number
+    required: boolean; position: number; completed: boolean; accessedAt?: string | null
+  } | null
   outcome?: {nextActivity?: CourseActivity | null; isComplete: boolean; isEligible: boolean; reasons: string[]; grade?: number | null; certificateEnabled: boolean}
   learningStatus?: 'not_started' | 'in_progress' | 'completed'
   certificateUrl?: string
@@ -305,6 +309,7 @@ export interface ChatSourceRef {
 }
 
 export interface ChatMessage {
+  frame?: { messageId: number; second: number; expiresAt: string }
   id: string
   /** ID thật trong PostgreSQL (dạng `db-123`) sau khi backend lưu câu trả lời. */
   serverId?: string
@@ -442,6 +447,7 @@ export interface Notification {
 export type SortOrder = 'asc' | 'desc'
 
 export interface CourseFilters {
+  instructor_id?: number
   search?: string
   category?: string
   categoryId?: number | string

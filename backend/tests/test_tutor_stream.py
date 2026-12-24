@@ -31,7 +31,7 @@ def test_tutor_stream_status(monkeypatch, case):
         await db.commit()
 
     monkeypatch.setattr(ai_tutor, "AsyncSessionLocal", SimpleNamespace(begin=begin))
-    lesson = SimpleNamespace(title="Python", id=3, course_id=4, description=None,
+    lesson = SimpleNamespace(title="Python", id=3, course_id=4, description=None, subtitle_srt=None,
                              transcript="Cú pháp Python rất dễ đọc." if case == "excerpt" else None)
     user = SimpleNamespace(id=2, role="student")
 

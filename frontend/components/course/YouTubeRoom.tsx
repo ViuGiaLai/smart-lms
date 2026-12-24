@@ -1,10 +1,11 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import Image from 'next/image'
+import { StudyPlayerSlot } from './StudyPlayer'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
@@ -12,7 +13,9 @@ import {
   ChevronRight,
   CirclePause,
   CirclePlay,
-  ExternalLink,
+  PanelsTopLeft,
+  Pin,
+  ChevronLeft,
   Lightbulb,
   ListChecks,
   MessageCircle,
@@ -26,6 +29,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import VideoPlayer from './VideoPlayer'
 import WrittenPractice from './WrittenPractice'
+import DubbingDialog from './DubbingDialog'
 import VideoNotebook from './VideoNotebook'
 import { captions, clock, crossing, cueAt, practiceFor, type ReviewData } from './video-study'
 import s from './YouTubeRoom.module.css'
@@ -43,6 +47,9 @@ type Lesson = {
   id: string | number
   title: string
   transcript?: string
+  subtitleLanguage?: string | null
+  captionSource?: string
+  description?: string
   section_id?: number | null
   required?: boolean
 }
@@ -63,6 +70,9 @@ type Props = {
   complete: () => void
   status: string
   notices: React.ReactNode
+  hasMaterials: boolean
+  hasQuiz: boolean
+  fetchCaptions: () => Promise<void>
   tools: React.ReactNode
   tab: Tool
   select: (tab: Tool) => void
@@ -75,6 +85,8 @@ type Props = {
   selection?: { token: number; text: string }
 }
 type Outcome = 'ok' | 'review' | 'skip'
+const layouts = { standard: 'Mặc định', coach: 'Gia sư bên trái', notes: 'Sổ tay song song', cinema: 'Tập trung' }
+type Layout = keyof typeof layouts
 type Modal = 'course' | 'tools' | 'recap' | null
 
 export default function YouTubeRoom(props: Props) {
@@ -85,7 +97,35 @@ export default function YouTubeRoom(props: Props) {
   const key = 'smart-lms:video:' + props.userId + ':' + courseId + ':' + id + ':' + props.videoId
   const [modal, setModal] = useState<Modal>(props.openTool && !props.chat ? 'tools' : null)
   const [chat, setChat] = useState(!!props.chat)
-  const [auto, setAuto] = useState(true)
+  const [layout, setLayout] = useState<Layout>('standard')
+  const [pin, setPin] = useState<number>()
+  const [fetching, setFetching] = useState(false)
+  const [captionError, setCaptionError] = useState('')
+  const layoutKey = 'smart-lms:video-layout:' + props.userId
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(layoutKey)
+      if (saved && Object.prototype.hasOwnProperty.call(layouts,saved) && !(props.chat && ['notes','cinema'].includes(saved))) setLayout(saved as Layout)
+    } catch {}
+  }, [layoutKey, props.chat])
+  function chooseLayout(value: Layout) {
+    setLayout(value)
+    try {localStorage.setItem(layoutKey,value)} catch {}
+  }
+  function revealTutor() {
+    if (layout === 'notes' || layout === 'cinema') setLayout('standard')
+  }
+  async function loadCaptions() {
+    if (fetching) return
+    setFetching(true)
+    setCaptionError('')
+    try { await props.fetchCaptions() }
+    catch (err: any) {
+      const detail = err?.response?.data?.detail
+      setCaptionError(typeof detail === 'string' ? detail : 'Không lấy được phụ đề. Vui lòng thử lại sau.')
+    } finally {setFetching(false)}
+  }
+  const [auto, setAuto] = useState(false)
   const [pauseToken, setPause] = useState(0)
   const [seekRequest, setSeek] = useState<{ seconds: number; token: number }>()
   const [time, setTime] = useState(player.startSeconds || 0)
@@ -93,6 +133,14 @@ export default function YouTubeRoom(props: Props) {
   const [playing, setPlaying] = useState(false)
   const last = useRef(time)
   const rows = useMemo(() => captions(lesson.transcript), [lesson.transcript])
+  const blockedTrack = lesson.captionSource === 'invalid'
+  const captionMessage = blockedTrack
+    ? 'Tệp phụ đề không khớp video. Hãy báo giảng viên kiểm tra lại.'
+    : lesson.captionSource === 'mismatch'
+      ? 'Mốc nhập tay vượt thời lượng video. Hãy lấy phụ đề từ YouTube.'
+      : lesson.captionSource === 'notes'
+        ? 'Bài có dàn ý nhập tay. Lấy phụ đề YouTube để theo dõi lời giảng.'
+        : 'Đồng bộ để hỏi AI theo từng đoạn và tua theo lời giảng.'
   const questions = useMemo(() => {
     const practice = practiceFor(review, rows)
     return practice[0]?.check ? [...practice, ...practiceFor(review, [])] : practice
@@ -149,7 +197,16 @@ export default function YouTubeRoom(props: Props) {
         : questions.findIndex((_, i) => results[i] === 'skip')
   const stage = useRef<HTMLDivElement>(null)
   const [wholeLesson, setWholeLesson] = useState(false)
-  const segment = !wholeLesson && focusTime <= 86400 && current >= 0 && (!item || questionTime !== undefined)
+  const askedAt = pin ?? focusTime
+  const segment = !wholeLesson && askedAt <= 86400 && (pin !== undefined || current >= 0) && (!item || questionTime !== undefined)
+  function askAt(at: number) {
+    setIndex(-1)
+    setAnswer(undefined)
+    setWholeLesson(false)
+    setPin(at)
+    setApplication({token:Date.now(),text:'Giải thích đoạn này và cho một ví dụ áp dụng trong bài học.'})
+    message()
+  }
   const promptContext =
     item && !playing
       ? 'Câu đang luyện: ' +
@@ -165,8 +222,15 @@ export default function YouTubeRoom(props: Props) {
     setPause((n) => n + 1)
     setPlaying(false)
   }
+  const [dubbingOpen, setDubbingOpen] = useState(false)
+  useEffect(() => {
+    const failed = () => setDubbingOpen(true)
+    document.addEventListener('smarttutor-open-failed', failed)
+    return () => document.removeEventListener('smarttutor-open-failed', failed)
+  }, [])
+  const languageTools = useMemo(() => ({ open: () => setDubbingOpen(true) }), [])
+
   function open(which: Modal) {
-    pause()
     setModal(which)
   }
   function tools(tab: Tool) {
@@ -174,11 +238,13 @@ export default function YouTubeRoom(props: Props) {
     open('tools')
   }
   function message() {
-    pause()
+    revealTutor()
     setChat(true)
   }
   useEffect(() => {
     if (props.selection) {
+      setLayout(prev=>prev === "cinema" || prev === "notes" ? "standard" : prev)
+      setPin(undefined)
       setModal(null)
       setApplication(undefined)
       setWholeLesson(true)
@@ -187,7 +253,7 @@ export default function YouTubeRoom(props: Props) {
   }, [props.selection])
   useEffect(() => {
     try {
-      setAuto(localStorage.getItem('smart-lms:auto-pause:' + props.userId) !== 'off')
+      setAuto(localStorage.getItem('smart-lms:auto-pause:' + props.userId) === 'on')
     } catch {}
   }, [props.userId])
   useEffect(() => {
@@ -211,16 +277,18 @@ export default function YouTubeRoom(props: Props) {
     setSeek((prev) => ({ seconds, token: (prev?.token || 0) + 1 }))
   }
   function practice(i: number, alternative = false) {
+    revealTutor()
+    setPin(undefined)
     setWholeLesson(false)
     setChat(false)
     setModal(null)
-    pause()
     repeat.current = undefined
     setReplaying(false)
     if (!questions[i]) {
       tools('summary')
       return
     }
+    pause()
     seen.current.add(i)
     setIndex(i)
     setRetry(alternative)
@@ -263,7 +331,7 @@ export default function YouTubeRoom(props: Props) {
         repeat.current = undefined
         setReplaying(false)
       } else if (position >= target) practice(repeat.current, true)
-    } else if (auto) {
+    } else if (auto && layout !== 'cinema' && layout !== 'notes') {
       const at = crossing(questions, seen.current, previous, position)
       if (at >= 0) practice(at)
     }
@@ -405,8 +473,7 @@ export default function YouTubeRoom(props: Props) {
         </div>
       ) : (
         <div className={s.enter}>
-          <div className={s.hero}>
-
+          {(current < 0 || replaying || (upcoming >= 0 && auto)) && <div className={s.hero}>
             <strong>
               {replaying
                 ? 'Xem lại để thử lần nữa'
@@ -423,25 +490,19 @@ export default function YouTubeRoom(props: Props) {
                   ? 'Video sẽ dừng ở ' + clock(questions[upcoming].end!) + ' để bạn thử trả lời một câu hỏi.'
                   : current >= 0 || rows.length
                     ? 'Dừng ở đoạn khó và hỏi mình. Mình sẽ dựa vào phụ đề tại thời điểm bạn xem.'
-                    : 'Bạn có thể hỏi về nội dung bài học. Video chưa có phụ đề đồng bộ.'}
+                    : 'Tôi có thể giải thích nội dung bài và gợi ý cách làm. Chưa có phụ đề theo thời gian.'}
             </p>
-          </div>
+          </div>}
           {current >= 0 && (
             <div className={s.quote} aria-live="off">
               <button onClick={() => seek(rows[current].start)}>
                 <CirclePlay size={15} />
                 {clock(rows[current].start)} · Đoạn đang xem
               </button>
-              <p>
-                {questions.find(
-                  (q) =>
-                    q.topic &&
-                    q.start !== undefined &&
-                    q.end !== undefined &&
-                    time >= q.start &&
-                    time < q.end,
-                )?.topic || rows[current].text}
-              </p>
+              <p>{rows[current].text}</p>
+              <button className={s.pin} onClick={()=>askAt(rows[current].start)}>
+                <Pin size={14}/>Hỏi AI về đoạn này
+              </button>
             </div>
           )}
           {questions.length > 0 ? (
@@ -499,22 +560,25 @@ export default function YouTubeRoom(props: Props) {
   )
 
   return (
-    <div className={s.room}>
+    <div className={s.room} data-layout={layout}>
       <header className={s.header}>
-        <Link href={'/courses/' + courseId} className={s.brand} aria-label="Quay lại khóa học">
-          <Image src="/smarttutor-mark.svg" alt="" height={35} width={35} />
-          <span>
-            SmartTutor <b>LMS</b>
-          </span>
+        <Link href={student ? '/courses/' + courseId : '/courses/' + courseId + '/manage'} className={s.secondary} aria-label="Quay lại khóa học">
+          <ArrowLeft size={16}/> Quay lại
         </Link>
         <button className={s.secondary} onClick={() => open('course')}>
           <PanelLeft size={16} />
           Giáo trình
         </button>
+        <label className={s.layoutPicker}>
+          <PanelsTopLeft size={16}/>
+          <select aria-label="Bố cục học" value={layout} onChange={e=>chooseLayout(e.target.value as Layout)}>
+            {Object.entries(layouts).map(([key,title])=><option key={key} value={key}>{title}</option>)}
+          </select>
+        </label>
         <div className={s.crumb}>
           <Link href={'/courses/' + courseId}>{courseTitle}</Link>
           <ChevronRight size={15} />
-          <h1>{lesson.title}</h1>
+          <h1 title={lesson.title}>{lesson.section_id && props.sections[String(lesson.section_id)] ? props.sections[String(lesson.section_id)] + ' · ' : ''}Bài {number}/{props.lessons.length} · {lesson.title.replace(/^bài\s+\d+\s*[:.–-]\s*/i,'')}</h1>
         </div>
         {student && (
           <button
@@ -534,63 +598,81 @@ export default function YouTubeRoom(props: Props) {
         )}
         <button className={s.primary} onClick={() => open('recap')}>
           <ListChecks size={17} />
-          Tổng kết buổi học
+          Tổng kết
         </button>
       </header>
       <main className={s.main} id="lesson-content">
         <div className={s.left}>
+          <div className={s.watch} data-video-viewport>
           <div className={s.screen}>
-            <VideoPlayer
-              {...player}
-              pauseToken={pauseToken}
-              seekRequest={seekRequest}
-              onDuration={setDuration}
-              onProgress={progress}
-              onPlay={() => {
-                setPlaying(true)
-                player.onPlay?.()
+            <StudyPlayerSlot courseId={courseId} courseTitle={courseTitle} lessonId={id}
+              videoId={props.videoId} student={student} completed={done}
+              sync={(at, length, active) => {
+                last.current = at
+                setTime(Math.floor(at))
+                setDuration(length)
+                setPlaying(active)
               }}
-              onEnded={() => {
-                setPlaying(false)
-                player.onEnded?.()
-                setModal('recap')
-              }}
-            />
+              player={{
+                ...player, languageTools, pauseToken, seekRequest, onDuration: setDuration, onProgress: progress,
+                onPlayingChange: setPlaying,
+                onEnded: () => { setPlaying(false); player.onEnded?.(); setModal('recap') },
+              }}/>
+
           </div>
           <nav className={s.tools} aria-label="Công cụ bài học">
-            <span>
-              Bài {number}
-              {student ? (done ? ' · Đã hoàn thành' : ' · Đang học') : ''}
-            </span>
-            {(Object.keys(toolNames) as Tool[]).map((t) => (
-              <button key={t} onClick={() => tools(t)}>
+            {number > 1 && <button className={s.move} onClick={()=>props.change(props.lessons[number-2].id)}>
+              <ChevronLeft size={15}/>Bài trước
+            </button>}
+            {(Object.keys(toolNames) as Tool[]).filter(t =>
+              t === 'materials' ? props.hasMaterials : t === 'quiz' ? props.hasQuiz :
+              t === 'overview' ? !!lesson.description?.trim() : true
+            ).map(t => (
+              <button key={t} data-tool={t} aria-pressed={modal==='tools' && props.tab===t} onClick={() => tools(t)}>
                 {toolNames[t]}
               </button>
             ))}
-            <a
-              href={player.videoUrl}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Mở trên YouTube"
-              title="Mở trên YouTube"
-            >
-              <ExternalLink size={15} />
-            </a>
+            {(layout==='cinema' || layout==='notes') && <button data-tool="summary" onClick={message}><Sparkles size={14}/>Hỏi Gia sư AI</button>}
             {props.next != null && (
-              <button onClick={() => props.change(props.next!)}>
+              <button className={s.next} onClick={() => props.change(props.next!)}>
                 Bài tiếp
                 <ChevronRight size={15} />
               </button>
             )}
           </nav>
           {props.notices}
+          {layout === 'notes' && rows.length > 0 && (
+            <section className={s.segment} aria-label="Điều hướng theo phụ đề">
+              <div>
+                <strong>{current < 0 ? 'Chọn đoạn để học' : 'Đang xem · ' + clock(rows[current].start)}</strong>
+                <span>{current < 0 ? '' : (current + 1)+' / '+rows.length}</span>
+              </div>
+              <p>{current < 0 ? 'Bấm vào lời giảng bên phải để mở đúng mốc trong video.' : rows[current].text}</p>
+              <div>
+                {current > 0 && <button onClick={()=>seek(rows[current-1].start)}><ChevronLeft size={15}/>Đoạn trước</button>}
+                {current >= 0 && <button onClick={()=>seek(rows[current].start)}><RotateCcw size={14}/>Xem lại đoạn</button>}
+                {current >= 0 && current < rows.length-1 && <button onClick={()=>seek(rows[current+1].start)}>Đoạn sau<ChevronRight size={15}/></button>}
+              </div>
+            </section>
+          )}
+          </div>
           <VideoNotebook
+            layout={layout}
+            askAt={askAt}
+            captionAction={!rows.length ? <div className={s.captionAction}>
+              <div>
+                <strong>{fetching ? 'Đang tìm phụ đề công khai…' : 'Phụ đề YouTube'}</strong>
+                <p role="status">{captionError || (fetching ? 'Bạn vẫn có thể xem video.' : captionMessage)}</p>
+              </div>
+              {student && !blockedTrack && <button disabled={fetching} className={s.primary} onClick={loadCaptions}>
+                <Sparkles size={15}/>{fetching ? 'Đang lấy…' : captionError ? 'Thử lại' : 'Lấy phụ đề'}
+              </button>}
+            </div> : null}
             storageKey={key}
             rows={rows}
             current={current}
             seek={seek}
-            pause={pause}
-            transcript={lesson.transcript || ''}
+            captionLabel={lesson.captionSource === 'manual' ? 'Nhập tay' : lesson.subtitleLanguage?.toUpperCase()}
             time={time}
             questions={questions}
             points={points}
@@ -645,6 +727,7 @@ export default function YouTubeRoom(props: Props) {
               aria-pressed={!chat}
               onClick={() => {
                 setChat(false)
+                setPin(undefined)
                 setWholeLesson(false)
               }}
             >
@@ -665,21 +748,22 @@ export default function YouTubeRoom(props: Props) {
             onSeek={(at) => seek(at)}
             initialMode="direct"
             video={{
-              second: segment ? focusTime : undefined,
-              label: segment ? 'Hỏi về đoạn ' + clock(focusTime) + '…' : 'Hỏi về bài học…',
+              capture: {id:props.videoId, user:props.userId, pinned:pin, whole:wholeLesson},
+              second: segment ? askedAt : undefined,
+              label: segment ? 'Hỏi về đoạn ' + clock(askedAt) + '…' : 'Hỏi về bài học…',
               explain: !wholeLesson ? promptContext : undefined,
               hasMistake: !wholeLesson && !!promptContext && answer !== undefined && !correct,
               scope:
-                chat && current >= 0 && (!item || questionTime !== undefined) ? (
+                chat && (pin !== undefined || current >= 0) && (!item || questionTime !== undefined) ? (
                   <button
                     type="button"
                     className={s.scope}
-                    aria-label="Giới hạn câu hỏi theo đoạn video"
+                    aria-label={pin !== undefined ? 'Bỏ ghim đoạn ' + clock(pin) : 'Giới hạn câu hỏi theo đoạn video'}
                     aria-pressed={!wholeLesson}
-                    onClick={() => setWholeLesson(!wholeLesson)}
+                    onClick={() => pin !== undefined ? setPin(undefined) : setWholeLesson(!wholeLesson)}
                   >
                     <CirclePlay size={13} />
-                    {wholeLesson ? 'Cả bài' : 'Đoạn ' + clock(focusTime)}
+                    {pin !== undefined ? 'Ghim ' + clock(pin) + ' ×' : wholeLesson ? 'Cả bài' : 'Đoạn ' + clock(askedAt)}
                   </button>
                 ) : null,
               canPractice: !!questions.length,
@@ -690,14 +774,19 @@ export default function YouTubeRoom(props: Props) {
           />
         </aside>
       </main>
+      <DubbingDialog videoId={props.videoId} open={dubbingOpen} onOpenChange={setDubbingOpen} />
       <Dialog
+        modal={modal === 'recap'}
         open={!!modal}
         onOpenChange={(v) => {
           if (!v) setModal(null)
         }}
       >
         <DialogContent
-          className={modal === 'tools' ? 'lesson-room max-w-3xl bg-[#101918] text-zinc-100' : 'max-w-2xl'}
+          className={modal === 'recap' ? 'max-w-2xl' : 'study-drawer ' + (modal === 'tools' ? 'lesson-room bg-[#101918] text-zinc-100' : '')}
+          onInteractOutside={event => {
+            if (event.target instanceof Element && event.target.closest('.study-player')) event.preventDefault()
+          }}
         >
           <DialogTitle className="pr-8">
             {modal === 'course'

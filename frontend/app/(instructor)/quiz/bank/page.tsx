@@ -1,5 +1,8 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query'
+import { readMenu } from '@/lib/menu-data'
+
 import { EditorDialog } from '@/components/ui/workspace-action'
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import { confirmAction, showNotice } from '@/components/ui/action-dialog'
@@ -70,6 +73,7 @@ function localInputValue(value?: string | null) {
 }
 
 export default function QuizBankPage() {
+  const menuClient = useQueryClient()
   const { isAuthorized, user } = useRoleGuard(['instructor', 'admin']);
   const isAdmin = user?.role === 'admin';
 
@@ -85,11 +89,11 @@ export default function QuizBankPage() {
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
 
-  const fetchQuizzes = async () => {
+  const fetchQuizzes = React.useCallback(async (refresh = true) => {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await instructorApi.getQuizzes();
+      const res = { data: await readMenu(menuClient, 'bank', refresh) };
       const list = Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
       setQuizzes(list);
       const url = new URL(window.location.href)
@@ -107,19 +111,18 @@ export default function QuizBankPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [menuClient]);
 
   useEffect(() => {
-    if (isAuthorized) {
-      fetchQuizzes();
-    }
-  }, [isAuthorized]);
+    if (isAuthorized) void fetchQuizzes(false);
+  }, [isAuthorized, fetchQuizzes]);
 
   const handleDeleteQuiz = async (courseId: string, quizId: number) => {
     if (!await confirmAction('Bạn có chắc chắn muốn xóa bộ đề thi này khỏi ngân hàng đề?')) return;
     setDeletingId(quizId);
     try {
       await instructorApi.deleteQuiz(courseId, quizId);
+      menuClient.removeQueries({ queryKey: ['menu', 'bank'] });
       setQuizzes((prev) => prev.filter((q) => q.id !== quizId));
       if (selectedQuizPreview?.id === quizId) {
         setSelectedQuizPreview(null);
@@ -174,7 +177,7 @@ export default function QuizBankPage() {
             icon: (
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin text-primary' : ''}`} />
             ),
-            onClick: fetchQuizzes,
+            onClick: () => void fetchQuizzes(),
             disabled: loading,
           },
           {
@@ -354,7 +357,8 @@ export default function QuizBankPage() {
             const form = new FormData(event.currentTarget);
             const asDate = (key: string, original?: string | null) => form.get(key) === localInputValue(original) ? original ?? null :
               form.get(key) ? `${form.get(key)}:00+07:00` : null;
-            setScheduleBusy(true); setScheduleError('');
+            setScheduleBusy(true);
+              menuClient.removeQueries({ queryKey: ['menu', 'bank'] }); setScheduleError('');
             try {
               const { data } = await api.put(`/api/v1/courses/${schedule.courseId}/quizzes/${schedule.id}`, {
                 opens_at: asDate('opens', schedule.opensAt), closes_at: asDate('closes', schedule.closesAt),

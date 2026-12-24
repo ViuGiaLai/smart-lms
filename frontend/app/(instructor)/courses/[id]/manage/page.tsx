@@ -1,5 +1,8 @@
 'use client';
 
+import { videoTime } from '@/lib/study-action'
+import { VideoDuration } from '@/components/course/VideoDuration'
+import { getYouTubeVideoId } from '@/lib/youtube-video'
 import { quizSourceText, readQuizPreview, questionIssue } from '@/lib/quiz-preview'
 import { FilePicker } from '@/components/ui/file-picker'
 import { courseDuration } from '@/lib/course-duration'
@@ -67,6 +70,7 @@ interface LessonItem {
   youtubeVideoId?: string | null;
   subtitleStatus?: string;
   subtitleLanguage?: string | null;
+  captionSource?: string;
   materials?: LessonMaterial[];
 }
 
@@ -127,7 +131,7 @@ export default function CourseManagePage() {
   const submissionId = Number(search.get('submission')) || undefined;
   const courseId = String(params?.id ?? '');
   const admin = user?.role === 'admin';
-  const back = admin ? '/admin-dashboard?tab=courses' : '/instructor-dashboard';
+  const back = admin ? '/admin-dashboard?tab=courses' : '/instructor/courses';
   const [loaded, setLoaded] = useState('');
   const [loadError, setLoadError] = useState('');
   const [deciding, setDeciding] = useState(false);
@@ -184,9 +188,8 @@ export default function CourseManagePage() {
 
   // Hàm trích xuất YouTube Embed URL an toàn
   const getYouTubeEmbedUrl = (url: string) => {
-    if (!url) return '';
-    const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-    return match ? `https://www.youtube-nocookie.com/embed/${match[1]}` : '';
+    const id = getYouTubeVideoId(url)
+    return id ? 'https://www.youtube-nocookie.com/embed/' + id : ''
   };
 
   const publication = useQuery({
@@ -247,8 +250,9 @@ export default function CourseManagePage() {
             order_index: lesson.order_index ?? lesson.order,
             video_url: lesson.video_url ?? lesson.videoUrl ?? '',
             resources_url: lesson.resources_url ?? '',
-            transcript: lesson.transcript ?? '',
-            youtubeVideoId: lesson.youtubeVideoId ?? null,
+            transcript: lesson.editorTranscript ?? lesson.transcript ?? '',
+            captionSource: lesson.captionSource,
+            youtubeVideoId: lesson.youtubeVideoId ?? getYouTubeVideoId(lesson.video_url || lesson.videoUrl),
             subtitleStatus: lesson.subtitleStatus ?? 'none',
             subtitleLanguage: lesson.subtitleLanguage ?? null,
           }));
@@ -393,15 +397,16 @@ export default function CourseManagePage() {
           title: newTitle.trim(),
           description: newDescription.trim() || undefined,
           order_index: Math.max(0, ...lessons.map(row => row.order_index ?? 0)) + 1,
-          duration: Number(newDuration) * 60,
+          duration: newVideoId ? 0 : Number(newDuration) * 60,
           video_url: newVideoUrl.trim() || undefined,
           transcript: newTranscript.trim() || undefined,
           resources_url: newResourcesUrl.trim() || undefined,
         });
         if (!data?.id) throw new Error('Chưa nhận được mã bài học. Hãy tải lại danh sách trước khi thử lại.');
-        lesson = data;
-        setPendingLesson(data);
-        setLessons(prev => [...prev, data]);
+        const added = {...data, youtubeVideoId:getYouTubeVideoId(data.video_url)}
+        lesson = added;
+        setPendingLesson(added);
+        setLessons(prev => [...prev, added]);
       }
       if (documentFiles.new) {
         step = 'tài liệu';
@@ -675,12 +680,15 @@ export default function CourseManagePage() {
         body: JSON.stringify({
           title: editingLesson.title.trim(), description: editingLesson.description?.trim() || null,
           ...(changedVideo && { video_url: editingLesson.video_url?.trim() || null }), duration: Number(editingLesson.duration || 0),
-          transcript: editingLesson.transcript?.trim() || null, resources_url: editingLesson.resources_url?.trim() || null,
+          ...(editingLesson.transcript !== lessons.find(l=>l.id === editingLesson.id)?.transcript &&
+            {transcript: editingLesson.transcript?.trim() || null}),
+          ...(editingLesson.resources_url !== lessons.find(l=>l.id === editingLesson.id)?.resources_url &&
+            {resources_url: editingLesson.resources_url?.trim() || null}),
         }),
       });
       const updated = await response.json().catch(() => null);
       if (!response.ok) throw new Error(courseError(updated?.detail, 'Không thể lưu thay đổi bài học.'));
-      const videoId = updated.youtube_video_id ?? editingLesson.video_url?.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/)?.[1] ?? null;
+      const videoId = updated.youtube_video_id ?? getYouTubeVideoId(updated.video_url);
       setLessons((items) => items.map((lesson) => String(lesson.id) === String(updated.id) ? { ...lesson, ...updated, video_url: updated.video_url || '', resources_url: updated.resources_url || '', transcript: updated.transcript || '', youtubeVideoId: videoId, subtitleStatus: updated.subtitle_status || 'none' } : lesson));
       if (editingVideoFile) {
         const previous = lessons.find(item => String(item.id) === String(updated.id));
@@ -696,17 +704,27 @@ export default function CourseManagePage() {
     finally { setIsSavingLesson(false); }
   };
 
-  const fetchYoutubeTranscript = async (lesson: LessonItem) => {
-    if (!lesson.youtubeVideoId) { await showNotice('Hãy lưu URL YouTube trước khi lấy transcript.'); return; }
-    const key = String(lesson.id);
-    setDocumentStates((items) => ({ ...items, [key]: 'processing' }));
-    setDocumentMessages((items) => ({ ...items, [key]: 'Đang lấy phụ đề và nhúng vào AI…' }));
+  const syncCaptions = async (lesson: LessonItem, file?: File) => {
+    const key = String(lesson.id)
+    if (documentStates[key] === 'processing') return
+    if (file && lesson.transcript?.trim() && !await confirmAction('Thay phụ đề hiện tại bằng tệp mới?')) return
+    const body = new FormData()
+    if (file) {
+      body.append('file', file)
+      body.append('language', file.name.match(/\.([a-z]{2,3})\.(?:srt|vtt)$/i)?.[1] || 'und')
+    }
+    setDocumentStates(items => ({...items,[key]:'processing'}))
+    setDocumentMessages(items => ({...items,[key]:'Đang xử lý phụ đề…'}))
     try {
-      const result = await youtubeApi.fetchSubtitle(lesson.id);
-      const subtitle = result.data?.data?.subtitle;
-      setLessons((items) => items.map((item) => String(item.id) === key ? { ...item, subtitleStatus: subtitle?.status || 'ingested', subtitleLanguage: subtitle?.language || null } : item));
-      setDocumentStates((items) => ({ ...items, [key]: 'ready' }));
-      setDocumentMessages((items) => ({ ...items, [key]: `Đã nhúng ${result.data?.data?.chunks || 0} đoạn transcript vào pgvector.` }));
+      const result = file ? await youtubeApi.uploadSubtitle(lesson.id, body)
+        : lesson.transcript?.trim() ? await youtubeApi.reingestSubtitle(lesson.id)
+        : await youtubeApi.fetchSubtitle(lesson.id)
+      const {subtitle, transcript, ingested} = result.data.data
+      setLessons(items => items.map(item => String(item.id) === key ? {...item,
+        transcript: transcript || item.transcript, subtitleStatus: subtitle.status, subtitleLanguage: subtitle.language} : item))
+      setDocumentStates(items => ({...items,[key]:ingested ? 'ready' : 'error'}))
+      setDocumentMessages(items => ({...items,[key]:ingested ? 'Đã đồng bộ phụ đề với Gia sư AI.' : 'Đã lưu phụ đề. Chọn “Đồng bộ kho AI” để thử lại.'}))
+      void queryClient.invalidateQueries({queryKey:courseKeys.all})
     } catch (error: any) {
       setDocumentStates((items) => ({ ...items, [key]: 'error' }));
       setDocumentMessages((items) => ({ ...items, [key]: error?.response?.data?.detail || 'Không thể lấy transcript từ YouTube.' }));
@@ -755,7 +773,7 @@ export default function CourseManagePage() {
   if (assignmentId && !admin) {
     return <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
       <nav className="flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-primary">
-        <Link href={back} className="inline-flex items-center gap-1 hover:underline"><ArrowLeft size={16}/>Tổng quan giảng viên</Link>
+        <Link href={back} className="inline-flex items-center gap-1 hover:underline"><ArrowLeft size={16}/>{admin ? 'Kiểm duyệt khóa học' : 'Khóa học của tôi'}</Link>
         <Link href={`/courses/${courseId}/manage`} className="hover:underline">Quản lý khóa học</Link>
       </nav>
       <h1 className="break-words text-lg font-semibold sm:text-xl">{courseTitle}</h1>
@@ -763,6 +781,8 @@ export default function CourseManagePage() {
     </main>
   }
 
+  const newVideoId = !newVideoFile && getYouTubeVideoId(newVideoUrl)
+  const editVideoId = !editingVideoFile && getYouTubeVideoId(editingLesson?.video_url)
   const embedUrl = getYouTubeEmbedUrl(newVideoUrl);
 
   return (
@@ -774,7 +794,7 @@ export default function CourseManagePage() {
             href={back}
             className="inline-flex w-fit items-center gap-1.5 text-xs font-bold text-secondary-foreground hover:text-teal-600 dark:hover:text-teal-300 bg-card border border-border px-3 py-2 rounded-xl shadow-2xs transition"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> {admin ? 'Kiểm duyệt khóa học' : 'Tổng quan giảng viên'}
+            <ArrowLeft className="w-3.5 h-3.5" /> {admin ? 'Kiểm duyệt khóa học' : 'Khóa học của tôi'}
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -958,7 +978,7 @@ export default function CourseManagePage() {
                     Tài liệu đính kèm
                   </label>
                   <FilePicker
-                    aria-label="Tải tài liệu bài học" selectedName={documentFiles.new?.name} key={documentFiles.new ? 'doc' : 'no-doc'} type="file"
+                    aria-label="Đính kèm tài liệu bài học" selectedName={documentFiles.new?.name} key={documentFiles.new ? 'doc' : 'no-doc'} type="file"
                     accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -974,7 +994,7 @@ export default function CourseManagePage() {
                   </p>
                 </div>
 
-                <div>
+                {newVideoId ? <VideoDuration id={newVideoId}/> : <div>
                   <label className="block text-xs font-bold text-secondary-foreground mb-1">
                     Thời lượng ước tính (phút)
                   </label>
@@ -984,7 +1004,7 @@ export default function CourseManagePage() {
                     onChange={(e) => setNewDuration(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-border text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
-                </div>
+                </div>}
               </div>
 
               {/* 2. Video chính: liên kết hoặc tệp tải lên */}
@@ -1042,10 +1062,10 @@ export default function CourseManagePage() {
                     Liên kết học liệu ngoài (tùy chọn)
                   </label>
                   <input
-                    type="text"
+                    type="url"
                     readOnly={!!pendingLesson} value={newResourcesUrl}
                     onChange={(e) => setNewResourcesUrl(e.target.value)}
-                    placeholder="https://... hoặc tên tài liệu tham khảo"
+                    placeholder="https://docs.google.com/…"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-border text-xs focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
                   />
                   <p className="text-xs text-emerald-600 dark:text-emerald-300 font-medium mt-1">
@@ -1242,7 +1262,7 @@ export default function CourseManagePage() {
                     <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-muted-foreground">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3 text-muted-foreground" />
-                        {courseDuration(lesson.duration)}
+                        {lesson.youtubeVideoId && lesson.duration ? videoTime(lesson.duration) : courseDuration(lesson.duration)}
                       </span>
 
                       {lesson.video_url && (
@@ -1305,20 +1325,26 @@ export default function CourseManagePage() {
                     <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-bold text-teal-700 dark:text-teal-300 transition hover:border-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/60 [&::-webkit-details-marker]:hidden">
                       <Upload className="h-3.5 w-3.5" /> Học liệu <ChevronDown className="h-3.5 w-3.5" />
                     </summary>
-                    <div className="absolute right-0 z-20 mt-1.5 w-52 rounded-lg border border-border bg-card p-1.5 shadow-lg">
+                    <div className="absolute right-0 z-20 mt-1.5 w-60 rounded-lg border border-border bg-card p-1.5 shadow-lg">
                       <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-secondary-foreground hover:bg-teal-50 dark:hover:bg-teal-950/60 hover:text-teal-700 dark:hover:text-teal-300">
-                        <FileText className="h-3.5 w-3.5" /> Tải tài liệu
+                        <FileText className="h-3.5 w-3.5" /> Đính kèm PDF, DOCX, PPTX
                         <input type="file" accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadDocument(lesson.id, file); e.currentTarget.value = ''; }} />
                       </label>
                       <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium text-secondary-foreground hover:bg-teal-50 dark:hover:bg-teal-950/60 hover:text-teal-700 dark:hover:text-teal-300">
-                        <Video className="h-3.5 w-3.5" /> Tải video
+                        <Video className="h-3.5 w-3.5" /> Thay video
                         <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadVideo(lesson.id, file); e.currentTarget.value = ''; }} />
                       </label>
-                      {lesson.youtubeVideoId && (
-                        <button type="button" onClick={() => void fetchYoutubeTranscript(lesson)} disabled={documentStates[String(lesson.id)] === 'processing'} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-secondary-foreground hover:bg-teal-50 dark:hover:bg-teal-950/60 hover:text-teal-700 dark:hover:text-teal-300 disabled:opacity-60" title="Lấy phụ đề YouTube, lưu transcript và nhúng AI">
-                          <Sparkles className="h-3.5 w-3.5" /> {documentStates[String(lesson.id)] === 'processing' ? 'Đang lấy transcript…' : 'Lấy transcript'}
-                        </button>
-                      )}
+                      {lesson.youtubeVideoId && <>
+                        {(!lesson.transcript?.trim() || ['failed','ready'].includes(lesson.subtitleStatus || '')) &&
+                          <button type="button" onClick={() => void syncCaptions(lesson)} disabled={documentStates[String(lesson.id)] === 'processing'} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium hover:bg-accent disabled:opacity-60">
+                            <Sparkles size={14}/> {documentStates[String(lesson.id)] === 'processing' ? 'Đang xử lý…' : lesson.transcript?.trim() ? 'Đồng bộ kho AI' : 'Lấy phụ đề YouTube'}
+                          </button>}
+                        <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium hover:bg-accent">
+                          <Upload size={14}/> Phụ đề SRT / VTT
+                          <input className="sr-only" type="file" accept=".srt,.vtt" disabled={documentStates[String(lesson.id)] === 'processing'}
+                            onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file) void syncCaptions(lesson,file)}}/>
+                        </label>
+                      </>}
                     </div>
                   </details>
                   <details className="relative">
@@ -1354,11 +1380,20 @@ export default function CourseManagePage() {
           <EditorDialog title="Sửa bài học" busy={isSavingLesson} close={() => { setEditingLesson(null); setEditingVideoFile(undefined) }}>
             <form onSubmit={saveLessonEdit} className="space-y-4">
               <label className="block text-xs font-bold text-foreground">Tiêu đề<input required value={editingLesson.title} onChange={(e) => setEditingLesson({ ...editingLesson, title: e.target.value })} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></label>
-              <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-bold text-foreground">Thời lượng (giây)<input type="number" min="0" value={editingLesson.duration || 0} onChange={(e) => setEditingLesson({ ...editingLesson, duration: Number(e.target.value) })} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></label><label className="block text-xs font-bold text-foreground">Liên kết tài liệu<input type="url" value={editingLesson.resources_url || ''} onChange={(e) => setEditingLesson({ ...editingLesson, resources_url: e.target.value })} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></label></div>
-              <label className="block text-xs font-bold text-foreground">URL YouTube hoặc video có URL<input type="url" value={editingLesson.video_url || ''} onChange={(e) => setEditingLesson({ ...editingLesson, video_url: e.target.value })} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /><span className="mt-1 block font-normal text-muted-foreground">Đổi video sẽ xóa transcript cũ; sau khi lưu, bấm “Lấy transcript” nếu đó là YouTube.</span></label>
+              <div className="grid gap-3 sm:grid-cols-[1fr_1.6fr]">
+                {editVideoId ? <VideoDuration id={editVideoId} stored={editVideoId===editingLesson.youtubeVideoId ? editingLesson.duration : undefined}/> :
+                  <label className="block text-xs font-semibold">Thời lượng ước tính (giây)
+                    <input type="number" min="0" value={editingLesson.duration || 0} onChange={e=>setEditingLesson({...editingLesson,duration:Number(e.target.value)})} className="mt-1.5 w-full rounded-lg border border-input px-3 py-2"/>
+                  </label>}
+                <label className="block text-xs font-semibold">Liên kết tham khảo (tùy chọn)
+                  <input type={editingLesson.resources_url && !/^https?:/.test(editingLesson.resources_url) ? "text" : "url"} placeholder="https://docs.google.com/…" value={editingLesson.resources_url || ''} onChange={e=>setEditingLesson({...editingLesson,resources_url:e.target.value})} className="mt-1.5 w-full rounded-lg border border-input px-3 py-2"/>
+                  <span className="mt-1 block font-normal text-muted-foreground">Mở ở tab mới. Để AI đọc tệp, chọn Học liệu → Đính kèm PDF, DOCX, PPTX.</span>
+                </label>
+              </div>
+              <label className="block text-xs font-bold text-foreground">URL YouTube hoặc video có URL<input type="url" value={editingLesson.video_url || ''} onChange={(e) => setEditingLesson({ ...editingLesson, video_url: e.target.value })} className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /><span className="mt-1 block font-normal text-muted-foreground">Đổi video sẽ gỡ phụ đề cũ. Thời lượng YouTube được cập nhật khi lưu.</span></label>
               <label className="block text-xs font-bold text-foreground">Thay video bằng tệp MP4 / WEBM / MOV<FilePicker selectedName={editingVideoFile?.name} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" onChange={(e) => setEditingVideoFile(e.target.files?.[0])} className="mt-2" /><span className="mt-1 block font-normal text-muted-foreground">Video tải lên sẽ thay thế video chính sau khi bấm Lưu thay đổi.</span></label>
               <label className="block text-xs font-bold text-foreground">Mô tả<textarea aria-label="Mô tả" value={editingLesson.description || ''} onChange={(e) => setEditingLesson({ ...editingLesson, description: e.target.value })} className="mt-1 min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" /></label>
-              <label className="block text-xs font-bold text-foreground">Transcript thủ công<textarea value={editingLesson.transcript || ''} onChange={(e) => setEditingLesson({ ...editingLesson, transcript: e.target.value })} className="mt-1 min-h-36 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" placeholder="Dán transcript khi video không có phụ đề công khai." /></label>
+              <label className="block text-xs font-bold text-foreground">{editingLesson.captionSource === 'notes' ? 'Dàn ý nhập tay' : 'Nội dung phụ đề'}<span className="my-1 block font-normal text-muted-foreground">{editingLesson.captionSource === 'invalid' || editingLesson.captionSource === 'mismatch' ? 'Mốc thời gian không khớp video. Hãy kiểm tra tệp và thời lượng.' : editingLesson.captionSource === 'track' ? 'Đang dùng tệp phụ đề đồng bộ. Sửa nội dung nhập tay sẽ thay thế tệp này.' : 'Dàn ý dài không được dùng làm lời thoại. Dùng SRT hoặc VTT để đồng bộ theo video.'}</span><textarea value={editingLesson.transcript || ''} onChange={(e) => setEditingLesson({ ...editingLesson, transcript: e.target.value })} className="mt-1 min-h-36 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" placeholder="Dán lời giảng hoặc dùng Học liệu → Phụ đề SRT / VTT để giữ mốc thời gian." /></label>
               <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={isSavingLesson} onClick={() => { setEditingLesson(null); setEditingVideoFile(undefined) }} className="w-full rounded-md border border-border px-4 py-2.5 text-xs font-bold text-foreground sm:w-auto">Hủy</button><button type="submit" disabled={isSavingLesson} className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground disabled:opacity-60 sm:w-auto"><Save className="w-3.5 h-3.5" />{isSavingLesson ? 'Đang lưu…' : 'Lưu thay đổi'}</button></div>
             </form>
           </EditorDialog>

@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
-from app.services.video_segments import review_windows
+from app.services.video_segments import lesson_captions, review_windows
 from app.services.ai_quota import enforce_ai_quota
 
 log = logging.getLogger(__name__)
@@ -118,6 +118,7 @@ async def generate(job):
     async with AsyncSessionLocal() as db:
         lesson = (await db.execute(text("""
             SELECT l.transcript,l.subtitle_srt,l.description,l.title AS lesson_title,
+                   l.duration,l.source_type,l.youtube_video_id,l.video_url,
                    c.title AS course_title,coalesce(cat.name,c.category) AS category,c.instructor_id,u.role
             FROM lessons l JOIN courses c ON c.id=l.course_id JOIN users u ON u.id=c.instructor_id
             LEFT JOIN learning_categories cat ON cat.id=c.category_id
@@ -139,7 +140,9 @@ async def generate(job):
                 SELECT document_id,left(content,5000) FROM ordered
                 WHERE total<=200 OR pos=total OR (pos-1)%ceil(total/200.0)=0 ORDER BY pos
             """), job)).all()
-        source = lesson.transcript or lesson.subtitle_srt
+        source, origin = lesson_captions(lesson)
+        if origin in ("mismatch", "invalid"):
+            docs = [(name, body) for name, body in docs if not (name or "").startswith("youtube-subtitle-")]
         content = source_text(source, docs, lesson.description)
         windows = review_windows(source)
         if not content:

@@ -4,12 +4,26 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AfterValidator
+from typing import Annotated
+from urllib.parse import urlsplit
 
 CourseStatusLiteral = Literal["draft", "in_review", "published", "archived"]
 
 
 # ── Shared ───────
+def _resource_link(value: str) -> str:
+    value = value.strip()
+    if value:
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
+            raise ValueError("Hãy nhập liên kết tài liệu http hoặc https hợp lệ.")
+    return value
+
+
+ResourceLink = Annotated[str, Field(max_length=1024), AfterValidator(_resource_link)]
+
+
 class LessonBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=512)
     description: str | None = None
@@ -17,7 +31,7 @@ class LessonBase(BaseModel):
     duration: int = Field(0, ge=0)  # seconds
     order_index: int = Field(0, ge=0)
     transcript: str | None = None
-    resources_url: str | None = None
+    resources_url: ResourceLink | None = None
     source_type: Literal["youtube", "upload", "external", "manual"] | None = None
 
 
@@ -32,11 +46,14 @@ class LessonUpdate(BaseModel):
     duration: int | None = Field(None, ge=0)
     order_index: int | None = Field(None, ge=0)
     transcript: str | None = None
-    resources_url: str | None = None
+    resources_url: ResourceLink | None = None
     source_type: Literal["youtube", "upload", "external", "manual"] | None = None
 
 
 class LessonResponse(LessonBase):
+    resources_url: str | None = None
+    youtube_video_id: str | None = None
+    subtitle_status: str = "none"
     id: int
     course_id: int
     section_id: int | None = None

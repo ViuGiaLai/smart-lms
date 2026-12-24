@@ -49,6 +49,7 @@ export function AccountActions() {
           <p className="break-words px-2 pt-2 font-semibold">{user.fullName || user.name}</p>
           <p className="break-all px-2 pb-2 text-xs text-muted-foreground">{user.email}</p>
           {[
+            ...(user.role === 'instructor' ? [['/instructor/courses', 'Khóa học của tôi']] : []),
             ['/account/profile', 'Thông tin cá nhân'],
             ['/account/settings', 'Cài đặt và bảo mật'],
             ['/account/notifications', 'Thông báo'],

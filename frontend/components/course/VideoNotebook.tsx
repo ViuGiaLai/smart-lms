@@ -26,9 +26,9 @@ const tabs = [
 ] as const
 
 export default function VideoNotebook({
-  rows,
+  rows, layout, askAt, captionAction,
   current,
-  transcript,
+  captionLabel,
   storageKey,
   time,
   seek,
@@ -37,11 +37,13 @@ export default function VideoNotebook({
   reviewStatus,
   applyPoint,
   onPractice,
-  pause,
 }: {
+  layout: string
+  askAt: (at: number) => void
+  captionAction: React.ReactNode
   rows: Cue[]
   current: number
-  transcript: string
+  captionLabel?: string
   storageKey: string
   time: number
   seek: (seconds: number) => void
@@ -50,7 +52,6 @@ export default function VideoNotebook({
   reviewStatus: string
   applyPoint: (point: string) => void
   onPractice: (index: number) => void
-  pause: () => void
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('captions')
   const [query, setQuery] = useState('')
@@ -86,7 +87,6 @@ export default function VideoNotebook({
     }
   }
   function edit(item: Mark) {
-    pause()
     setDraft(item)
     setDeleting(undefined)
     setTab('notes')
@@ -98,14 +98,14 @@ export default function VideoNotebook({
     if (follow && !search && tab === 'captions' && area && item) {
       area.scrollTop = item.offsetTop - (area.clientHeight - item.clientHeight) / 2
     }
-  }, [follow, current, tab, search, offset])
-  const lines = useMemo(
-    () =>
-      rows
-        .map((cue, i) => ({ ...cue, i }))
-        .filter((cue) => cue.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
-    [rows, query],
-  )
+  }, [follow, current, tab, search, offset, layout, rows])
+  const indexed = useMemo(() => rows.map((cue, i) => ({ ...cue, i })), [rows])
+  const lines = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase()
+    if (!term) return indexed
+    return indexed.filter(cue =>
+      cue.text.toLocaleLowerCase().includes(term))
+  }, [indexed, query])
   // Limit mounted caption buttons on long videos while keeping every line searchable.
   const pageSize = 100
   useEffect(() => {
@@ -143,6 +143,9 @@ export default function VideoNotebook({
           </button>
         ))}
         <div className={s.spacer} />
+        {tab === 'captions' && !!rows.length && captionLabel && (
+          <span className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary" title="Nguồn hoặc ngôn ngữ phụ đề">{captionLabel}</span>
+        )}
         {tab === 'captions' && !!rows.length && (
           <button
             type="button"
@@ -260,14 +263,14 @@ export default function VideoNotebook({
         ref={scroll}
         className={s.lines}
         onWheel={() => {
-          if (lines.length > 4) setFollow(false)
+          if (tab === 'captions' && lines.length > 4) setFollow(false)
         }}
         onTouchMove={() => setFollow(false)}
       >
         {tab === 'captions' &&
-          (!rows.length ? (
+          (!rows.length ? captionAction || (
             <p className={s.plain}>
-              {transcript || 'Bài này chưa có phụ đề. Bạn vẫn có thể lưu mốc và ghi chú khi xem.'}
+              Bài này chưa có phụ đề. Bạn vẫn có thể lưu mốc và ghi chú khi xem.
             </p>
           ) : lines.length ? (
             <>
@@ -277,8 +280,8 @@ export default function VideoNotebook({
                 </button>
               )}
               {visible.map(({ start, text, i }) => (
+                <div key={i} className={s.cueRow}>
                 <button
-                  key={i}
                   className={s.line}
                   ref={i === current ? active : undefined}
                   aria-current={i === current ? 'true' : undefined}
@@ -294,6 +297,8 @@ export default function VideoNotebook({
                   <span>{text}</span>
                   {i === current && <CirclePlay size={16} />}
                 </button>
+                <button className={s.askCue} aria-label={'Hỏi AI tại '+clock(start)} onClick={()=>askAt(start)}>Hỏi AI</button>
+                </div>
               ))}
               {offset + pageSize < lines.length && (
                 <button className={s.textButton} onClick={() => page(offset + pageSize)}>

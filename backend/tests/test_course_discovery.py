@@ -87,6 +87,9 @@ async def _check_courses():
             assert [row["id"] for row in quick["data"]] == [first, second]
             assert quick["data"] == await listing(search=query)
         assert len(await listing()) == 2
+        assert {row["id"] for row in await listing(instructor_id=teacher.id)} == {first, second}
+        assert await listing(instructor_id=other.id) == []
+        assert [row["id"] for row in await listing(instructor_id=teacher.id, ready=True)] == [second]
         for term in ("%", "-", "Du lieu"):
             assert [row["id"] for row in await listing(search=term)] == [second]
         assert await listing(search="_") == []

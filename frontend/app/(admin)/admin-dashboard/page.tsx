@@ -1,5 +1,8 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query'
+import { readMenu } from '@/lib/menu-data'
+
 import { useListPreference } from '@/lib/hooks/useListPreference'
 import { ActionFeedback, showResults } from '@/components/ui/workspace-action'
 import { requestReason, confirmAction } from '@/components/ui/action-dialog'
@@ -79,6 +82,7 @@ function StatusPill({ status }: { status: ServiceStatus }) {
 }
 
 export default function AdminDashboardPage() {
+  const menuClient = useQueryClient()
   const { isAuthorized } = useRoleGuard(['admin']);
   const { isLoading: authLoading } = useAuth();
   const router = useRouter();
@@ -108,13 +112,13 @@ export default function AdminDashboardPage() {
   const [totalUsers, setTotalUsers] = useState(0);
   const [usersReady,setUsersReady] = useState(false)
   const [refresh, setRefresh] = useState(0);
-  const load = () => { setActionMessage(null); setRefresh(value => value + 1) };
+  const load = () => { setActionMessage(null); void menuClient.invalidateQueries({ queryKey: ['menu'] }); setRefresh(value => value + 1) };
   useEffect(() => setActionMessage(null), [section, page, role, search, courseTerm, courseState, coursePage]);
   useEffect(() => {
     if (!isAuthorized) return;
     let active = true;
     setLoading(true);
-    if (section === 'overview') setStats(null);
+
     if (section === 'courses') { setCourses([]); setCourseTotal(null); }
     if (section === 'users') { setUsersReady(false); setUsers([]) }
     const timer = setTimeout(async () => {
@@ -127,8 +131,8 @@ export default function AdminDashboardPage() {
             else {setUsers(response.data.data); setTotalUsers(total);setUsersReady(true)}
           }
         } else if (section === 'overview') {
-          const response = await adminApi.getStats();
-          if (active) setStats(response.data.data);
+          const response = await readMenu(menuClient, 'stats');
+          if (active) setStats(response.data);
         } else if (section === 'courses') {
           const response = await adminApi.getCourses({q:courseTerm.trim(), state:courseState || undefined, limit:20, offset:coursePage*20});
           if (active) {
@@ -137,17 +141,17 @@ export default function AdminDashboardPage() {
             else { setCourses(response.data.data); setCourseTotal(total); }
           }
         } else if (section === 'ai') {
-          const response = await adminApi.getAIMonitoring();
-          if (active) setMonitoring(response.data.data);
+          const response = await readMenu(menuClient, 'ai');
+          if (active) setMonitoring(response.data);
         }
       } catch {
         if (active) setActionMessage({ kind: 'error', text: 'Không tải được dữ liệu quản trị. Vui lòng thử lại.' });
       } finally {
         if (active) setLoading(false);
       }
-    }, section === 'users' || (section === 'courses' && courseTerm) ? 200 : 0);
+    }, (section === 'users' && search) || (section === 'courses' && courseTerm) ? 200 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [isAuthorized, page, refresh, role, search, section, courseTerm, courseState, coursePage]);
+  }, [menuClient, isAuthorized, page, refresh, role, search, section, courseTerm, courseState, coursePage]);
   useEffect(() => {
     if (window.location.hash === '#ai') router.replace('/admin-dashboard?tab=ai', { scroll: false });
   }, [router]);
@@ -203,10 +207,10 @@ export default function AdminDashboardPage() {
     saveCourse(true);
     try {
       await adminApi.changeCourseStatus(id, newStatus, note, target.revision);
-      setRefresh(value => value + 1);
+      void menuClient.invalidateQueries({ queryKey: ['menu'] }); setRefresh(value => value + 1);
       setActionMessage({ kind: 'ok', text: 'Đã cập nhật trạng thái khóa học.' });
     } catch (err) {
-      setRefresh(value => value + 1);
+      void menuClient.invalidateQueries({ queryKey: ['menu'] }); setRefresh(value => value + 1);
       reportError(err, 'Không đổi được trạng thái khóa học.');
     } finally { saveCourse(false); }
   };
@@ -305,7 +309,7 @@ function Overview({ stats }: { stats: Stats }) {
     [Database, 'Học liệu AI', stats.totalIndexedChunks, stats.totalIndexedChunks == null ? 'Chưa đọc được kho học liệu AI' : 'Đoạn học liệu đã lập chỉ mục'],
   ] as const;
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+    <div className="study-stats admin-stats grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
       {cards.map(([Icon, title, value, sub]) => (
         <Card key={title}>
           <CardContent className="p-3 sm:p-5">

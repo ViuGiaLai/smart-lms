@@ -1,5 +1,6 @@
 'use client';
 
+import { API_BASE_URL, lmsFetch } from '@/lib/session-request'
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Clock3, FileText, Play, ThumbsDown, ThumbsUp, User } from 'lucide-react';
@@ -7,6 +8,59 @@ import StreamingText from './StreamingText';
 import { ChatMessage as ChatMessageType, ChatSourceRef } from '@/types';
 import { clock } from '@/components/course/video-study';
 import { aiTutorApi } from '@/lib/api';
+
+function SavedFrame({ frame }: { frame: NonNullable<ChatMessageType['frame']> }) {
+  const expires = Date.parse(frame.expiresAt)
+  const [expired, setExpired] = useState(() => !(expires > Date.now()))
+  const [open, setOpen] = useState(false)
+  const [src, setSrc] = useState('')
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (expired) return
+    const check = () => { if (Date.now() >= expires) setExpired(true) }
+    const timer = window.setTimeout(check, Math.max(0, expires - Date.now()))
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [expires, expired])
+
+  useEffect(() => {
+    if (!open || expired) return
+    const controller = new AbortController()
+    let url = ''
+    async function load() {
+      const response = await lmsFetch(`${API_BASE_URL}/api/v1/ai-tutor/frames/${frame.messageId}`,
+        { signal: controller.signal, cache: 'no-store' })
+      if (response.status === 404) { setExpired(true); return }
+      if (!response.ok) throw new Error()
+      const blob = await response.blob()
+      if (controller.signal.aborted || Date.now() >= expires) return
+      url = URL.createObjectURL(blob)
+      setSrc(url)
+    }
+    void load().catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => {
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [open, expired, expires, frame.messageId])
+
+  if (expired) return null
+  return <div className="mb-2 text-xs">
+    <button type="button" aria-expanded={open} className="font-semibold underline underline-offset-4"
+      onClick={() => { setSrc(''); setFailed(false); setOpen(!open) }}>
+      {open ? 'Ẩn ảnh' : 'Xem khung hình'} · {clock(frame.second)}
+    </button>
+    {open && <div className="mt-2 space-y-1">
+      {src ? <img src={src} alt={`Khung hình tại ${clock(frame.second)}`} className="w-full rounded-lg" />
+        : <span role="status">{failed ? 'Không tải được ảnh. Đóng rồi mở lại để thử.' : 'Đang tải ảnh…'}</span>}
+      <p>Ảnh hết hạn lúc {new Date(expires).toLocaleString('vi-VN')}</p>
+    </div>}
+  </div>
+}
 
 interface ChatMessageProps {
   message: ChatMessageType;
@@ -93,6 +147,7 @@ function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
             : 'w-full max-w-none bg-transparent px-1 text-foreground sm:px-2'
         }`}
       >
+        {isUser && message.frame && <SavedFrame key={message.frame.messageId} frame={message.frame} />}
         <StreamingText
           content={message.content}
           isStreaming={message.isStreaming}
@@ -154,7 +209,7 @@ function ChatMessage({ message, onSeek, currentLessonId }: ChatMessageProps) {
                     {timestamp ? (
                       <span className="inline-flex items-center gap-0.5 whitespace-nowrap font-medium text-ai-700 dark:text-ai-300">
                         <Clock3 className="h-3 w-3" aria-hidden />
-                        Video · {timeLabel}
+                        {source.source_type === 'video_frame' ? 'Khung hình' : 'Video'} · {timeLabel}
                       </span>
                     ) : source.page ? (
                       <span className="min-w-0 truncate text-muted-foreground">{label} · trang {source.page}</span>

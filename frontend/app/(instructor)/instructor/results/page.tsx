@@ -1,5 +1,8 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query'
+import { readMenu } from '@/lib/menu-data'
+
 import { FilterWorkspace } from '@/components/layout/FilterWorkspace'
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -76,6 +79,7 @@ const formatDuration = (seconds: number | null) => {
 };
 
 export default function InstructorResultsPage() {
+  const menuClient = useQueryClient()
   const { isAuthorized } = useRoleGuard(['instructor', 'admin']);
 
   const [data, setData] = useState<SubmissionsData>({
@@ -89,12 +93,11 @@ export default function InstructorResultsPage() {
   const [courseFilter, setCourseFilter] = useState('all');
   const [quizFilter, setQuizFilter] = useState('all');
 
-  const loadSubmissions = useCallback(async () => {
+  const loadSubmissions = useCallback(async (refresh = true) => {
     setLoading(true);
     setError('');
     try {
-      const res = await instructorApi.getSubmissions();
-      const payload = res.data?.data;
+      const payload = (await readMenu(menuClient, 'submissions', refresh))?.data;
       setData({
         submissions: Array.isArray(payload?.submissions) ? payload.submissions : [],
         quizzes: Array.isArray(payload?.quizzes) ? payload.quizzes : [],
@@ -114,10 +117,10 @@ export default function InstructorResultsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [menuClient]);
 
   useEffect(() => {
-    if (isAuthorized) void loadSubmissions();
+    if (isAuthorized) void loadSubmissions(false);
   }, [isAuthorized, loadSubmissions]);
 
   const courseOptions = useMemo(() => {

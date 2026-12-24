@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import dynamic from 'next/dynamic'
 import { Suspense, useEffect, useState } from 'react'
 import { AuthProvider, useAuth } from '@/lib/auth-context'
+import { StudyPlayerProvider } from '@/components/course/StudyPlayer'
 import { AuthModal } from '@/components/auth/AuthModal'
 
 // Devtools chỉ tải khi thực sự cần (môi trường dev) để không làm nặng bundle.
@@ -39,7 +40,7 @@ function SessionQueries({children}: {children: React.ReactNode}) {
   return (
     <QueryClientProvider client={queryClient}>
         <ConnectionStatus />
-        {children}
+        <StudyPlayerProvider>{children}</StudyPlayerProvider>
         <Suspense fallback={null}><AuthModal /></Suspense>
         {process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_QUERY_DEVTOOLS === 'true' && (
           <ReactQueryDevtools initialIsOpen={false} />

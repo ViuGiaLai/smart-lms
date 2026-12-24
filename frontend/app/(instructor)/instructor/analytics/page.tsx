@@ -1,5 +1,8 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query'
+import { readMenu } from '@/lib/menu-data'
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -102,6 +105,7 @@ function formatDay(value: string): string {
 }
 
 export default function InstructorAnalyticsPage() {
+  const menuClient = useQueryClient()
   const { isAuthorized } = useRoleGuard(['instructor', 'admin']);
   const [courses, setCourses] = useState<CourseOption[]>([]);
   const [courseId, setCourseId] = useState('');
@@ -120,7 +124,7 @@ export default function InstructorAnalyticsPage() {
     let mounted = true;
     (async () => {
       try {
-        const res = await instructorApi.courseOptions();
+        const res = { data: await readMenu(menuClient, 'options', retry > 0) };
         const rows: CourseOption[] = Array.isArray(res.data?.data)
           ? res.data.data.map((course: { id: number | string; title: string; status?: string }) => ({
               id: String(course.id),
@@ -150,7 +154,7 @@ export default function InstructorAnalyticsPage() {
     return () => {
       mounted = false;
     };
-  }, [isAuthorized, retry]);
+  }, [isAuthorized, retry, menuClient]);
 
   const loadAnalytics = useCallback(async () => {
     if (!courseId) return;

@@ -1,5 +1,6 @@
 'use client';
 
+import type {VideoFrame} from '@/components/course/video-bridge'
 import { lmsFetch } from '@/lib/session-request'
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { ChatMessage, ChatSourceRef } from '@/types';
@@ -17,7 +18,7 @@ interface UseAIChatReturn {
   isLoading: boolean;
   isStreaming: boolean;
   error: string | null;
-  sendMessage: (content: string) => Promise<void>;
+  sendMessage: (content: string, attachment?:VideoFrame) => Promise<void>;
   clearMessages: () => Promise<void>;
   stopReply: () => void;
   hasOlder: boolean;
@@ -42,6 +43,7 @@ function getAccessToken(): string | null {
 }
 
 interface ServerChatMessage {
+  frame?: ChatMessage['frame'];
   id?: unknown;
   role?: unknown;
   content?: unknown;
@@ -91,6 +93,7 @@ async function fetchServerHistory(
             typeof row.id === 'string' && row.id.startsWith('db-') ? row.id : undefined,
           role: row.role as 'user' | 'assistant',
           content: row.content as string,
+          frame: row.frame,
           timestamp:
             typeof row.timestamp === 'string' && row.timestamp
               ? row.timestamp
@@ -271,7 +274,7 @@ export function useAIChat({
   }, [courseId, lessonId, isStreaming, isLoading, historyReady]);
 
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, attachment?:VideoFrame) => {
       const numericLessonId = Number(lessonId);
       if (content.trim().length < 2 || isStreaming || isLoading || !historyReady || abortControllerRef.current) return;
       if (!Number.isInteger(numericLessonId) || numericLessonId <= 0) {
@@ -376,6 +379,10 @@ export function useAIChat({
           }
           try {
             const parsed = JSON.parse(dataStr);
+            if (parsed.type === 'frame_saved' && attachment && parsed.frame) {
+              setMessages(prev => prev.map(m => m.id === userMessage.id ? { ...m, frame: parsed.frame } : m))
+              return
+            }
             if (parsed.done || parsed.type === 'done') {
               receivedEnd = true;
               return;
@@ -427,7 +434,8 @@ export function useAIChat({
           },
           body: JSON.stringify({
             question: content.trim(),
-            ...(videoSecond === undefined ? {} : {video_second: Math.floor(videoSecond)}),
+            ...(attachment ? { video_second:attachment.second, frame:{video_id:attachment.videoId, jpeg:attachment.image.split(',')[1]} }
+              : videoSecond === undefined ? {} : {video_second: Math.floor(videoSecond)}),
             // Không gửi course_id nếu client không có mã khóa hợp lệ: backend sẽ
             // đối chiếu với khóa thật của bài học, tránh gán nhầm ngữ cảnh.
             ...(Number.isInteger(numericCourseId) && numericCourseId > 0

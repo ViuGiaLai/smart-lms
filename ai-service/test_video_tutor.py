@@ -87,3 +87,34 @@ def test_formative_feedback_is_structured_and_failures_do_not_grade(monkeypatch)
     with pytest.raises(HTTPException) as error:
         asyncio.run(explain_card(data, "42"))
     assert error.value.status_code == 503
+
+
+def test_streamed_frame_is_evidence_even_without_captions(monkeypatch):
+    from types import SimpleNamespace
+    import base64
+    from unittest.mock import Mock
+    from pipelines import rag_pipeline as rag
+    monkeypatch.setattr(rag, "has_valid_google_key", lambda: True)
+    monkeypatch.setattr(rag, "record_usage", AsyncMock())
+    pipeline = object.__new__(RAGPipeline)
+    pipeline._lesson_evidence = AsyncMock(return_value=[])
+    generate = Mock(return_value=iter([SimpleNamespace(text="Logo Python")]))
+    pipeline.model = SimpleNamespace(generate_content=generate)
+
+    async def collect():
+        return [json.loads(line[6:]) async for line in pipeline.ask_stream(
+            "Đây là gì?", 2, course_id=1, frame_second=0,
+            frame_jpeg=base64.b64encode(b"jpeg-bytes").decode(), use_index=False)]
+
+    events = asyncio.run(collect())
+    source = events[0]["data"][0]
+    assert source["source_type"] == "video_frame" and source["start_seconds"] == 0
+    assert generate.call_args.args[0][1] == {"mime_type":"image/jpeg", "data":b"jpeg-bytes"}
+    assert events[1]["token"] == "Logo Python"
+    assert "jpeg-bytes" not in str(events)
+    generate.side_effect = RuntimeError("vision unavailable")
+    monkeypatch.setattr(rag, "has_valid_groq_key", lambda: True)
+    monkeypatch.setattr(rag, "groq_stream", Mock(side_effect=AssertionError("no text fallback")))
+    failure = asyncio.run(collect())
+    assert any(event.get("error") for event in failure)
+    assert not any("token" in event for event in failure)

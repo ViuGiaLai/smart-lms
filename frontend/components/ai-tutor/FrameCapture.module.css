@@ -1,0 +1,11 @@
+.bar {
+  container-type: inline-size;
+}
+
+@container (max-width: 385px) {
+  .label { display: none; }
+}
+
+@container (max-width: 315px) {
+  .retention, .thumb { display: none; }
+}

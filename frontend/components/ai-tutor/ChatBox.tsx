@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { ArrowDown, X, Send, Sparkles, Square, Trash2, Bot, ShieldCheck, Lightbulb, BookOpen, PenTool } from 'lucide-react';
+import {useFrameCapture} from './FrameCapture'
 import ChatMessage from './ChatMessage';
 import { useAIChat } from '@/lib/hooks/useAIChat';
 import { TutorMode } from '@/types';
@@ -13,6 +14,7 @@ interface ChatBoxProps {
   initialPrompt?: string;
   initialMode?: TutorMode;
   video?: {
+    capture?: {id:string;user:string;pinned?:number;whole:boolean}
     second?: number
     label: string
     explain?: string
@@ -42,6 +44,7 @@ export default function ChatBox({
   onClose,
   onSeek,
 }: ChatBoxProps) {
+  const frame = useFrameCapture(video?.capture)
   const [confirmClear, setConfirmClear] = useState(false);
   const [input, setInput] = useState(draftPrompt?.slice(0,4000) ?? '');
   const [queued, setQueued] = useState('')
@@ -60,9 +63,10 @@ export default function ChatBox({
     if (input.trim()) setQueued(selectionPrompt.text)
     else {
       setInput(selectionPrompt.text)
+      frame.startDraft()
       composer.current?.focus()
     }
-  }, [selectionPrompt, input])
+  }, [selectionPrompt, input, frame])
   const [tutorMode, setTutorMode] = useState<TutorMode>(initialMode);
 
   const { messages, isStreaming, isLoading, historyReady, error, sendMessage, clearMessages, stopReply, hasOlder, loadOlder } = useAIChat({
@@ -150,13 +154,15 @@ export default function ChatBox({
     if (list && followReply.current) list.scrollTop = list.scrollHeight;
   }, [messages, isStreaming, last, historyReady, showingPanel]);
 
-  const busy = !historyReady || isLoading || isStreaming;
+  const busy = !historyReady || isLoading || isStreaming || frame.busy;
+  const cannotSend = busy || !!frame.notice || input.trim().length < 2;
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (input.trim().length < 2 || busy) return;
+    if (cannotSend) return;
     video?.openChat();
     followReply.current = true;
-    sendMessage(input.trim());
+    sendMessage(input.trim(), frame.image);
+    frame.clear()
     setInput('');
   };
 
@@ -164,7 +170,17 @@ export default function ChatBox({
     if (busy) return;
     video?.openChat();
     followReply.current = true;
-    sendMessage(prompt);
+    if (frame.auto || frame.image) {
+      if(input.trim()) {
+        setQueued(prompt)
+        return
+      }
+      setInput(prompt)
+      frame.startDraft()
+      composer.current?.focus()
+    } else {
+      sendMessage(prompt)
+    }
   };
 
   return (
@@ -358,11 +374,12 @@ export default function ChatBox({
       {queued && <div className="flex flex-wrap items-center gap-2 border-t p-2 text-xs">
         <span>Giữ câu đang soạn?</span>
         <button className="font-semibold text-primary" onClick={()=>setQueued('')}>Giữ lại</button>
-        <button className="font-semibold text-primary" onClick={()=>{setInput(queued);setQueued('')}}>Dùng câu hỏi về bài</button>
+        <button className="font-semibold text-primary" onClick={()=>{setInput(queued);setQueued('');frame.startDraft()}}>Dùng câu hỏi về bài</button>
       </div>}
       <form onSubmit={handleSubmit} className="p-3 bg-card border-t border-border shrink-0">
+        {frame.controls}
         {video && <div className="mb-2.5 flex flex-wrap gap-1.5 text-xs font-medium">
-          {video.scope}
+          {!frame.image && video.scope}
           <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 hover:bg-muted disabled:opacity-50"
             onClick={() => handleQuickPrompt(video.explain || (video.second !== undefined ? 'Giải thích ý chính của đoạn video này theo từng bước.' : 'Giải thích ý chính của bài học theo từng bước.'))}>
             <Lightbulb size={14} className="text-primary"/>{video.hasMistake?'Phân tích lỗi':'Giải thích'}</button>
@@ -385,7 +402,11 @@ export default function ChatBox({
             }}
             aria-label="Câu hỏi cho Gia sư AI" minLength={2} maxLength={4000}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              if (!input.trim() && e.target.value.trim()) frame.startDraft()
+              if (!e.target.value.trim()) frame.clear()
+              setInput(e.target.value)
+            }}
             placeholder={
               video ? video.label : tutorMode === 'socratic'
                 ? 'Bạn cần gợi ý gì?'
@@ -399,9 +420,9 @@ export default function ChatBox({
             <Square className="h-3.5 w-3.5 fill-current" />
           </button> : <button
             key="send" type="submit"
-            disabled={input.trim().length < 2 || busy}
+            disabled={cannotSend}
             className={`absolute right-2 p-2.5 rounded-full transition ${
-              input.trim() && !isStreaming
+              !cannotSend
                 ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                 : 'text-slate-300 cursor-not-allowed'
             }`}

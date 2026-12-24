@@ -1,6 +1,7 @@
 'use client'
 
-import { studyAction } from '@/lib/study-action'
+import { useActiveVideo } from './StudyPlayer'
+import { studyAction, lastStudy, videoTime } from '@/lib/study-action'
 import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -32,17 +33,21 @@ export function StudyWorkspace({userId, name, enrollments, preferred, deadlines,
   const [lessonId, choose] = useState('')
   const [drafts, saveDrafts] = useState<Record<string,string>>({})
   const [chat, open] = useState<{course:string; lesson:Lesson; prompt:string; mode:TutorMode}>()
-  const current = enrollments.find(e => String(e.courseId) === selected) ?? preferred
+  const video = useActiveVideo()
+  const current = enrollments.find(e => String(e.courseId) === (selected || video?.courseId)) ?? preferred
+  const live = video && video.courseId === current?.courseId ? video : null
   const courseId = String(current?.courseId ?? '')
   const lessons = useQuery({
     queryKey:['lesson-options',userId,courseId], enabled:!!current, retry:1,
     queryFn:async () => (await api.get<Lesson[]>('/api/v1/student/lesson-options/'+courseId)).data,
   })
   const list = lessons.data ?? []
-  const lesson = list.find(l => String(l.id) === lessonId) ?? list.find(l => l.required && !l.completed) ?? list.find(l => !l.completed) ?? list[0]
+  const lesson = list.find(l => String(l.id) === (lessonId || live?.lessonId || current?.resumeLesson?.id)) ?? list.find(l => l.required && !l.completed) ?? list.find(l => !l.completed) ?? list[0]
   const next = current && (lesson && String(lesson.id)===lessonId
     ? {label:lesson.completed?'Xem lại bài':'Học bài đã chọn',href:'/courses/'+courseId+'/learn?lessonId='+lesson.id,hint:lesson.title}
-    : studyAction(current))
+    : live && !lessonId
+      ? {label:'Về bài đang xem',href:'/courses/'+courseId+'/learn?lessonId='+live.lessonId,hint:live.title+' · '+videoTime(live.position)}
+      : studyAction(current))
   const draftId = courseId + '/' + lesson?.id
   const question = drafts[draftId] ?? ''
   const type = (value:string) => saveDrafts(previous=>({...previous,[draftId]:value}))
@@ -78,7 +83,7 @@ export function StudyWorkspace({userId, name, enrollments, preferred, deadlines,
           <span className="text-sm font-bold" title="Tiến độ học các bài bắt buộc">{Math.round(progress)}%</span>
         </div>
         <div className="min-w-0 flex-1 basis-40">
-          <p className="mb-1.5 text-xs font-medium text-emerald-200">Bài học của {name}</p>
+          <p className="mb-1.5 text-xs font-medium text-emerald-200">Bài học của {name}{!live && current.lastAccessedAt && ' · Lần cuối '+lastStudy(current.lastAccessedAt)}</p>
           {enrollments.length>1 ? <div className="relative w-fit max-w-full">
             <select aria-label="Khóa học" value={courseId} onChange={e=>{pick(e.target.value);choose('')}}
               className="block w-full cursor-pointer appearance-none truncate !bg-transparent py-1 pr-7 !text-base font-bold text-white sm:!text-xl">

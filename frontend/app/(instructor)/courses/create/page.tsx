@@ -1,5 +1,7 @@
 'use client';
 
+import { VideoDuration } from '@/components/course/VideoDuration'
+import { getYouTubeVideoId } from '@/lib/youtube-video'
 import { quizSourceText, readQuizPreview, questionIssue } from '@/lib/quiz-preview'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { FilePicker } from '@/components/ui/file-picker'
@@ -327,10 +329,10 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
 
 
   // Hàm trích xuất YouTube Embed URL
+  const draftVideoId = videoSource === 'url' && getYouTubeVideoId(newLessonVideoUrl)
   const getYouTubeEmbedUrl = (url: string) => {
-    if (!url) return '';
-    const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-    return match ? `https://www.youtube-nocookie.com/embed/${match[1]}` : '';
+    const id = getYouTubeVideoId(url)
+    return id ? 'https://www.youtube-nocookie.com/embed/' + id : ''
   };
 
   const handleTitleChange = (val: string) => {
@@ -661,7 +663,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
         newLessonTranscript || newLessonDocumentFiles.length || editingDraftLessonIndex !== null) ||
         invalid('lesson-title','Nhập tên bài đang soạn hoặc hủy bài trước khi tiếp tục.')
     }
-    if (!Number.isSafeInteger(Number(newLessonDuration)) || Number(newLessonDuration)<1)
+    if (!draftVideoId && (!Number.isSafeInteger(Number(newLessonDuration)) || Number(newLessonDuration)<1))
       return invalid('lesson-duration','Nhập thời lượng bài học theo số phút nguyên dương.')
     for (const [field,value] of [['lesson-video',videoSource==='url' ? newLessonVideoUrl : ''],['lesson-resources',newLessonResourcesUrl]]) {
       if (!value.trim()) continue
@@ -825,7 +827,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
           body: JSON.stringify({
             title: les.title,
             order_index: i + 1,
-            duration: les.duration * 60,
+            duration: getYouTubeVideoId(les.videoUrl) ? 0 : les.duration * 60,
             description: les.description,
             video_url: les.videoFile ? undefined : les.videoUrl,
             transcript: les.transcript,
@@ -1476,7 +1478,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
                               className="font-semibold"
                             />
                           </div>
-                          <div className="space-y-1.5">
+                          {draftVideoId ? <VideoDuration id={draftVideoId}/> : <div className="space-y-1.5">
                             <Label htmlFor="lesson-duration">Thời lượng (phút)</Label>
                             <Input
                               id="lesson-duration" required min={1} step={1}
@@ -1485,7 +1487,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
                               onChange={(e) => setNewLessonDuration(e.target.value)}
                               className="font-semibold"
                             />
-                          </div>
+                          </div>}
                         </div>
 
                         <div className="space-y-1.5">
@@ -1518,16 +1520,17 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
                         <div className="space-y-1.5">
                           <Label htmlFor="lesson-resources" className="flex items-center gap-1.5">
                             <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
-                            Học liệu đính kèm
+                            Liên kết tham khảo (tùy chọn)
                           </Label>
                           <Input
                             id="lesson-resources" type="url"
                             value={newLessonResourcesUrl}
                             onChange={(e) => setNewLessonResourcesUrl(e.target.value)}
-                            placeholder="Liên kết học liệu ngoài (tùy chọn)"
+                            placeholder="https://docs.google.com/…"
                             className="text-sm"
                           />
-                          <FilePicker caption="Chọn tài liệu" multiple selectedName={newLessonDocumentFiles.length ? newLessonDocumentFiles.length+' tệp đã chọn' : ''}
+                          <p className="text-xs text-muted-foreground">Học viên mở liên kết ở tab mới. Để AI đọc nội dung, đính kèm tệp bên dưới.</p>
+                          <FilePicker caption="Đính kèm PDF, DOCX hoặc PPTX" multiple selectedName={newLessonDocumentFiles.length ? newLessonDocumentFiles.length+' tệp đã chọn' : ''}
                             accept=".pdf,.docx,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                             onChange={event=>{
                               const added = Array.from(event.currentTarget.files ?? [])
@@ -1608,7 +1611,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
                                 <h4 className="truncate text-xs font-bold text-foreground sm:text-sm">{les.title}</h4>
                                 <div className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
                                   <span className="flex items-center gap-1">
-                                    <Clock className="h-3 w-3" /> {les.duration} phút
+                                    <Clock className="h-3 w-3" /> {getYouTubeVideoId(les.videoUrl) ? <VideoDuration inline id={getYouTubeVideoId(les.videoUrl)!}/> : (les.duration)+' phút'}
                                   </span>
                                   <span>•</span>
                                   <span className="flex items-center gap-1 truncate font-medium text-primary">
@@ -1988,7 +1991,7 @@ function CourseEditor({client,reset}:{client:QueryClient;reset:()=>void}) {
                 {currentLessonPreview && (
                   <div className="space-y-1">
                     <Badge variant="info">
-                      Bài {previewIndex + 1} · {currentLessonPreview.duration || 0} phút
+                      Bài {previewIndex + 1} · {getYouTubeVideoId(currentLessonPreview.videoUrl) ? <VideoDuration inline id={getYouTubeVideoId(currentLessonPreview.videoUrl)!}/> : (currentLessonPreview.duration || 0)+' phút'}
                     </Badge>
                     <p className="line-clamp-1 text-xs font-bold text-foreground">{currentLessonPreview.title || 'Bài học đang soạn'}</p>
                     {currentLessonPreview.resourcesUrl && (
