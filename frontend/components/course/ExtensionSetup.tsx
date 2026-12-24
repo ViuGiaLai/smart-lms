@@ -39,7 +39,7 @@ export default function ExtensionSetup({ tool, update = false }: { tool: 'frame'
     ['Giải nén', 'Tải ZIP, nhấp phải vào tệp và chọn Extract All… (Giải nén tất cả).'],
     ['Mở Chrome', 'Chép địa chỉ bên dưới, dán vào thanh địa chỉ của tab mới rồi nhấn Enter.'],
     ['Bật chế độ', 'Bật Developer mode (Chế độ dành cho nhà phát triển) ở góc trên bên phải.'],
-    ['Chọn thư mục', update ? 'Với bản ZIP, thay nội dung thư mục Dubbing cũ rồi bấm ⟳ trên thẻ tiện ích. Với bản Store, hãy tắt bản cũ trước khi chọn Load unpacked cho thư mục mới.' : 'Bấm Load unpacked (Tải tiện ích đã giải nén), chọn thư mục có manifest.json rồi bấm Select Folder.'],
+    ['Chọn thư mục', update ? 'Với bản ZIP, thay nội dung thư mục Dubbing cũ rồi bấm ⟳ trên thẻ tiện ích. Với bản Store, hãy tắt bản cũ trước khi chọn Load unpacked cho thư mục mới.' : 'Bấm Load unpacked (Tải tiện ích đã giải nén), chọn thư mục đã giải nén rồi bấm Select Folder.'],
   ]
   async function copy() {
     try {
@@ -72,7 +72,7 @@ export default function ExtensionSetup({ tool, update = false }: { tool: 'frame'
           <div className="mx-auto w-full max-w-[490px] rounded-xl bg-white p-3 shadow-md">
             <div className="mb-2 text-xs text-slate-500">Select the extension directory</div>
             <div className="flex items-center gap-2 rounded-lg border border-sky-500 bg-sky-100 p-2 font-medium"><Folder className="fill-amber-300 text-amber-500" size={20}/>{folder}</div>
-            <div className="mt-2 flex items-center justify-between"><span className="pl-3 text-xs text-slate-600">↳ manifest.json</span><span className="rounded-md bg-blue-600 px-4 py-1 text-white">Select Folder</span></div>
+            {/* <div className="mt-2 flex items-center justify-between"><span className="pl-3 text-xs text-slate-600">↳ manifest.json</span><span className="rounded-md bg-blue-600 px-4 py-1 text-white">Select Folder</span></div> */}
           </div>
         ) : (
           <div className="relative overflow-hidden rounded-xl border bg-white shadow-md">
