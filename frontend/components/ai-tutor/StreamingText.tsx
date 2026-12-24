@@ -23,7 +23,9 @@ interface StreamingTextProps {
 
 // Mốc thời gian dạng mm:ss hoặc hh:mm:ss, có thể là một mốc hoặc một khoảng.
 const CLOCK = String.raw`\d{1,3}:\d{2}(?::\d{2})?`;
-const CITATION_RE = new RegExp(String.raw`\[\s*(?:Nguồn\s+(\d+)\s*\|\s*)?(${CLOCK})\s*(?:[–—−-]\s*(${CLOCK}))?\s*\]`, 'gi');
+const CITATION_RE = new RegExp(String.raw`\[\s*(?:Nguồn\s+(\d+)\s*\|[^\]\d]*?)?(${CLOCK})\s*(?:[–—−-]\s*(${CLOCK}))?\s*\]`, 'gi');
+// Loại bỏ trích dẫn nội dung kiểu [Nguồn 1 | Tên bài dài dòng] hoặc [Nguồn 1] vì Nguồn tham khảo đã hiển thị bên dưới.
+const REDUNDANT_SOURCE_RE = /[ \t]*\[\s*Nguồn\s+\d+(?:\s*\|\s*[^\]\n]*?)?\s*\]/gi;
 
 /** Đổi "01:20" / "1:01:20" thành số giây. */
 export function clockToSeconds(value: string): number | null {
@@ -35,16 +37,36 @@ export function clockToSeconds(value: string): number | null {
 }
 
 /**
+ * Rút gọn trích dẫn dài trong văn bản trả lời:
+ * - [Nguồn 1 | ... 01:20–01:42] -> giữ mốc thời gian gọn (và linkify nếu tua được video)
+ * - [Nguồn 1 | slide.pdf, trang 2] -> (trang 2)
+ * - [Nguồn 1 | Tên bài học] hoặc [Nguồn 1] -> ẩn vì mục Nguồn tham khảo đã liệt kê bên dưới.
+ */
+function stripInlineSourceLabels(content: string): string {
+  return content.replace(REDUNDANT_SOURCE_RE, (match) => {
+    const clockMatch = match.match(new RegExp(String.raw`(${CLOCK})(?:\s*[–—−-]\s*(${CLOCK}))?`));
+    if (clockMatch) {
+      const time = clockMatch[2] ? `${clockMatch[1]}–${clockMatch[2]}` : clockMatch[1];
+      return ` [${time}]`;
+    }
+    const pageMatch = match.match(/trang\s+(\d+)/i);
+    if (pageMatch) {
+      return ` (trang ${pageMatch[1]})`;
+    }
+    return '';
+  });
+}
+
+/**
  * Biến trích dẫn [01:20–01:42] thành link markdown nội bộ `#seek=80`.
  * Chỉ thay khi đã đủ cặp ngoặc nên văn bản đang stream dở vẫn hiển thị bình thường.
  */
 function linkifyCitations(content: string): string {
-  return content.replace(CITATION_RE, (match, source: string | undefined, start: string, end?: string) => {
+  return content.replace(CITATION_RE, (match, _source: string | undefined, start: string, end?: string) => {
     const seconds = clockToSeconds(start);
     if (seconds === null) return match;
     const time = end ? `${start}–${end}` : start;
-    const label = source ? `${source} · ${time}` : time;
-    return `[${label}](#seek=${seconds})`;
+    return `[${time}](#seek=${seconds})`;
   });
 }
 
@@ -58,11 +80,13 @@ export default function StreamingText({
 }: StreamingTextProps) {
   // Một số model chèn ngoặc full-width 【】 quanh mốc thời gian; chuẩn hóa để
   // trích dẫn hiển thị nhất quán dạng [00:12–00:38].
-  const normalizedContent = content
-    .replace(/【/g, '[')
-    .replace(/】/g, ']')
-    .replace(/\[\[/g, '[')
-    .replace(/\]\]/g, ']');
+  const normalizedContent = stripInlineSourceLabels(
+    content
+      .replace(/【/g, '[')
+      .replace(/】/g, ']')
+      .replace(/\[\[/g, '[')
+      .replace(/\]\]/g, ']'),
+  ).replace(/ +([.,;:!?])/g, '$1');
 
   const preparedContent = onTimestampSeek
     ? linkifyCitations(normalizedContent)

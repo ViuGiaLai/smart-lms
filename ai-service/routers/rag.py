@@ -40,7 +40,9 @@ class RAGQueryRequest(BaseModel):
     course_id: Optional[int] = Field(default=None, gt=0)
     video_start: Optional[int] = Field(default=None, ge=0)
     video_end: Optional[int] = Field(default=None, ge=0)
-    lesson_excerpt: Optional[str] = Field(default=None, max_length=1400)
+    video_second: Optional[int] = Field(default=None, ge=0, le=86400)
+    has_transcript: Optional[bool] = None
+    lesson_excerpt: Optional[str] = Field(default=None, max_length=3500)
     course_level: Optional[str] = Field(default=None, max_length=32)
     course_category: Optional[str] = Field(default=None, max_length=255)
     grade_label: Optional[str] = Field(default=None, max_length=100)
@@ -119,6 +121,7 @@ async def ask_tutor_stream(req: StreamQuery, request: Request, x_user_id: Option
                 course_id=req.course_id,
                 lesson_excerpt=req.lesson_excerpt,
                 video_start=req.video_start, video_end=req.video_end,
+                video_second=req.video_second, has_transcript=req.has_transcript,
                 use_index=use_index,
                 course_level=req.course_level,
                 course_category=req.course_category,

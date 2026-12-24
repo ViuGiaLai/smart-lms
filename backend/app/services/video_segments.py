@@ -84,7 +84,7 @@ def validate_caption_duration(rows, duration):
         raise SubtitleParseError("Mốc phụ đề vượt thời lượng video. Hãy kiểm tra lại tệp và video đã chọn.")
 
 
-def passage_at(source, position):
+def passage_at(source, position, window_seconds: int = 55, max_chars: int = 1350):
     """Include the current line and a short lead-in. Never substitute a distant cue."""
     if position is None:
         return None
@@ -94,10 +94,10 @@ def passage_at(source, position):
     if current is None:
         return None
     item = rows[current]
-    body = item.text[:1350]
+    body = item.text[:max_chars]
     start = item.start
     for i in range(current-1, -1, -1):
-        if item.start - rows[i].start > 35 or len(body) + len(rows[i].text) >= 1350:
+        if item.start - rows[i].start > window_seconds or len(body) + len(rows[i].text) >= max_chars:
             break
         start = rows[i].start
         body = rows[i].text + " " + body

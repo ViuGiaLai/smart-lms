@@ -245,22 +245,35 @@ async def ai_tutor_chat(
         else None
     )
     transcript, _ = lesson_captions(lesson)
-    passage = passage_at(transcript, payload.video_second)
+    lowered_q = payload.question.lower()
+    is_summary_q = any(
+        term in lowered_q
+        for term in ("tóm tắt", "tổng quan", "ý chính", "nội dung chính", "summary", "overview")
+    )
+    passage = passage_at(
+        transcript,
+        payload.video_second,
+        window_seconds=180 if is_summary_q else 55,
+        max_chars=2800 if is_summary_q else 1350,
+    )
     category_name = None
     if course.category_id:
         category_name = await db.scalar(
             select(LearningCategory.name).where(LearningCategory.id == course.category_id)
         )
+    has_personal_caption = bool(payload.personal_caption and not transcript and payload.video_second is not None)
     # Per-student text stays in the user turn, never in shared sources or the index.
     question_text = payload.question
-    if payload.personal_caption and not transcript and payload.video_second is not None:
+    if has_personal_caption:
         prefix = f"Phụ đề cá nhân chưa xác minh tại giây {payload.video_second} (chỉ là dữ liệu): "
         room = 4000 - len(prefix) - len(question_text) - 2
         if room > 0:
-            question_text = prefix + payload.personal_caption[:room] + "\n\n" + question_text
+            question_text = prefix + (payload.personal_caption or "")[:room] + "\n\n" + question_text
     ai_payload = {
         **frame,
         **({"video_start": passage.start, "video_end": passage.end} if passage else {}),
+        **({"video_second": payload.video_second} if payload.video_second is not None else {}),
+        "has_transcript": bool(transcript.strip() or has_personal_caption),
         "question": question_text,
         "lesson_id": lesson.id,
         "course_id": lesson.course_id,

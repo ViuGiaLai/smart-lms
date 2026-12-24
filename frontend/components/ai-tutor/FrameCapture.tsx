@@ -9,6 +9,15 @@ import ExtensionSetup from '@/components/course/ExtensionSetup'
 import { videoRequest, type VideoFrame } from '@/components/course/video-bridge'
 
 type Source = { id: string; user: string; pinned?: number; whole: boolean }
+
+const VISUAL_FRAME_PATTERN =
+  /(?:^|[^a-z0-9\u00c0-\u1ef9_])(màn hình|khung hình|hình ảnh|trong ảnh|trong hình|slide|trình chiếu|code|mã nguồn|sơ đồ|biểu đồ|đồ thị|bảng|công thức|dòng chữ|chữ trên|chữ gì|nút|icon|biểu tượng|góc trái|góc phải|bên trái|bên phải|phía trên|phía dưới|màu gì|hình vẽ|minh họa|đang chiếu|hiển thị|hiện trên|đang chỉ|đang vẽ|đang viết|đang gõ|nhìn thấy|quan sát|đây là gì|cái này là gì|cái gì đây|screenshot|screen|frame|diagram|chart|graph|table|what is this)(?:$|[^a-z0-9\u00c0-\u1ef9_])/i
+
+/** Chỉ tự động đính kèm khung hình khi câu hỏi thực sự hỏi về nội dung hiển thị trên màn hình. */
+export function needsVisualFrame(question: string): boolean {
+  return VISUAL_FRAME_PATTERN.test((question || '').normalize('NFC').trim())
+}
+
 export function useFrameCapture(source?: Source) {
   const [open, setOpen] = useState(false)
   const [ready, setReady] = useState<boolean>()
@@ -18,6 +27,8 @@ export function useFrameCapture(source?: Source) {
   const [busy, setBusy] = useState(false)
   const seq = useRef(0)
   const pending = useRef<Promise<VideoFrame | undefined>>()
+  const autoCaptured = useRef(false)
+  const skipAutoOnce = useRef(false)
   const key = 'smart-lms:capture:' + source?.user
   const id = source?.id
   useEffect(() => {
@@ -45,9 +56,15 @@ export function useFrameCapture(source?: Source) {
   function clear() {
     seq.current++
     pending.current = undefined
+    autoCaptured.current = false
+    skipAutoOnce.current = false
     setBusy(false)
     setImage(undefined)
     setNotice('')
+  }
+  function skipFrame() {
+    clear()
+    skipAutoOnce.current = true
   }
   useEffect(clear, [id, source?.whole, source?.pinned])
   function toggle(on: boolean) {
@@ -57,9 +74,11 @@ export function useFrameCapture(source?: Source) {
     } catch {}
     if (!on) clear()
   }
-  function capture() {
+  function capture(isAuto = false) {
     if (!source || source.whole) return
     const ticket = ++seq.current
+    autoCaptured.current = isAuto
+    skipAutoOnce.current = false
     setBusy(true)
     setNotice('')
     setImage(undefined)
@@ -68,6 +87,7 @@ export function useFrameCapture(source?: Source) {
       setBusy(false)
       pending.current = undefined
       if (!result.image || result.second === undefined) {
+        autoCaptured.current = false
         setNotice(
           result.error === 'missing'
             ? 'Chưa kết nối tiện ích. Mở cài đặt rồi tải lại trang.'
@@ -76,6 +96,7 @@ export function useFrameCapture(source?: Source) {
         return
       }
       if (source.pinned !== undefined && Math.abs(source.pinned - result.second) > 1) {
+        autoCaptured.current = false
         setNotice('Video đã lệch mốc ghim. Hãy tua về ' + clock(source.pinned) + ' để chụp lại.')
         return
       }
@@ -87,7 +108,48 @@ export function useFrameCapture(source?: Source) {
     return job
   }
   function startDraft() {
-    if (auto && !image && !pending.current && !notice) void capture()
+    if (auto && !skipAutoOnce.current && !image && !pending.current && !notice) void capture(true)
+  }
+  /** Cập nhật khung hình theo đúng mốc đang phát lúc gửi nếu câu hỏi cần xem ảnh hoặc người học chụp thủ công. */
+  async function refreshForSend(
+    currentSecond?: number,
+    questionText = '',
+  ): Promise<{ frame?: VideoFrame; aborted?: boolean }> {
+    const isAutoOnly = autoCaptured.current || (!image && !pending.current)
+    const shouldAttachAuto = needsVisualFrame(questionText)
+    if (isAutoOnly && !shouldAttachAuto) {
+      if (pending.current || image) clear()
+      return {}
+    }
+    if (pending.current) {
+      const awaited = await pending.current
+      if (!awaited) return { aborted: true }
+      if (
+        auto &&
+        autoCaptured.current &&
+        source &&
+        !source.whole &&
+        source.pinned === undefined &&
+        currentSecond !== undefined &&
+        Math.abs(currentSecond - awaited.second) > 2
+      ) {
+        const refreshed = await capture(true)
+        return refreshed ? { frame: refreshed } : { aborted: true }
+      }
+      return { frame: awaited }
+    }
+    if (!source || source.whole) return {}
+    if (skipAutoOnce.current && !image) return {}
+    if (
+      auto &&
+      shouldAttachAuto &&
+      source.pinned === undefined &&
+      (!image || (autoCaptured.current && currentSecond !== undefined && Math.abs(currentSecond - image.second) > 2))
+    ) {
+      const refreshed = await capture(true)
+      return refreshed ? { frame: refreshed } : { aborted: true }
+    }
+    return { frame: image }
   }
   const settings = (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -120,7 +182,7 @@ export function useFrameCapture(source?: Source) {
             )}
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />
-              Tự chụp khi soạn mỗi câu hỏi trong tab này
+              Tự chụp khung hình khi câu hỏi cần xem màn hình (slide, code, sơ đồ…)
             </label>
             {auto && (
               <button className="rounded-xl border p-2 text-sm" onClick={() => setOpen(false)}>
@@ -131,7 +193,7 @@ export function useFrameCapture(source?: Source) {
               className="rounded-xl bg-primary p-3 font-semibold text-primary-foreground"
               onClick={() => {
                 setOpen(false)
-                void capture()
+                void capture(false)
               }}
             >
               Chụp đoạn đang xem
@@ -192,7 +254,7 @@ export function useFrameCapture(source?: Source) {
               type="button"
               title="Chụp lại"
               aria-label="Chụp lại"
-              onClick={capture}
+              onClick={() => void capture(false)}
               className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-primary"
             >
               <RefreshCw size={14} />
@@ -201,7 +263,7 @@ export function useFrameCapture(source?: Source) {
               type="button"
               title="Bỏ ảnh"
               aria-label="Bỏ ảnh"
-              onClick={clear}
+              onClick={skipFrame}
               className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"
             >
               <X size={16} />
@@ -210,15 +272,15 @@ export function useFrameCapture(source?: Source) {
         ) : notice ? (
           <span role="status">
             {notice}{' '}
-            <button type="button" className="font-semibold text-primary" onClick={capture}>
+            <button type="button" className="font-semibold text-primary" onClick={() => void capture(false)}>
               Thử lại
             </button>{' '}
-            <button type="button" onClick={clear}>
+            <button type="button" onClick={skipFrame}>
               Hỏi không kèm ảnh
             </button>
           </span>
         ) : auto ? (
-          <button type="button" className="text-primary" onClick={capture}>
+          <button type="button" className="text-primary" onClick={() => void capture(false)}>
             Chụp ngay
           </button>
         ) : (
@@ -228,5 +290,5 @@ export function useFrameCapture(source?: Source) {
       {settings}
     </>
   )
-  return { controls, image, busy, clear, startDraft, auto: auto && source && !source.whole, notice }
+  return { controls, image, busy, clear, startDraft, refreshForSend, auto: auto && source && !source.whole, notice }
 }

@@ -757,6 +757,7 @@ export default function YouTubeRoom(props: Props) {
             video={{
               capture: {id:props.videoId, user:props.userId, pinned:pin, whole:wholeLesson},
               second: segment ? askedAt : undefined,
+              playheadSecond: !wholeLesson && askedAt <= 86400 ? Math.floor(askedAt) : undefined,
               localCues: !official.length && !wholeLesson && local.rows.length ? local.rows : undefined,
               label: segment ? 'Hỏi về đoạn ' + clock(askedAt) + '…' : 'Hỏi về bài học…',
               explain: !wholeLesson ? promptContext : undefined,

@@ -48,3 +48,12 @@ def test_plain_lesson_still_has_reading_material():
 
     lesson = SimpleNamespace(transcript="My course notes", subtitle_srt=None)
     assert lesson_captions(lesson) == ("My course notes", "text")
+
+
+def test_summary_window_captures_wider_segment():
+    transcript = "[05:00–05:15] Mở đầu về vấn đề.\n[06:30–06:45] Đánh giá tần suất.\n[07:05–07:12] Kết luận ví dụ."
+    narrow = passage_at(transcript, 429)
+    wide = passage_at(transcript, 429, window_seconds=180, max_chars=2800)
+    assert narrow.text == "Đánh giá tần suất. Kết luận ví dụ."
+    assert wide.text == "Mở đầu về vấn đề. Đánh giá tần suất. Kết luận ví dụ."
+    assert wide.start == 300

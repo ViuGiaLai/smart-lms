@@ -430,8 +430,8 @@ export function useAIChat({
 
         const at = attachment?.second ?? videoSecond
         const excerpt = at === undefined ? '' : localCues?.filter(c =>
-          c.start <= at && (c.end ?? c.start) >= at - 30
-        ).slice(-10).map(c => c.text).join(' ').slice(-1200)
+          c.start <= at + 4 && (c.end ?? c.start) >= at - 55
+        ).slice(-16).map(c => c.text).join(' ').slice(-1200)
         const res = await lmsFetch(`${apiUrl}/api/v1/ai-tutor/chat`, {
           method: 'POST',
           headers: {

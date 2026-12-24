@@ -17,6 +17,7 @@ interface ChatBoxProps {
     capture?: {id:string;user:string;pinned?:number;whole:boolean}
     localCues?: import('@/components/course/video-study').Cue[]
     second?: number
+    playheadSecond?: number
     label: string
     explain?: string
     hasMistake?: boolean
@@ -74,7 +75,7 @@ export default function ChatBox({
     courseId,
     lessonId,
     tutorMode,
-    videoSecond: video?.second,
+    videoSecond: video?.second ?? video?.playheadSecond,
     localCues: video?.localCues,
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -183,16 +184,27 @@ export default function ChatBox({
     if (!last?.isStreaming) streamingId.current = undefined
   }, [messages, isStreaming, last, historyReady, showingPanel]);
 
-  const busy = !historyReady || isLoading || isStreaming || frame.busy;
+  const [submitting, setSubmitting] = useState(false);
+  const busy = !historyReady || isLoading || isStreaming || frame.busy || submitting;
   const cannotSend = busy || !!frame.notice || input.trim().length < 2;
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cannotSend) return;
+    const text = input.trim();
     video?.openChat();
     followReply.current = true;
-    sendMessage(input.trim(), frame.image);
-    frame.clear()
-    setInput('');
+    setSubmitting(true);
+    try {
+      const { frame: attachment, aborted } = await frame.refreshForSend(video?.second ?? video?.playheadSecond, text);
+      if (aborted) {
+        return;
+      }
+      void sendMessage(text, attachment);
+      frame.clear();
+      setInput('');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleQuickPrompt = (prompt: string) => {
@@ -413,7 +425,7 @@ export default function ChatBox({
       <form onSubmit={handleSubmit} className="p-3 bg-card border-t border-border shrink-0">
         {frame.controls}
         {video && <div className="mb-2.5 flex flex-wrap gap-1.5 text-xs font-medium">
-          {!frame.image && video.scope}
+          {video.scope}
           <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 hover:bg-muted disabled:opacity-50"
             onClick={() => handleQuickPrompt(video.explain || (video.second !== undefined ? 'Giải thích ý chính của đoạn video này theo từng bước.' : 'Giải thích ý chính của bài học theo từng bước.'))}>
             <Lightbulb size={14} className="text-primary"/>{video.hasMistake?'Phân tích lỗi':'Giải thích'}</button>
