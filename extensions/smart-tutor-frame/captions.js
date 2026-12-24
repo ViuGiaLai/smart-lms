@@ -1,4 +1,4 @@
-// Read only the current cue in this lesson's YouTube iframe. No network or storage.
+// Read cues in this lesson's YouTube iframe. No network or storage.
 (() => {
   if (window === window.top || window.parent !== window.top) return
   const allowed = new Set(['http://localhost:3000', 'http://127.0.0.1:3000'])
@@ -79,16 +79,36 @@
     const visible = element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden'
     const text = selector => Array.from(document.querySelectorAll(selector))
       .filter(visible).map(node => node.innerText).join(' ').replace(/\s+/g,' ').trim().slice(0, 500)
-    // Dubbing 4.8.1 keeps its VTTCues on a hidden HTML track when its
-    // overlay is off. Do not start Dubbing or change its display mode.
+    // Dubbing 4.8.1 keeps all VTTCues on a hidden HTML TextTrack when its overlay is off.
     const tracks = Array.from(video.textTracks).reverse()
+    function cueText(cue) {
+      return (cue.getCueAsHTML?.().textContent || cue.text || '').replace(/\s+/g, ' ').trim().slice(0, 500)
+    }
+    function extractTrackCues(match) {
+      for (const track of tracks) {
+        if (!match(track) || track.mode === 'disabled') continue
+        const list = track.cues
+        if (!list || !list.length) continue
+        const items = []
+        for (let i = 0; i < list.length && items.length < 12000; i++) {
+          const cue = list[i]
+          const start = Math.floor(Number(cue.startTime))
+          const end = Math.ceil(Number(cue.endTime))
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) continue
+          const line = cueText(cue)
+          if (line) items.push({start, end: Math.max(start + 1, end), text: line})
+        }
+        if (items.length) return items
+      }
+      return null
+    }
     function current(match) {
       for (const track of tracks) {
         if (!match(track) || track.mode === 'disabled') continue
         const lines = []
         for (const cue of Array.from(track.activeCues || [])) {
           if (cue.startTime <= video.currentTime && video.currentTime < cue.endTime) {
-            const line = cue.getCueAsHTML?.().textContent || cue.text
+            const line = cueText(cue)
             if (line) lines.push(line)
           }
         }
@@ -97,14 +117,27 @@
       }
       return ''
     }
+    const translatedCues = req.action === 'native-cc' ? null : extractTrackCues(t => t.label === 'youtube-dubbing')
     const translated = req.action === 'native-cc' ? '' : current(t => t.label === 'youtube-dubbing') ||
-      text('[data-yd-subtitle-overlay-wrapper]')
-    const original = translated ? '' : current(t => t.label.startsWith('youtube-dubbing-origin-')) ||
-      current(t => t.label !== 'youtube-dubbing' && (t.kind === 'captions' || t.kind === 'subtitles')) || text('.ytp-caption-segment')
+      text('[data-yd-subtitle-overlay-wrapper]') || (translatedCues?.[0]?.text || '')
+    const hasTranslated = Boolean(translated || translatedCues?.length)
+    const originalCues = hasTranslated ? null :
+      extractTrackCues(t => t.label.startsWith('youtube-dubbing-origin-')) ||
+      extractTrackCues(t => t.label !== 'youtube-dubbing' && (t.kind === 'captions' || t.kind === 'subtitles'))
+    const original = hasTranslated ? '' : current(t => t.label.startsWith('youtube-dubbing-origin-')) ||
+      current(t => t.label !== 'youtube-dubbing' && (t.kind === 'captions' || t.kind === 'subtitles')) ||
+      text('.ytp-caption-segment') || (originalCues?.[0]?.text || '')
+    const fullCues = hasTranslated ? translatedCues : originalCues
     if (req.action === 'lesson-cc' || req.action === 'native-cc') requestNative(video, tracks.filter(t => t.label !== 'youtube-dubbing'), translated || original)
     const state = document.querySelector(selector)?.getAttribute('aria-disabled') === 'true'
       ? 'unavailable' : video.paused ? 'paused' : 'playing'
-    send({state, second: Math.floor(video.currentTime), caption: translated || original,
-      provider: translated ? 'Dubbing' : 'CC', ready: true})
+    send({
+      state,
+      second: Math.floor(video.currentTime),
+      caption: translated || original,
+      ...(fullCues?.length ? {cues: fullCues} : {}),
+      provider: hasTranslated ? 'Dubbing' : 'CC',
+      ready: true,
+    })
   })
 })()

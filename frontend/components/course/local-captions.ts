@@ -9,6 +9,26 @@ export function readCaptionFile(text: string, duration: number) {
   return rows
 }
 
+// Merge a full list of cues read from an active TextTrack (e.g. YouTube Dubbing VTTCues).
+export function mergeTrackCues(incoming: Array<{ start: number; end?: number; text: string }>): Cue[] {
+  const cleaned: Cue[] = []
+  for (const raw of incoming) {
+    if (!raw || typeof raw.text !== 'string') continue
+    const text = raw.text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    const start = Math.floor(Number(raw.start))
+    const rawEnd = raw.end !== undefined ? Math.ceil(Number(raw.end)) : start + 1
+    if (!text || !Number.isFinite(start) || start < 0 || start > 86400) continue
+    const end = Number.isFinite(rawEnd) && rawEnd >= start ? Math.min(86400, Math.max(start + 1, rawEnd)) : start + 1
+    const prev = cleaned[cleaned.length - 1]
+    if (prev && prev.start === start && prev.text === text) {
+      prev.end = Math.max(prev.end ?? start + 1, end)
+      continue
+    }
+    cleaned.push({ start, end, text })
+  }
+  return cleaned.sort((a, b) => a.start - b.start).slice(0, 12000)
+}
+
 // A live sample describes only the observed instant, never an unwatched gap.
 export function mergeSample(rows: Cue[], second: number, text: string): Cue[] {
   if (!Number.isInteger(second) || second < 0 || second > 86400 || !text.trim()) return rows

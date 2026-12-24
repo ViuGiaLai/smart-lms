@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import ExtensionSetup from './ExtensionSetup'
 import { videoRequest } from './video-bridge'
-import { mergeSample, readCaptionFile } from './local-captions'
+import { mergeSample, mergeTrackCues, readCaptionFile } from './local-captions'
 import type { Cue } from './video-study'
 
 export function useLocalCaptions(videoId: string, duration: number, enabled: boolean, openDubbing: (open: boolean) => void) {
@@ -16,9 +16,11 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
   const [missing, setMissing] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const version = useRef(0)
+  const trackDigest = useRef('')
 
   function reset() {
     version.current++
+    trackDigest.current = ''
     setRows([])
     setNotice('')
     setLive(false)
@@ -26,11 +28,27 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
   }
 
   function sample(data: Awaited<ReturnType<typeof videoRequest>>) {
+    const providerLabel = data.provider === 'Dubbing' ? 'Dubbing' : 'CC trực tiếp'
+    if (Array.isArray(data.cues) && data.cues.length > 0) {
+      const last = data.cues[data.cues.length - 1]
+      const digest = `${providerLabel}:${data.cues.length}:${data.cues[0]?.start}:${last?.start}:${last?.text}`
+      if (digest !== trackDigest.current) {
+        const merged = mergeTrackCues(data.cues)
+        if (merged.length) {
+          trackDigest.current = digest
+          setLabel(providerLabel)
+          setRows(merged)
+          return true
+        }
+      }
+      return trackDigest.current.length > 0
+    }
     const second = data.second
     const text = data.caption
-    if (typeof second !== 'number' || typeof text !== 'string' || !text.trim()) return
-    setLabel(data.provider === 'Dubbing' ? 'Dubbing' : 'CC trực tiếp')
+    if (typeof second !== 'number' || typeof text !== 'string' || !text.trim()) return false
+    setLabel(providerLabel)
     setRows(old => mergeSample(old, second, text))
+    return false
   }
 
   const [translated, setTranslated] = useState(false)
@@ -38,6 +56,7 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
 
   function start(dubbing = false) {
     version.current++
+    trackDigest.current = ''
     setRows([])
     setTranslated(dubbing)
     setMissing(false)
@@ -58,6 +77,7 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
     let empty = 0
     async function poll() {
       if (cancelled()) return
+      let hasFullTrack = false
       if (!document.hidden) {
         if (translated && !connected) {
           const result = await videoRequest(videoId, 'subtitle-only')
@@ -104,8 +124,9 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
         }
         if (data.ready) {
           misses = 0
-          if (data.caption && translated === (data.provider === 'Dubbing')) {
-            sample(data)
+          const hasCaptions = (Array.isArray(data.cues) && data.cues.length > 0) || Boolean(data.caption)
+          if (hasCaptions && translated === (data.provider === 'Dubbing')) {
+            hasFullTrack = sample(data)
             empty = 0
           } else if (++empty === 12) {
             if (translated) setNotice('Chưa nhận được bản dịch. Kiểm tra đăng nhập Dubbing hoặc thử CC gốc.')
@@ -118,7 +139,7 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
           }
         } else if (data.error === 'not-ready') setNotice('Đang chờ trình phát sẵn sàng…')
       }
-      if (!cancelled()) timer = setTimeout(poll, 450)
+      if (!cancelled()) timer = setTimeout(poll, hasFullTrack ? 1500 : 450)
     }
     void poll()
     return () => { stopped = true; clearTimeout(timer); void videoRequest(videoId, translated ? 'end-subtitles' : 'release-cc') }

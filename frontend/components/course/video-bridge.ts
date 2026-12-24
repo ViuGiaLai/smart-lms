@@ -1,6 +1,8 @@
 export type VideoFrame = { image: string; second: number; videoId: string }
 
-type Response = { caption?: string; provider?: string; state?: string; ready?: boolean; dubbing?: boolean; clicked?: boolean; error?: string } & Partial<VideoFrame>
+export type BridgeCue = { start: number; end: number; text: string }
+
+type Response = { caption?: string; cues?: BridgeCue[]; provider?: string; state?: string; ready?: boolean; dubbing?: boolean; clicked?: boolean; error?: string } & Partial<VideoFrame>
 
 export function videoRequest(videoId: string, action: 'subtitle-only' | 'end-subtitles' | 'native-cc' | 'lesson-cc' | 'release-cc' | 'read-track' | 'read-captions' | 'ping' | 'capture' | 'toggle-dubbing' | 'status' | 'switch'): Promise<Response> {
   const frame = document.querySelector<HTMLIFrameElement>('.study-player:not(.mini) iframe')
