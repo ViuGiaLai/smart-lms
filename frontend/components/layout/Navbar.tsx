@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Library, LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import { openAuthModal } from '@/components/auth/AuthModal';
 
 /**
  * Header công khai. Sau khi đăng nhập, toàn bộ điều hướng nằm ở sidebar
@@ -72,18 +73,20 @@ export function Navbar() {
             </div>
           ) : (
             <div className="flex items-center gap-1">
-              <Link
-                href="/?auth=login"
+              <button
+                type="button"
+                onClick={() => openAuthModal('login')}
                 className="rounded-md px-2 sm:px-3 py-2 text-sm font-medium text-foreground/80 transition-colors hover:text-foreground"
               >
                 Đăng nhập
-              </Link>
-              <Link
-                href="/?auth=register"
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('register')}
                 className="studio-cta rounded-full bg-primary px-3 sm:px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Đăng ký
-              </Link>
+              </button>
             </div>
           )}
         </nav>
