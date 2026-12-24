@@ -7,11 +7,16 @@
   // Both LMS packages may be installed. One shared DOM marker owns the CC
   // change. Restore only a change we made, never a later learner choice.
   const marker = 'smarttutor-lesson-cc'
-  let lease, expiry
-  const ccButton = () => document.querySelector('.ytp-subtitles-button')
+  let lease, expiry, lastReveal = 0
+  function reveal() {
+    document.querySelector('#movie_player')?.dispatchEvent(new MouseEvent('mousemove', {bubbles:true, clientX:20, clientY:20}))
+  }
+  const selector = '.ytmClosedCaptioningButtonButton, .ytp-subtitles-button, button[class*="ClosedCaptioningButton"][aria-pressed]'
+  const ccButton = () => Array.from(document.querySelectorAll(selector)).find(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
   function release(restore = true) {
     clearTimeout(expiry)
     if (lease?.isConnected) {
+      if (!ccButton()) reveal()
       const button = ccButton()
       if (restore && lease.dataset.mode === 'hidden' && button?.getAttribute('aria-pressed') === 'true') button.click()
       lease.remove()
@@ -24,7 +29,7 @@
   }
   function manual(event) {
     if (!event.isTrusted || !lease?.isConnected) return
-    if (event.type === 'click' ? !event.target.closest?.('.ytp-subtitles-button') :
+    if (event.type === 'click' ? !event.target.closest?.(selector) :
         event.key?.toLowerCase() !== 'c' || event.ctrlKey || event.altKey || event.metaKey) return
     lease.dataset.mode = 'manual'
     lease.textContent = ''
@@ -36,9 +41,13 @@
     if (lease?.isConnected) { heartbeat(); return }
     if (document.getElementById(marker) || hasText ||
         tracks.some(t => t.mode !== 'disabled' && t.cues?.length && ['subtitles','captions'].includes(t.kind))) return
+    if (!ccButton() && Date.now() - lastReveal > 3000) {
+      lastReveal = Date.now()
+      reveal()
+    }
     const button = ccButton()
     if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
-        button.getAttribute('aria-pressed') !== 'false' || !video.readyState) return
+        (button.getAttribute('aria-pressed') ?? (button.matches('.ytmClosedCaptioningButtonButton') ? 'false' : 'unknown')) !== 'false' || !video.readyState) return
     lease = document.createElement('style')
     lease.id = marker
     lease.dataset.mode = 'hidden'
@@ -57,13 +66,14 @@
     const req = event.data
     if (event.source !== window.parent || !allowed.has(event.origin) ||
         req?.type !== 'smarttutor.frame.request' || req.videoId !== id ||
-        !['lesson-cc', 'release-cc', 'read-track', 'start-captions', 'read-captions'].includes(req.action) ||
+        !['native-cc', 'lesson-cc', 'release-cc', 'read-track', 'start-captions', 'read-captions'].includes(req.action) ||
         typeof req.token !== 'string' || req.token.length > 80) return
     const send = fields => window.parent.postMessage({
       type: 'smarttutor.frame.response', token: req.token, videoId: id, ...fields
     }, event.origin)
     if (req.action === 'release-cc') { release(); return send({ready:true}) }
-    const video = document.querySelector('video.html5-main-video')
+    const videos = Array.from(document.querySelectorAll('video.html5-main-video'))
+    const video = videos.find(v => v.readyState && !v.paused) || videos.find(v => v.readyState) || videos[0]
     if (!video || video.seeking || document.querySelector('.ad-showing,.ad-interrupting'))
       return send({error:'not-ready'})
     const visible = element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden'
@@ -87,12 +97,14 @@
       }
       return ''
     }
-    const translated = current(t => t.label === 'youtube-dubbing') ||
+    const translated = req.action === 'native-cc' ? '' : current(t => t.label === 'youtube-dubbing') ||
       text('[data-yd-subtitle-overlay-wrapper]')
     const original = translated ? '' : current(t => t.label.startsWith('youtube-dubbing-origin-')) ||
-      current(t => t.kind === 'captions' || t.kind === 'subtitles') || text('.ytp-caption-segment')
-    if (req.action === 'lesson-cc') requestNative(video, tracks, translated || original)
-    send({second: Math.floor(video.currentTime), caption: translated || original,
+      current(t => t.label !== 'youtube-dubbing' && (t.kind === 'captions' || t.kind === 'subtitles')) || text('.ytp-caption-segment')
+    if (req.action === 'lesson-cc' || req.action === 'native-cc') requestNative(video, tracks.filter(t => t.label !== 'youtube-dubbing'), translated || original)
+    const state = document.querySelector(selector)?.getAttribute('aria-disabled') === 'true'
+      ? 'unavailable' : video.paused ? 'paused' : 'playing'
+    send({state, second: Math.floor(video.currentTime), caption: translated || original,
       provider: translated ? 'Dubbing' : 'CC', ready: true})
   })
 })()

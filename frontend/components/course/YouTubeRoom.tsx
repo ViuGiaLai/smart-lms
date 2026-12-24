@@ -121,7 +121,7 @@ export default function YouTubeRoom(props: Props) {
     if (fetching) return
     setFetching(true)
     setCaptionError('')
-    local.start(true)
+    local.start()
     try { await props.fetchCaptions() }
     catch (err: any) {
       const detail = err?.response?.data?.detail
@@ -146,7 +146,7 @@ export default function YouTubeRoom(props: Props) {
       ? 'Mốc nhập tay vượt thời lượng video. Hãy lấy phụ đề từ YouTube.'
       : lesson.captionSource === 'notes'
         ? 'Bài có dàn ý nhập tay. Lấy phụ đề YouTube để theo dõi lời giảng.'
-        : 'Đọc phụ đề bên dưới video. Bạn tự chọn lồng tiếng và hiển thị chữ trên video.'
+        : 'CC lấy lời gốc. Phụ đề Dubbing lấy bản dịch và giữ tiếng gốc.'
   const questions = useMemo(() => {
     const practice = practiceFor(review, official)
     return practice[0]?.check ? [...practice, ...practiceFor(review, [])] : practice
@@ -671,7 +671,7 @@ export default function YouTubeRoom(props: Props) {
               </div>
               {student && (!fetching || local.live) && local.actions}
               {student && !blockedTrack && !local.live && <button disabled={fetching} className={s.primary} onClick={loadCaptions}>
-                <Sparkles size={15}/>{fetching ? 'Đang lấy…' : captionError ? 'Thử lại' : 'Lấy phụ đề'}
+                <Sparkles size={15}/>{fetching ? 'Đang lấy…' : captionError ? 'Thử lại CC' : 'Lấy phụ đề CC'}
               </button>}
             </div> : null}
             storageKey={key}

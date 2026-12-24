@@ -59,6 +59,10 @@ export default function DubbingSwitch({ videoId, ready, onUnavailable }: Props) 
       }
       const control = await controls(videoId)
       if (!currentTarget.isConnected) return
+      if (control.state === 'subtitle-only') {
+        setNotice('Dubbing đang ở chế độ chỉ phụ đề. Dừng đọc phụ đề Dubbing trước khi bật giọng.')
+        return
+      }
       if (control.state === 'preparing') {
         if (slow) setNotice('Dubbing vẫn đang chuẩn bị. Kiểm tra đăng nhập và ngôn ngữ trong Cài đặt Dubbing.')
         return

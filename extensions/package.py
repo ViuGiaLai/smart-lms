@@ -36,6 +36,15 @@ def package(folder, name, version):
                 raise ValueError('File outside extension folder')
             if dubbing and relative.as_posix() == 'manifest.json':
                 archive.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False).encode('utf-8'))
+            elif dubbing and relative.as_posix() == 'content-scripts/content.js':
+                # Scope the vendor's existing silent translation mode to this
+                # isolated iframe. Do not change the user's saved popup settings.
+                source = file.read_bytes()
+                mode = b'current(){return Bn.resolve(me.playbackMode)}'
+                if source.count(mode) != 1 or b'id:"subtitleOnly",requires:{translation:!0,tts:!1' not in source:
+                    raise ValueError("Unsupported Dubbing playback mode")
+                source = source.replace(mode, b'current(){return Bn.resolve(globalThis.smartTutorSubtitleOnly?"subtitleOnly":me.playbackMode)}')
+                archive.writestr(relative.as_posix(), source + b'\n;globalThis.smartTutorSupportsSubtitles=true;\n')
             else:
                 archive.write(file, relative.as_posix())
         if dubbing:
@@ -67,6 +76,6 @@ if __name__ == '__main__':
             .replace('canvas.width = video.videoWidth;', 'canvas.width = w;')
             .replace('canvas.height = video.videoHeight;', 'canvas.height = h;')
             .replace('"image/jpeg", 1.0', '"image/jpeg", 0.86') + '\n', encoding='utf-8')
-    package(HERE / 'smart-tutor-frame', 'smart-tutor-frame', '1.3.0')
+    package(HERE / 'smart-tutor-frame', 'smart-tutor-frame', '1.3.1')
     if args.dubbing:
         package(args.dubbing, 'youtube-dubbing-4.8.1', '4.8.1')

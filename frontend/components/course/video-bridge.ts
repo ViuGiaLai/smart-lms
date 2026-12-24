@@ -2,7 +2,7 @@ export type VideoFrame = { image: string; second: number; videoId: string }
 
 type Response = { caption?: string; provider?: string; state?: string; ready?: boolean; dubbing?: boolean; clicked?: boolean; error?: string } & Partial<VideoFrame>
 
-export function videoRequest(videoId: string, action: 'lesson-cc' | 'release-cc' | 'read-track' | 'read-captions' | 'ping' | 'capture' | 'toggle-dubbing' | 'status' | 'switch'): Promise<Response> {
+export function videoRequest(videoId: string, action: 'subtitle-only' | 'end-subtitles' | 'native-cc' | 'lesson-cc' | 'release-cc' | 'read-track' | 'read-captions' | 'ping' | 'capture' | 'toggle-dubbing' | 'status' | 'switch'): Promise<Response> {
   const frame = document.querySelector<HTMLIFrameElement>('.study-player:not(.mini) iframe')
   const target = frame?.contentWindow
   if (!frame || !target || !frame.src) return Promise.resolve({ error: 'not-ready' })
@@ -12,7 +12,7 @@ export function videoRequest(videoId: string, action: 'lesson-cc' | 'release-cc'
     url.pathname.split('/')[2] !== videoId
   )
     return Promise.resolve({ error: 'not-ready' })
-  const channel = action === 'status' || action === 'switch' ? 'smarttutor.dubbing' : 'smarttutor.frame'
+  const channel = ['status','switch','subtitle-only','end-subtitles'].includes(action) ? 'smarttutor.dubbing' : 'smarttutor.frame'
   return new Promise((resolve) => {
     const token = crypto.randomUUID()
     function finish(reply: Response) {

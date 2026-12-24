@@ -33,11 +33,13 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
     setRows(old => mergeSample(old, second, text))
   }
 
-  const [connect, setConnect] = useState(false)
+  const [translated, setTranslated] = useState(false)
+  const [update, setUpdate] = useState(false)
 
   function start(dubbing = false) {
     version.current++
-    setConnect(dubbing)
+    setRows([])
+    setTranslated(dubbing)
     setMissing(false)
     setLive(true)
     setNotice(dubbing ? 'Đang tìm phụ đề video…' : 'Đang kết nối CC…')
@@ -49,13 +51,40 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     const cancelled = () => stopped || request !== version.current
-    let action: 'lesson-cc' | 'read-track' | 'read-captions' = 'lesson-cc'
+    let action: 'native-cc' | 'lesson-cc' | 'read-track' | 'read-captions' = translated ? 'read-track' : 'native-cc'
+    let connected = false
+    let attempts = 0
     let misses = 0
     let empty = 0
     async function poll() {
       if (cancelled()) return
       if (!document.hidden) {
+        if (translated && !connected) {
+          const result = await videoRequest(videoId, 'subtitle-only')
+          if (cancelled()) return
+          if (result.error === 'missing') {
+            setLive(false)
+            const status = await videoRequest(videoId, 'status')
+            if (request !== version.current) return
+            if (typeof status.dubbing === 'boolean') setUpdate(true)
+            else openDubbing(true)
+            setNotice('Cần bản YouTube Dubbing của LMS có chế độ chỉ lấy phụ đề.')
+            return
+          }
+          if (!result.ready) {
+            if (++attempts < 10) { timer = setTimeout(poll, 550); return }
+            setLive(false)
+            setNotice('Chưa kết nối được Dubbing. Phát video rồi thử lại.')
+            return
+          }
+          connected = true
+          setNotice('Đang chờ bản dịch từ Dubbing…')
+        }
         let data = await videoRequest(videoId, action)
+        if (action === 'native-cc' && data.error === 'missing' && !cancelled()) {
+          action = 'lesson-cc'
+          data = await videoRequest(videoId, action)
+        }
         if (action === 'lesson-cc' && data.error === 'missing' && !cancelled()) {
           data = await videoRequest(videoId, 'read-track')
           if (!data.error || data.error === 'not-ready') action = 'read-track'
@@ -68,33 +97,43 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
         if (data.error === 'missing' && ++misses >= 2) {
           setLive(false)
           setMissing(true)
-          if (connect) openDubbing(true)
-          setNotice('Chưa kết nối được tiện ích đọc phụ đề. Kiểm tra tiện ích rồi tải lại bài học.')
+          if (translated) openDubbing(true)
+          else setSetup(true)
+          setNotice(translated ? 'Chưa kết nối được Dubbing. Cài hoặc cập nhật tiện ích rồi thử lại.' : 'Cần SmartTutor Khung hình để đọc CC trực tiếp. Cài hoặc cập nhật tiện ích rồi thử lại.')
           return
         }
         if (data.ready) {
           misses = 0
-          sample(data)
-          if (data.caption) empty = 0
-          else if (++empty === 12) {
-            if (action !== 'lesson-cc') setMissing(true)
-            setNotice(action !== 'lesson-cc'
-              ? 'Bản cũ chỉ đọc chữ có sẵn. Cập nhật SmartTutor Khung hình 1.3.0 để tự lấy CC YouTube.'
-              : 'Chưa nhận được CC YouTube. Hãy phát video hoặc mở SRT/VTT nếu video không có phụ đề.')
-          } else if (empty === 1) setNotice('Đang chờ phụ đề từ video. Âm thanh và hiển thị trên video giữ nguyên.')
+          if (data.caption && translated === (data.provider === 'Dubbing')) {
+            sample(data)
+            empty = 0
+          } else if (++empty === 12) {
+            if (translated) setNotice('Chưa nhận được bản dịch. Kiểm tra đăng nhập Dubbing hoặc thử CC gốc.')
+            else if (action !== 'native-cc') {
+              setMissing(true)
+              setNotice('Cập nhật tiện ích để đọc CC trên trình phát YouTube mới.')
+            } else if (data.state === 'unavailable') setNotice('YouTube báo CC chưa khả dụng. Thử Phụ đề Dubbing hoặc mở SRT/VTT.')
+            else if (data.state === 'paused') setNotice('Phát video để đọc CC theo thời gian.')
+            else setNotice('Chưa nhận được CC. Bạn có thể thử Phụ đề Dubbing hoặc mở SRT/VTT.')
+          }
         } else if (data.error === 'not-ready') setNotice('Đang chờ trình phát sẵn sàng…')
       }
       if (!cancelled()) timer = setTimeout(poll, 450)
     }
     void poll()
-    return () => { stopped = true; clearTimeout(timer); void videoRequest(videoId, 'release-cc') }
-  }, [enabled, live, videoId, connect, openDubbing])
+    return () => { stopped = true; clearTimeout(timer); void videoRequest(videoId, translated ? 'end-subtitles' : 'release-cc') }
+  }, [enabled, live, videoId, translated, openDubbing])
 
   const actions = <>
     <button type="button" className="rounded-lg border px-2 py-1.5 font-medium text-primary"
-      onClick={live ? reset : missing ? () => connect ? openDubbing(true) : setSetup(true) : () => start()}
-      title="Đọc phụ đề có sẵn, kể cả khi ẩn trên video. Chỉ dùng trong lần mở bài này.">
-      {live ? 'Dừng đọc' : missing ? (connect ? 'Kết nối Dubbing' : 'Kết nối CC') : 'Đọc CC'}
+      onClick={() => live && !translated ? reset() : start(false)}
+      title="Lấy CC gốc của YouTube và hiện bên dưới video.">
+      {live && !translated ? 'Dừng CC' : 'CC trực tiếp'}
+    </button>
+    <button type="button" className="rounded-lg border px-2 py-1.5 font-medium text-primary"
+      onClick={() => live && translated ? reset() : start(true)}
+      title="Lấy phụ đề dịch từ Dubbing. Giữ tiếng gốc, không bật lồng tiếng.">
+      {live && translated ? 'Dừng Dubbing' : 'Phụ đề Dubbing'}
     </button>
     <button type="button" className="rounded-lg border px-2 py-1.5 font-medium text-primary"
       title="Chọn tệp xuất từ Dubbing hoặc phụ đề của giảng viên. Chỉ dùng trong phiên học."
@@ -117,11 +156,18 @@ export function useLocalCaptions(videoId: string, duration: number, enabled: boo
         if (request === version.current) setNotice(e instanceof Error ? e.message : 'Không đọc được tệp.')
       }
     }}/>
+    <Dialog open={update} onOpenChange={setUpdate}>
+      <DialogContent className="max-h-[85dvh] max-w-xl overflow-y-auto">
+        <DialogTitle>Cập nhật YouTube Dubbing</DialogTitle>
+        <DialogDescription>Bản này hỗ trợ lấy phụ đề riêng, không bật giọng đọc.</DialogDescription>
+        <ExtensionSetup tool="dubbing" update />
+      </DialogContent>
+    </Dialog>
     <Dialog open={setup} onOpenChange={setSetup}>
       <DialogContent className="max-h-[85dvh] max-w-xl overflow-y-auto">
         <DialogTitle>Đọc phụ đề trong video</DialogTitle>
         <DialogDescription>
-          Dùng tiện ích SmartTutor 1.3.0 hoặc bản Dubbing tích hợp mới. Nếu đã cài SmartTutor,
+          Dùng SmartTutor Khung hình 1.3.1 cho CC gốc hoặc bản Dubbing tích hợp mới cho phụ đề dịch. Nếu đã cài SmartTutor,
           thay tệp trong thư mục cũ, bấm tải lại tiện ích rồi tải lại bài học.
           Bạn cũng có thể xuất SRT từ trình sửa phụ đề Dubbing và chọn Mở SRT/VTT.
         </DialogDescription>
