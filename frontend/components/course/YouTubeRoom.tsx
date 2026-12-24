@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocalCaptions } from './useLocalCaptions'
 import { StudyPlayerSlot } from './StudyPlayer'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
@@ -46,6 +47,7 @@ type Tool = keyof typeof toolNames
 type Lesson = {
   id: string | number
   title: string
+  duration?: number | string
   transcript?: string
   subtitleLanguage?: string | null
   captionSource?: string
@@ -119,6 +121,7 @@ export default function YouTubeRoom(props: Props) {
     if (fetching) return
     setFetching(true)
     setCaptionError('')
+    local.start(true)
     try { await props.fetchCaptions() }
     catch (err: any) {
       const detail = err?.response?.data?.detail
@@ -132,7 +135,10 @@ export default function YouTubeRoom(props: Props) {
   const [duration, setDuration] = useState(0)
   const [playing, setPlaying] = useState(false)
   const last = useRef(time)
-  const rows = useMemo(() => captions(lesson.transcript), [lesson.transcript])
+  const official = useMemo(() => captions(lesson.transcript), [lesson.transcript])
+  const [dubbingOpen, setDubbingOpen] = useState(false)
+  const local = useLocalCaptions(props.videoId, duration || Number(lesson.duration) || 0, student && !official.length, setDubbingOpen)
+  const rows = official.length ? official : local.rows
   const blockedTrack = lesson.captionSource === 'invalid'
   const captionMessage = blockedTrack
     ? 'Tệp phụ đề không khớp video. Hãy báo giảng viên kiểm tra lại.'
@@ -140,11 +146,11 @@ export default function YouTubeRoom(props: Props) {
       ? 'Mốc nhập tay vượt thời lượng video. Hãy lấy phụ đề từ YouTube.'
       : lesson.captionSource === 'notes'
         ? 'Bài có dàn ý nhập tay. Lấy phụ đề YouTube để theo dõi lời giảng.'
-        : 'Đồng bộ để hỏi AI theo từng đoạn và tua theo lời giảng.'
+        : 'Đọc phụ đề bên dưới video. Bạn tự chọn lồng tiếng và hiển thị chữ trên video.'
   const questions = useMemo(() => {
-    const practice = practiceFor(review, rows)
+    const practice = practiceFor(review, official)
     return practice[0]?.check ? [...practice, ...practiceFor(review, [])] : practice
-  }, [review, rows])
+  }, [review, official])
   const revision = useMemo(() => JSON.stringify(questions), [questions])
   const [application, setApplication] = useState<{ text: string; token: number }>()
   const points = useMemo(
@@ -222,7 +228,6 @@ export default function YouTubeRoom(props: Props) {
     setPause((n) => n + 1)
     setPlaying(false)
   }
-  const [dubbingOpen, setDubbingOpen] = useState(false)
   useEffect(() => {
     const failed = () => setDubbingOpen(true)
     document.addEventListener('smarttutor-open-failed', failed)
@@ -662,9 +667,10 @@ export default function YouTubeRoom(props: Props) {
             captionAction={!rows.length ? <div className={s.captionAction}>
               <div>
                 <strong>{fetching ? 'Đang tìm phụ đề công khai…' : 'Phụ đề YouTube'}</strong>
-                <p role="status">{captionError || (fetching ? 'Bạn vẫn có thể xem video.' : captionMessage)}</p>
+                <p role="status">{local.notice || captionError || (fetching ? 'Bạn vẫn có thể xem video.' : captionMessage)}</p>
               </div>
-              {student && !blockedTrack && <button disabled={fetching} className={s.primary} onClick={loadCaptions}>
+              {student && (!fetching || local.live) && local.actions}
+              {student && !blockedTrack && !local.live && <button disabled={fetching} className={s.primary} onClick={loadCaptions}>
                 <Sparkles size={15}/>{fetching ? 'Đang lấy…' : captionError ? 'Thử lại' : 'Lấy phụ đề'}
               </button>}
             </div> : null}
@@ -672,7 +678,8 @@ export default function YouTubeRoom(props: Props) {
             rows={rows}
             current={current}
             seek={seek}
-            captionLabel={lesson.captionSource === 'manual' ? 'Nhập tay' : lesson.subtitleLanguage?.toUpperCase()}
+            captionLabel={!official.length && local.rows.length ? <button type="button" onClick={local.reset}
+              title={local.live ? 'Dừng đọc và bỏ phụ đề trực tiếp' : 'Bỏ tệp phụ đề trong phiên học'}>{local.label} ×</button> : lesson.captionSource === 'manual' ? 'Nhập tay' : lesson.subtitleLanguage?.toUpperCase()}
             time={time}
             questions={questions}
             points={points}
@@ -750,6 +757,7 @@ export default function YouTubeRoom(props: Props) {
             video={{
               capture: {id:props.videoId, user:props.userId, pinned:pin, whole:wholeLesson},
               second: segment ? askedAt : undefined,
+              localCues: !official.length && !wholeLesson && local.rows.length ? local.rows : undefined,
               label: segment ? 'Hỏi về đoạn ' + clock(askedAt) + '…' : 'Hỏi về bài học…',
               explain: !wholeLesson ? promptContext : undefined,
               hasMistake: !wholeLesson && !!promptContext && answer !== undefined && !correct,

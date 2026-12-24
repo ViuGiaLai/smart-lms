@@ -164,7 +164,8 @@ async def request_captions(
         lesson.subtitle_status = "missing" if failure == "no_subtitles" else "failed"
         message = {
             "no_subtitles": "Chưa có phụ đề công khai phù hợp. Giảng viên có thể tải tệp SRT hoặc VTT lên.",
-            "rate_limited": "YouTube đang giới hạn tải phụ đề. Hãy thử lại sau ít phút.",
+            "rate_limited": "YouTube đang giới hạn tải phụ đề.",
+            "bot_check": "YouTube yêu cầu xác minh trên máy chủ.",
         }.get(failure, "Chưa lấy được phụ đề. Bạn vẫn có thể ghi chú và hỏi theo nội dung bài.")
         lesson.subtitle_error = message
         await db.commit()

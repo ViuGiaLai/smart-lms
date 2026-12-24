@@ -23,7 +23,7 @@ export default function DubbingDialog({ videoId, open, onOpenChange }: Props) {
     async function detect(attempt = 0) {
       const [found, bridge, direct] = await Promise.all([installed, videoRequest(videoId, 'ping'), videoRequest(videoId, 'status')])
       if (!live) return
-      const next = dubbingState(found || !!dubbingButton('open-settings'), !!bridge.dubbing || !!direct.dubbing)
+      const next = dubbingState(found || typeof direct.dubbing === 'boolean' || !!dubbingButton('open-settings'), !!bridge.dubbing || !!direct.dubbing)
       if (next !== 'unknown' || attempt > 0) setState(next)
       if (next !== 'connected' && attempt < 4) timer = setTimeout(() => detect(attempt + 1), 900)
     }

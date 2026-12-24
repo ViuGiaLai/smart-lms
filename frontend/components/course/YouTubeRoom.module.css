@@ -114,7 +114,7 @@
 .done,
 .textButton,
 .tools button,
-.tabs button,
+.tabs > button,
 .mark > button:not(.line),
 .pill,
 .quote button,
@@ -146,14 +146,14 @@
 }
 .textButton,
 .tools button,
-.tabs button,
+.tabs > button,
 .mark > button:not(.line) {
   color: var(--soft);
   padding: 6px 9px;
 }
 .textButton:hover,
 .tools button:hover,
-.tabs button:hover,
+.tabs > button:hover,
 .mark > button:not(.line):hover,
 .secondary:hover:not(:disabled),
 .inline button:not(.primary):hover {
@@ -253,18 +253,18 @@
   overflow-x: auto;
   scrollbar-width: thin;
 }
-.tabs button {
+.tabs > button {
   height: 46px;
   border-radius: 0;
   font-size: 13px;
   position: relative;
   font-weight: 500;
 }
-.tabs button[aria-pressed='true'] {
+.tabs > button[aria-pressed='true'] {
   color: var(--green);
   font-weight: 650;
 }
-.tabs button[aria-pressed='true']::after {
+.tabs > button[aria-pressed='true']::after {
   content: '';
   position: absolute;
   left: 8px;
@@ -273,6 +273,33 @@
   height: 2px;
   border-radius: 3px;
   background: currentColor;
+}
+.captionBadge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 26px;
+  padding-inline: 8px;
+  border-radius: 8px;
+  background: hsl(var(--primary) / .1);
+  color: hsl(var(--primary));
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.captionBadge:has(> button) {
+  padding: 0;
+}
+.captionBadge > button {
+  height: 100%;
+  padding: 0 8px;
+  border-radius: inherit;
+  font: inherit;
+  color: inherit;
+}
+.captionBadge > button:hover {
+  background: hsl(var(--primary) / .1);
 }
 .tabs .icon {
   font-variant-numeric: tabular-nums;
@@ -748,7 +775,7 @@
   .main {
     padding-block: 12px;
   }
-  .tabs button {
+  .tabs > button {
     height: 40px;
   }
   .title {
@@ -789,7 +816,7 @@
     padding: 0 5px;
     gap: 0;
   }
-  .tabs button {
+  .tabs > button {
     font-size: 12px;
     gap: 4px;
     padding-inline: 7px;
@@ -921,7 +948,8 @@
   gap:10px;
   font-size:13px;
 }
-.captionAction div { flex:1 1 240px; }
+.captionAction > div { flex:1 1 210px; }
+.captionAction button { white-space: nowrap; }
 .captionAction p { color:var(--soft); margin-top:2px; }
 .captionAction button { font-size:13px; }
 .cueRow { display:flex; align-items:center; gap:4px; }
@@ -970,7 +998,7 @@
   .room[data-layout=notes] .notebook { flex: 1 0 410px; }
   .room[data-layout=notes] .line { font-size:15px; padding:12px 10px; }
   .room[data-layout=notes] .tabs { flex-wrap:wrap; }
-  .room[data-layout=notes] .tabs button { font-size:12px; padding-inline:6px; height:39px; }
+  .room[data-layout=notes] .tabs > button { font-size:12px; padding-inline:6px; height:39px; }
   .room:is([data-layout=cinema],[data-layout=notes]) .tutor { display:none; }
   .room[data-layout=cinema] .main { padding: 12px 2vw; }
   .room[data-layout=cinema] .left { flex: 1; }

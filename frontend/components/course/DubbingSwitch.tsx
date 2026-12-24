@@ -3,16 +3,9 @@
 import { useEffect, useState } from 'react'
 import { AudioLines, LoaderCircle } from 'lucide-react'
 import { invokeDubbing } from './lesson-language'
-import { videoRequest } from './video-bridge'
+import { controls, videoRequest } from './video-bridge'
 
 type Props = { videoId: string; ready: boolean; onUnavailable: () => void }
-
-async function controls(videoId: string) {
-  const [direct, frame] = await Promise.all([videoRequest(videoId, 'status'), videoRequest(videoId, 'ping')])
-  if (direct.dubbing) return { action: 'switch' as const, state: direct.state || 'idle' }
-  if (frame.dubbing) return { action: 'toggle-dubbing' as const, state: frame.state || 'legacy' }
-  return { action: null, state: direct.state || frame.state || (direct.error ? 'missing' : 'waiting') }
-}
 
 export default function DubbingSwitch({ videoId, ready, onUnavailable }: Props) {
   const [state, setState] = useState('waiting')

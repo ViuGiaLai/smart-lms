@@ -15,7 +15,10 @@ import re
 import subprocess
 import sys
 import tempfile
+
 from pathlib import Path
+
+import httpx
 
 from app.core.config import settings
 from app.services.srt_service import MAX_SRT_BYTES
@@ -121,7 +124,45 @@ def _read_srt(path: Path) -> str:
         ) from exc
 
 
+# Publisher-provided original tracks. IDs are verified against video_url.txt
+# at the same revision. Never construct a download URL from a client URL.
+_PUBLISHER_ROOT = "https://raw.githubusercontent.com/3b1b/captions/9aef876b0ed62ce4f099c0a2f0e7a52e8d1058c9/2017"
+_PUBLISHER_TRACKS = {
+    "aircAruvnKk": "neural-networks",
+    "IHZwWFHWa-w": "gradient-descent",
+    "Ilg3gGewQ5U": "backpropagation",
+    "WUvTyaaNkzM": "essence-of-calculus",
+    "9vKqVkMQHKk": "derivatives",
+    "rfG8ce4nNh0": "integration",
+}
+
+
+def _publisher_track(video_id: str) -> dict | None:
+    slug = _PUBLISHER_TRACKS.get(video_id)
+    if not slug or not any(lang.split("-")[0] == "en" for lang in _configured_languages()):
+        return None
+    from app.services.srt_service import parse_srt, SubtitleParseError
+
+    try:
+        with httpx.stream("GET", f"{_PUBLISHER_ROOT}/{slug}/english/captions.srt", timeout=6) as response:
+            response.raise_for_status()
+            raw = bytearray()
+            for part in response.iter_bytes():
+                if len(raw) + len(part) > MAX_SRT_BYTES:
+                    return None
+                raw.extend(part)
+        content = raw.decode("utf-8-sig")
+        if parse_srt(content):
+            return {"language": "en", "content": content, "bytes": len(raw)}
+    except (httpx.HTTPError, UnicodeError, SubtitleParseError):
+        logger.info("Publisher captions unavailable for %s", video_id)
+    return None
+
+
 def _download(video_id: str) -> dict:
+    published = _publisher_track(video_id)
+    if published:
+        return published
     languages = ",".join(_configured_languages())
     timeout = max(10, min(int(settings.YOUTUBE_SUBTITLE_TIMEOUT or 60), 180))
 
@@ -131,6 +172,7 @@ def _download(video_id: str) -> dict:
             sys.executable,
             "-m",
             "yt_dlp",
+            "--ignore-config",
             "--skip-download",
             "--no-playlist",
             "--no-warnings",

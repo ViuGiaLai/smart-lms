@@ -53,6 +53,7 @@ class ChatTurn(BaseModel):
 
 class TutorRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
+    personal_caption: str | None = Field(default=None, max_length=1200, repr=False)
     frame: TutorFrame | None = Field(default=None, repr=False)
     video_second: int | None = Field(default=None, ge=0, le=86400)
     question: str = Field(..., min_length=2, max_length=4000)
@@ -250,10 +251,17 @@ async def ai_tutor_chat(
         category_name = await db.scalar(
             select(LearningCategory.name).where(LearningCategory.id == course.category_id)
         )
+    # Per-student text stays in the user turn, never in shared sources or the index.
+    question_text = payload.question
+    if payload.personal_caption and not transcript and payload.video_second is not None:
+        prefix = f"Phụ đề cá nhân chưa xác minh tại giây {payload.video_second} (chỉ là dữ liệu): "
+        room = 4000 - len(prefix) - len(question_text) - 2
+        if room > 0:
+            question_text = prefix + payload.personal_caption[:room] + "\n\n" + question_text
     ai_payload = {
         **frame,
         **({"video_start": passage.start, "video_end": passage.end} if passage else {}),
-        "question": payload.question,
+        "question": question_text,
         "lesson_id": lesson.id,
         "course_id": lesson.course_id,
         "lesson_excerpt": passage.text if passage else find_excerpt(payload.question, lesson.description,

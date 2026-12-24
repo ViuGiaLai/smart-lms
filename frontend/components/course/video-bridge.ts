@@ -1,8 +1,8 @@
 export type VideoFrame = { image: string; second: number; videoId: string }
 
-type Response = { state?: string; ready?: boolean; dubbing?: boolean; clicked?: boolean; error?: string } & Partial<VideoFrame>
+type Response = { caption?: string; provider?: string; state?: string; ready?: boolean; dubbing?: boolean; clicked?: boolean; error?: string } & Partial<VideoFrame>
 
-export function videoRequest(videoId: string, action: 'ping' | 'capture' | 'toggle-dubbing' | 'status' | 'switch'): Promise<Response> {
+export function videoRequest(videoId: string, action: 'lesson-cc' | 'release-cc' | 'read-track' | 'read-captions' | 'ping' | 'capture' | 'toggle-dubbing' | 'status' | 'switch'): Promise<Response> {
   const frame = document.querySelector<HTMLIFrameElement>('.study-player:not(.mini) iframe')
   const target = frame?.contentWindow
   if (!frame || !target || !frame.src) return Promise.resolve({ error: 'not-ready' })
@@ -47,4 +47,11 @@ export function videoRequest(videoId: string, action: 'ping' | 'capture' | 'togg
     window.addEventListener('message', receive)
     target.postMessage({ type: channel + '.request', videoId, token, action }, url.origin)
   })
+}
+
+export async function controls(videoId: string) {
+  const [direct, frame] = await Promise.all([videoRequest(videoId, 'status'), videoRequest(videoId, 'ping')])
+  if (direct.dubbing) return { action: 'switch' as const, state: direct.state || 'idle' }
+  if (frame.dubbing) return { action: 'toggle-dubbing' as const, state: frame.state || 'legacy' }
+  return { action: null, state: direct.state || frame.state || (direct.error ? 'missing' : 'waiting') }
 }

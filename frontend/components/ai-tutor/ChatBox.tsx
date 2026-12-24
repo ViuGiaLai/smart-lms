@@ -15,6 +15,7 @@ interface ChatBoxProps {
   initialMode?: TutorMode;
   video?: {
     capture?: {id:string;user:string;pinned?:number;whole:boolean}
+    localCues?: import('@/components/course/video-study').Cue[]
     second?: number
     label: string
     explain?: string
@@ -74,6 +75,7 @@ export default function ChatBox({
     lessonId,
     tutorMode,
     videoSecond: video?.second,
+    localCues: video?.localCues,
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const autoPromptSentRef = useRef(false);

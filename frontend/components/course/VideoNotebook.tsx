@@ -43,7 +43,7 @@ export default function VideoNotebook({
   captionAction: React.ReactNode
   rows: Cue[]
   current: number
-  captionLabel?: string
+  captionLabel?: React.ReactNode
   storageKey: string
   time: number
   seek: (seconds: number) => void
@@ -144,7 +144,7 @@ export default function VideoNotebook({
         ))}
         <div className={s.spacer} />
         {tab === 'captions' && !!rows.length && captionLabel && (
-          <span className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary" title="Nguồn hoặc ngôn ngữ phụ đề">{captionLabel}</span>
+          <span className={s.captionBadge} title="Nguồn hoặc ngôn ngữ phụ đề">{captionLabel}</span>
         )}
         {tab === 'captions' && !!rows.length && (
           <button

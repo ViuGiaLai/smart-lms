@@ -22,7 +22,7 @@ def package(folder, name, version):
         })
         manifest['content_scripts'].append({
             'matches': ['https://www.youtube.com/embed/*','https://www.youtube-nocookie.com/embed/*'],
-            'js': ['dubbing-embed.js'], 'all_frames': True,
+            'js': ['dubbing-embed.js', 'smarttutor-captions.js'], 'all_frames': True,
         })
     DEST.mkdir(exist_ok=True)
     target = DEST / (name + '.zip')
@@ -41,6 +41,7 @@ def package(folder, name, version):
         if dubbing:
             archive.write(HERE / 'dubbing-lms.js', 'dubbing-lms.js')
             archive.write(HERE / 'dubbing-embed.js', 'dubbing-embed.js')
+            archive.write(HERE / 'smart-tutor-frame' / 'captions.js', 'smarttutor-captions.js')
     with ZipFile(pending) as check:
         if 'manifest.json' not in check.namelist() or check.testzip():
             raise ValueError('Invalid archive')
@@ -66,6 +67,6 @@ if __name__ == '__main__':
             .replace('canvas.width = video.videoWidth;', 'canvas.width = w;')
             .replace('canvas.height = video.videoHeight;', 'canvas.height = h;')
             .replace('"image/jpeg", 1.0', '"image/jpeg", 0.86') + '\n', encoding='utf-8')
-    package(HERE / 'smart-tutor-frame', 'smart-tutor-frame', '1.0.0')
+    package(HERE / 'smart-tutor-frame', 'smart-tutor-frame', '1.3.0')
     if args.dubbing:
         package(args.dubbing, 'youtube-dubbing-4.8.1', '4.8.1')

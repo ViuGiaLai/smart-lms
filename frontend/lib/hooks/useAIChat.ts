@@ -10,6 +10,7 @@ interface UseAIChatOptions {
   lessonId?: string;
   sessionId?: string;
   videoSecond?: number;
+  localCues?: import('@/components/course/video-study').Cue[];
   tutorMode?: 'socratic' | 'direct' | 'practice';
 }
 
@@ -158,6 +159,7 @@ export function useAIChat({
   courseId,
   lessonId,
   videoSecond,
+  localCues,
   tutorMode = 'socratic',
 }: UseAIChatOptions): UseAIChatReturn {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -426,6 +428,10 @@ export function useAIChat({
           }
         };
 
+        const at = attachment?.second ?? videoSecond
+        const excerpt = at === undefined ? '' : localCues?.filter(c =>
+          c.start <= at && (c.end ?? c.start) >= at - 30
+        ).slice(-10).map(c => c.text).join(' ').slice(-1200)
         const res = await lmsFetch(`${apiUrl}/api/v1/ai-tutor/chat`, {
           method: 'POST',
           headers: {
@@ -434,6 +440,7 @@ export function useAIChat({
           },
           body: JSON.stringify({
             question: content.trim(),
+            ...(excerpt ? { personal_caption: excerpt } : {}),
             ...(attachment ? { video_second:attachment.second, frame:{video_id:attachment.videoId, jpeg:attachment.image.split(',')[1]} }
               : videoSecond === undefined ? {} : {video_second: Math.floor(videoSecond)}),
             // Không gửi course_id nếu client không có mã khóa hợp lệ: backend sẽ
@@ -526,7 +533,7 @@ export function useAIChat({
         setIsLoading(false);
       }
     },
-    [courseId, lessonId, videoSecond, tutorMode, isStreaming, isLoading, historyReady, messages],
+    [courseId, lessonId, videoSecond, localCues, tutorMode, isStreaming, isLoading, historyReady, messages],
   );
 
   return {
