@@ -237,8 +237,8 @@ cd D:\all_my_project\smart-lms\backend
 # Database trống: tạo toàn bộ schema
 .\venv\Scripts\python.exe -m alembic upgrade head
 
-# Database đã có bảng từ trước: đánh dấu baseline
-.\venv\Scripts\python.exe -m alembic stamp head
+# Kiểm tra phiên bản đã áp dụng trước khi nâng cấp
+.\venv\Scripts\python.exe -m alembic current
 
 # Sinh migration mới
 .\venv\Scripts\python.exe -m alembic revision --autogenerate -m "mô tả thay đổi"
@@ -363,22 +363,14 @@ Khi chạy ứng dụng thường ngày, dùng DATABASE_URL trong từng tệp .
 
 Kiểm thử tích hợp có ghi dữ liệu yêu cầu LMS_QA_DATABASE=1 và DATABASE_URL được đặt rõ ràng trên tiến trình pytest, trỏ tới PostgreSQL cục bộ với tên database kết thúc bằng _qa hoặc _test. Tạo database riêng và chạy migration trước khi kiểm thử. Kiểm thử tổ chức trên trình duyệt yêu cầu LMS_QA_UI_PORT và LMS_QA_PORT riêng, tránh các cổng 3000, 8000 và 8001. Cấu hình frontend kiểm thử trỏ đến backend kiểm thử trên 127.0.0.1 và chỉ dùng tài khoản @example.org từ tệp LMS_QA_ACCOUNTS.
 
-## Tổ chức và tài khoản cá nhân
+## Cập nhật cấu trúc và lưu trữ
 
-Bản này cần migration `0046_card_library`. Sao lưu trước khi chạy `alembic upgrade head` trong thư mục backend với đúng DATABASE_URL. Kiểm tra bằng `alembic current`. Nếu phải quay lại bản ứng dụng cũ, giữ các bảng mới và bản sao lưu. Downgrade 0042 sẽ xóa dữ liệu tổ chức.
-
-1. Đăng ký tài khoản công khai luôn tạo học viên. Học viên chỉ nhập mã mời và chờ duyệt để tham gia tổ chức. Khi người đại diện được xác minh là giảng viên, quản trị viên nền tảng có thể cấp vai trò giảng viên ở **Người dùng và phân quyền**. Giảng viên được ủy quyền vào **Tổ chức của tôi → Đăng ký tổ chức** và cung cấp thông tin xác minh công khai.
-2. Quản trị viên nền tảng mở **Quản lý tổ chức → Chờ xác minh**. Kiểm tra người đại diện qua kênh chính thức của đơn vị, đối chiếu các tổ chức đang hoạt động để tránh duyệt trùng, rồi ghi lý do và quyết định. Người đăng ký trở thành chủ sở hữu khi được duyệt.
-3. Chủ sở hữu hoặc quản trị viên tổ chức tạo mã mời. Mã hiển thị một lần, dùng được cho nhiều người trong 7 ngày. Đổi mã sẽ làm mất hiệu lực mã cũ. Người nhận nhập mã, sau đó người quản lý duyệt từng yêu cầu trong **Chờ duyệt**.
-4. Trong **Thành viên**, chủ sở hữu có thể bổ nhiệm thành viên có tài khoản giảng viên làm quản trị viên rồi đề nghị chuyển quyền cho người đó. Cần hoàn tất chuyển quyền trước khi hạ vai trò của chủ sở hữu. Quản trị viên nền tảng không tham gia bằng mã. Khi người nhận xác nhận, chủ cũ trở thành quản trị viên tổ chức. Quyền quản trị nền tảng không thay đổi.
-5. Chủ sở hữu, quản trị viên và giảng viên của đơn vị có thể đăng tin nội bộ, kèm đường dẫn tới khóa học công khai. Thành viên đang hoạt động khác nhận thông báo trong ứng dụng. Việc rời tổ chức sẽ chặn truy cập bảng tin, không ảnh hưởng đến ghi danh cá nhân.
-
-Tư cách thành viên chi phối bảng tin và bộ thẻ chia sẻ trong tổ chức. Vai trò quản lý cho phép duyệt thành viên. Lớp học, học liệu, AI, thanh toán và sổ điểm vẫn áp dụng quyền hiện có theo người dùng và khóa học. Chưa dùng mô hình này để cam kết cách ly toàn bộ dữ liệu giữa các trường.
+Migration 0050 tách ảnh hội thoại, 0051 chuyển 11 bảng của các chức năng đã gỡ ra khỏi public. Dùng bản backend hiện tại để tránh tạo lại bảng cũ. Kiểm tra bằng [SQL chỉ đọc](database/verify_0051.sql). Xem [phạm vi và hoàn tác](database/erd/README.md). Sao lưu cả schema lms_archive_0051 khi cần giữ lịch sử.
 
 ## Thư viện thẻ ôn tập
 
-- Trong **Thẻ ôn tập → Khám phá**, học viên và giảng viên tìm kiếm theo chủ đề, tên bộ, người tạo hoặc câu hỏi. Phạm vi công khai trong thư viện yêu cầu đăng nhập bằng tài khoản học viên hoặc giảng viên.
-- **Tạo bộ thẻ** cho phép nhập 2–60 cặp câu hỏi và đáp án. Bộ mới mặc định riêng tư. Có thể chia sẻ với lớp, tổ chức hoặc công khai. Bộ AI được lập chỉ mục khi bản ôn tập bài học sẵn sàng. Chỉ giảng viên phụ trách và học viên còn quyền ghi danh vào khóa đã xuất bản mới thấy bộ AI này.
+- Trong **Thẻ ôn tập → Khám phá**, học viên và giảng viên tìm kiếm theo chủ đề, tên bộ, người tạo hoặc câu hỏi.
+- **Tạo bộ thẻ** cho phép nhập 2–60 cặp câu hỏi và đáp án. Bộ mới mặc định riêng tư. Có thể chia sẻ với lớp. Bộ AI được lập chỉ mục khi bản ôn tập bài học sẵn sàng. Chỉ giảng viên phụ trách và học viên còn quyền ghi danh vào khóa đã xuất bản mới thấy bộ AI này.
 - **Lưu** tạo dấu trang. Khi quyền xem bị thu hồi, liên kết đã lưu không mở được nội dung. **Thẻ cá nhân** vẫn giữ các thẻ riêng từ bài học trước đây.
 - **Ôn hôm nay** lọc những bộ tự tạo hoặc đã lưu có thẻ đến hạn. Trong chế độ lật thẻ, chọn cần ôn lại để nhắc sau 10 phút hoặc đã nhớ để giãn lịch 1, 3, 7, 14, 30 và 60 ngày. Sửa nội dung sẽ bắt đầu lại lịch của bộ thẻ.
 - Trắc nghiệm, viết đáp án và ghép cặp là bài luyện tập. Kết quả không ghi vào sổ điểm. Khi chọn giải thích bằng AI, hệ thống gửi câu hỏi, đáp án mẫu và câu trả lời của bạn đến dịch vụ AI.

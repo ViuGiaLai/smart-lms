@@ -44,6 +44,24 @@ def fetch(stmt: str) -> list[tuple]:
     return asyncio.run(_fetch(stmt))
 
 
+def test_retired_tables_stay_out_of_public():
+    from app.core.database import Base
+
+    retired = {
+        "organizations", "organization_members", "organization_posts",
+        "demo_orders", "demo_payments", "demo_finance_settings", "demo_refunds",
+        "demo_earnings", "demo_payouts", "discovery_jobs", "discovery_items",
+    }
+    assert not retired.intersection(Base.metadata.tables)
+    tables = fetch("""
+        SELECT table_schema, table_name FROM information_schema.tables
+        WHERE table_schema IN ('public', 'lms_archive_0051')
+    """)
+    assert retired.isdisjoint(name for schema, name in tables if schema == "public")
+    assert retired <= {name for schema, name in tables if schema == "lms_archive_0051"}
+    assert not fetch("SELECT 1 FROM public.card_sets WHERE org_id IS NOT NULL LIMIT 1")
+
+
 # ── §IV: Lesson.source_type ──
 def _alembic_heads() -> set[str]:
     """Đọc danh sách revision head hiện tại từ thư mục migration.

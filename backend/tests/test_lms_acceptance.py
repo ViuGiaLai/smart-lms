@@ -114,7 +114,7 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
         monkeypatch.setattr(youtube_service, "lesson_duration", metadata)
         video = parse(client.post(f"{path}/lessons", headers=instructor, json={
             "title": "Bài học thử", "duration": 123, "order_index": 1, "video_url": "https://youtu.be/0k2G_Z4qZpQ",
-            "transcript": "Phụ đề riêng",
+            "transcript": "[00:00 - 00:05] Phụ đề riêng",
         }), 201)
         assert video["duration"] == 476
         video_path = f"{path}/lessons/{video['id']}"
@@ -210,8 +210,11 @@ def test_review_enroll_learning_and_quiz(monkeypatch, tmp_path):
         assert parse(client.post(f"{path}/enroll", headers=student))["data"]["status"] == "enrolled"
         assert parse(client.post(f"{path}/enroll", headers=student))["data"]["status"] == "enrolled"
         assert "demoAmount" not in parse(client.get(f"{api}/admin/stats", headers=admin))["data"]
-        assert parse(client.post(video_path + "/captions", headers=student))["transcript"] == "Phụ đề riêng"
-        parse(client.put(video_path, headers=instructor, json={"transcript": None}))
+        manual = parse(client.post(video_path + "/captions", headers=student))
+        assert manual["source"] == "manual"
+        assert manual["transcript"] == "[00:00 - 00:05] Phụ đề riêng"
+        # Untimed notes must not prevent importing the video's actual captions.
+        parse(client.put(video_path, headers=instructor, json={"transcript": "Dàn ý của giảng viên"}))
         imports = []
 
         async def subtitles(video_id):

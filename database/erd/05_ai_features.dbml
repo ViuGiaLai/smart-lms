@@ -1,102 +1,321 @@
-// Module 5: AI Features (Chat, Feedback, Chấm bài, Năng lực)
-// Dán vào https://dbdiagram.io → chụp ảnh cho phần "Tính năng AI"
-
-Table users {
-  id    integer      [pk]
-  email varchar(255) [not null]
-  name  varchar(255) [not null]
+Enum coursestatus {
+  "draft"
+  "published"
+  "archived"
+  "in_review"
 }
 
-Table courses {
-  id    integer      [pk]
-  title varchar(512) [not null]
-}
-
-Table lessons {
-  id    integer      [pk]
-  title varchar(512) [not null]
+Enum userrole {
+  "student"
+  "instructor"
+  "admin"
 }
 
 Table chat_messages {
-  id         integer     [pk, increment]
-  role       varchar(16) [not null, note: 'user | assistant']
-  content    text        [not null]
-  sources    json
-  created_at timestamptz [not null, default: `now()`]
-  // ── FK ──
-  user_id    integer     [not null, ref: > users.id]
-  course_id  integer     [ref: > courses.id]
-  lesson_id  integer     [not null, ref: > lessons.id]
+  "id" "integer" [not null, increment]
+  "user_id" "integer" [not null]
+  "course_id" "integer"
+  "lesson_id" "integer" [not null]
+  "role" "character varying(16)" [not null]
+  "content" "text" [not null]
+  "sources" "json"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  indexes {
+    "id" [pk]
+  }
+}
+
+Table chat_frames {
+  "message_id" "integer" [not null]
+  "second" "integer" [not null]
+  "jpeg" "bytea" [not null]
+  "expires_at" "timestamp with time zone" [not null]
+  indexes {
+    "message_id" [pk]
+  }
 }
 
 Table ai_message_feedback {
-  id         integer     [pk, increment]
-  rating     varchar(8)  [not null, note: 'up | down']
-  comment    text
-  created_at timestamptz [not null, default: `now()`]
-  updated_at timestamptz [not null, default: `now()`]
-  // ── FK ──
-  message_id integer     [not null, ref: > chat_messages.id]
-  user_id    integer     [not null, ref: > users.id]
-
+  "id" "integer" [not null, increment]
+  "message_id" "integer" [not null]
+  "user_id" "integer" [not null]
+  "rating" "character varying(8)" [not null]
+  "comment" "text"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
   indexes {
-    (message_id, user_id) [unique, name: 'uq_ai_feedback_message_user']
+    "id" [pk]
+    ("message_id", "user_id") [unique]
   }
 }
 
 Table ai_usage_logs {
-  id                integer      [pk, increment]
-  feature           varchar(32)  [not null, note: 'tutor | quiz | grader']
-  provider          varchar(32)  [not null, default: 'gemini']
-  model             varchar(128)
-  prompt_tokens     integer      [not null, default: 0]
-  completion_tokens integer      [not null, default: 0]
-  total_tokens      integer      [not null, default: 0]
-  is_estimated      boolean      [not null, default: false]
-  user_id           integer      [note: 'soft ref to users.id']
-  lesson_id         integer      [note: 'soft ref to lessons.id']
-  created_at        timestamptz  [not null, default: `now()`]
+  "id" "integer" [not null, increment]
+  "feature" "character varying(32)" [not null]
+  "provider" "character varying(32)" [not null, default: `'gemini'::character varying`]
+  "model" "character varying(128)"
+  "prompt_tokens" "integer" [not null, default: `0`]
+  "completion_tokens" "integer" [not null, default: `0`]
+  "total_tokens" "integer" [not null, default: `0`]
+  "is_estimated" "boolean" [not null, default: `false`]
+  "user_id" "integer"
+  "lesson_id" "integer"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  indexes {
+    "id" [pk]
+  }
 }
 
-Table essay_gradings {
-  id               integer      [pk, increment]
-  student_name     varchar(255) [not null]
-  student_email    varchar(255)
-  question         text
-  student_answer   text         [not null]
-  reference_answer text
-  rubric           json         [not null]
-  total_score      float        [not null]
-  max_total_score  float        [not null, default: 10.0]
-  percentage       float        [not null, default: 0.0]
-  grade_level      varchar(8)   [not null, default: 'C']
-  criteria_scores  json         [not null]
-  overall_feedback text
-  strengths        json         [not null]
-  improvements     json         [not null]
-  provider         varchar(32)  [not null, default: 'gemini']
-  model            varchar(128)
-  created_at       timestamptz  [not null, default: `now()`]
-  // ── FK ──
-  instructor_id    integer      [not null, ref: > users.id]
-  course_id        integer      [ref: > courses.id]
-  lesson_id        integer      [ref: > lessons.id]
+Table document_chunks {
+  "id" "uuid" [not null, default: `gen_random_uuid()`]
+  "lesson_id" "integer" [not null]
+  "document_id" "character varying(255)"
+  "content" "text" [not null]
+  "chunk_index" "integer" [not null, default: `0`]
+  "embedding" "vector(768)" [not null]
+  "chunk_metadata" "json"
+  indexes {
+    "id" [pk]
+  }
 }
 
 Table student_topic_mastery {
-  id                    integer      [pk, increment]
-  topic_name            varchar(255) [not null]
-  mastery_score         float        [not null, default: 0.0]
-  attempts_count        integer      [not null, default: 0]
-  weak_points           json
-  strong_points         json
-  recommended_next_step varchar(512)
-  updated_at            timestamptz  [not null, default: `now()`]
-  // ── FK ──
-  user_id               integer      [not null, ref: > users.id]
-  course_id             integer      [not null, ref: > courses.id]
-
+  "id" "integer" [not null, increment]
+  "user_id" "integer" [not null]
+  "course_id" "integer" [not null]
+  "topic_name" "character varying(255)" [not null]
+  "mastery_score" "double precision" [not null, default: `0.0`]
+  "attempts_count" "integer" [not null, default: `0`]
+  "weak_points" "json"
+  "strong_points" "json"
+  "recommended_next_step" "character varying(512)"
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
   indexes {
-    (user_id, course_id, topic_name) [unique, name: 'uq_user_course_topic_mastery']
+    "id" [pk]
+    ("user_id", "course_id", "topic_name") [unique]
   }
 }
+
+Table study_cards {
+  "id" "integer" [not null, increment]
+  "user_id" "integer" [not null]
+  "lesson_id" "integer" [not null]
+  "question" "character varying(400)" [not null]
+  "answer" "character varying(2000)" [not null]
+  "step" "integer" [not null, default: `0`]
+  "revision" "integer" [not null, default: `1`]
+  "due_at" "timestamp with time zone" [not null, default: `now()`]
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  indexes {
+    "id" [pk]
+    ("user_id", "lesson_id", "question") [unique]
+  }
+}
+
+Table study_prompts {
+  "source_id" "bigint" [not null]
+  "position" "integer" [not null]
+  "question" "text" [not null]
+  "answer" "text" [not null]
+  "attempts" "integer" [not null, default: `0`]
+  "mistakes" "integer" [not null, default: `0`]
+  "streak" "integer" [not null, default: `0`]
+  "due_at" "timestamp with time zone" [not null, default: `now()`]
+  "first_attempt" "timestamp with time zone"
+  "last_attempt" "timestamp with time zone"
+  indexes {
+    ("source_id", "position") [pk]
+  }
+}
+
+Table study_sources {
+  "id" "bigint" [not null]
+  "user_id" "integer" [not null]
+  "title" "character varying(140)" [not null]
+  "goal_date" "date"
+  "notes" "text" [not null, default: `''::text`]
+  "passages" "jsonb" [not null]
+  "bookmark" "integer"
+  "digest" "character varying(64)" [not null]
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  indexes {
+    "id" [pk]
+    ("user_id", "digest") [unique]
+  }
+}
+
+Table card_sets {
+  "id" "bigint" [not null]
+  "owner_id" "integer"
+  "title" "character varying(150)"
+  "subject" "character varying(80)"
+  "cards" "jsonb"
+  "visibility" "text" [not null]
+  "org_id" "integer"
+  "class_id" "integer"
+  "lesson_id" "integer"
+  "version" "integer" [not null, default: `1`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  indexes {
+    "lesson_id" [unique]
+    "id" [pk]
+  }
+}
+
+Table card_set_saves {
+  "user_id" "integer" [not null]
+  "set_id" "bigint" [not null]
+  indexes {
+    ("user_id", "set_id") [pk]
+  }
+}
+
+Table card_set_progress {
+  "user_id" "integer" [not null]
+  "set_id" "bigint" [not null]
+  "position" "integer" [not null]
+  "version" "integer" [not null]
+  "step" "integer" [not null]
+  "due_at" "timestamp with time zone" [not null]
+  indexes {
+    ("user_id", "set_id", "position") [pk]
+  }
+}
+
+Table course_classes {
+  "id" "integer" [not null, increment]
+  "course_id" "integer" [not null]
+  "semester_id" "integer" [not null]
+  "name" "character varying(180)" [not null]
+  "code" "character varying(24)" [not null]
+  "invite_hash" "character varying(64)" [not null]
+  "starts_on" "date" [not null]
+  "ends_on" "date" [not null]
+  "is_open" "boolean" [not null, default: `true`]
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "facilitator_id" "integer"
+  indexes {
+    "code" [unique]
+    "invite_hash" [unique]
+    "id" [pk]
+  }
+}
+
+Table courses {
+  "id" "integer" [not null, increment]
+  "title" "character varying(512)" [not null]
+  "description" "text"
+  "instructor_id" "integer" [not null]
+  "price" "numeric(12,2)" [not null]
+  "thumbnail" "character varying(512)"
+  "status" "coursestatus" [not null]
+  "category" "character varying(255)"
+  "level" "character varying(50)"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  "slug" "character varying(255)" [not null]
+  "outcomes" "json"
+  "prerequisites" "json"
+  "category_id" "integer"
+  "education_level_id" "integer"
+  "grade_label" "character varying(100)"
+  "proficiency_level" "character varying(50)"
+  "target_audience" "character varying(255)"
+  "language" "character varying(20)" [default: `'vi'::character varying`]
+  "review_note" "text"
+  "is_internal" "boolean" [not null, default: `false`]
+  "certificate_enabled" "boolean" [not null, default: `true`]
+  "minimum_grade" "integer" [not null, default: `5`]
+  "enrollment_limit" "integer"
+  "enrollment_deadline" "timestamp with time zone"
+  "approval_required" "boolean" [not null, default: `false`]
+  "prerequisite_id" "integer"
+  indexes {
+    "id" [pk]
+    "slug" [unique]
+  }
+}
+
+Table lessons {
+  "id" "integer" [not null, increment]
+  "course_id" "integer" [not null]
+  "title" "character varying(512)" [not null]
+  "description" "text"
+  "video_url" "character varying(1024)"
+  "duration" "integer" [not null]
+  "order_index" "integer" [not null]
+  "transcript" "text"
+  "resources_url" "character varying(1024)"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  "youtube_video_id" "character varying(32)"
+  "subtitle_status" "character varying(20)" [not null, default: `'none'::character varying`]
+  "subtitle_language" "character varying(16)"
+  "subtitle_srt" "text"
+  "subtitle_checksum" "character varying(64)"
+  "subtitle_error" "text"
+  "source_type" "character varying(20)" [not null, default: `'manual'::character varying`]
+  "section_id" "integer"
+  "is_required" "boolean" [not null, default: `true`]
+  indexes {
+    "id" [pk]
+  }
+}
+
+Table users {
+  "id" "integer" [not null, increment]
+  "email" "character varying(255)" [not null]
+  "name" "character varying(255)" [not null]
+  "hashed_password" "character varying(255)" [not null]
+  "role" "userrole" [not null]
+  "is_active" "boolean" [not null]
+  "avatar_url" "character varying(512)"
+  "created_at" "timestamp with time zone" [not null, default: `now()`]
+  "updated_at" "timestamp with time zone" [not null, default: `now()`]
+  "token_version" "integer" [not null, default: `0`]
+  "profile_fields" "json"
+  indexes {
+    "id" [pk]
+    "email" [unique]
+  }
+}
+
+Ref: ai_message_feedback."message_id" > chat_messages."id" [delete: cascade, update: no action]
+
+Ref: ai_message_feedback."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: card_set_progress."set_id" > card_sets."id" [delete: cascade, update: no action]
+
+Ref: card_set_progress."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: card_set_saves."set_id" > card_sets."id" [delete: cascade, update: no action]
+
+Ref: card_set_saves."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: card_sets."class_id" > course_classes."id" [delete: cascade, update: no action]
+
+Ref: card_sets."lesson_id" - lessons."id" [delete: cascade, update: no action]
+
+Ref: card_sets."owner_id" > users."id" [delete: cascade, update: no action]
+
+Ref: chat_frames."message_id" - chat_messages."id" [delete: cascade, update: no action]
+
+Ref: chat_messages."course_id" > courses."id" [delete: set null, update: no action]
+
+Ref: chat_messages."lesson_id" > lessons."id" [delete: cascade, update: no action]
+
+Ref: chat_messages."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: student_topic_mastery."course_id" > courses."id" [delete: cascade, update: no action]
+
+Ref: student_topic_mastery."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: study_cards."lesson_id" > lessons."id" [delete: cascade, update: no action]
+
+Ref: study_cards."user_id" > users."id" [delete: cascade, update: no action]
+
+Ref: study_prompts."source_id" > study_sources."id" [delete: cascade, update: no action]
+
+Ref: study_sources."user_id" > users."id" [delete: cascade, update: no action]

@@ -60,13 +60,8 @@ Kết quả eval v2 trên bộ pilot 8 câu (05/11/2026): Hit Rate@4 100 %, Cont
 
 ---
 
-## Trạng thái dữ liệu
+## Trạng thái dữ liệu và thiết kế
 
-Hệ thống **chưa có người dùng thật**. Dữ liệu hiện tại là seed/demo:
+Tại lần kiểm tra 24/12/2026, schema public ở phiên bản 0051 có 56 bảng. Hệ thống có 10 tài khoản, 81 khóa học (47 đã xuất bản, 33 nháp, 1 lưu trữ) và 245 bài học. Số bản ghi không chứng minh đã kiểm thử với người dùng thật.
 
-- 10 tài khoản (2 admin, 5 giảng viên, 3 học viên), 42 khóa (7 published, 35 draft).
-- 595 chunk/119 bài, provenance 100 % (document 318, youtube_subtitle 267, transcript 10).
-- 3 học liệu tải lên ở 2 bài: 1 video `ready`, 2 tài liệu sai chủ đề đã bị cách ly (`failed`).
-- 0 đánh giá khóa học; 23 lượt gọi AI; 6 sự kiện học tập (gồm `login` test).
-
-Không dùng các số liệu này để tuyên bố "đã thử nghiệm với sinh viên" khi chưa chạy pilot thật.
+[Đối chiếu phiếu chấm](DOI_CHIEU_PHIEU_CHAM_CNPM.md) · [Kiến trúc và UML](database/diagrams/README_DIAGRAMS.md) · [ERD](database/erd/README.md) · [Kiểm kê bảng](database/KIEM_KE.md)

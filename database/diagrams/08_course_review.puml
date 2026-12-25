@@ -1,0 +1,39 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam ArrowColor #425679
+skinparam ParticipantBackgroundColor #E3F2FA
+skinparam ParticipantBorderColor #306191
+skinparam ActivityBackgroundColor #E6F3FF
+skinparam ActivityBorderColor #356C96
+skinparam usecaseBackgroundColor #E7F5FC
+skinparam usecaseBorderColor #346993
+title Xuất bản khóa học • Kiểm duyệt theo cấu hình
+|Giảng viên|
+start
+:Chuẩn bị khóa nháp, bài và học liệu;
+:Gửi yêu cầu xuất bản;
+|CourseService|
+:Khóa dòng và xác minh chủ sở hữu;
+if (Thông tin phiên bản bị lệch?) then (có)
+ :Trả 409, yêu cầu tải lại;
+ stop
+endif
+if (Đạt điều kiện xuất bản?) then (không)
+ :Báo hạng mục cần bổ sung;
+ stop
+endif
+if (REQUIRE_COURSE_REVIEW bật?) then (có)
+ :Đưa vào in_review;
+ |Quản trị viên|
+ if (Duyệt?) then (không)
+  :Phản hồi để chỉnh sửa;
+  |CourseService|
+  :Trả khóa về draft;
+  stop
+ endif
+endif
+|CourseService|
+:Ghi trạng thái published;
+stop
+@enduml

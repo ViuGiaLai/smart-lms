@@ -1,0 +1,37 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam ArrowColor #425679
+skinparam ParticipantBackgroundColor #E3F2FA
+skinparam ParticipantBorderColor #306191
+skinparam ActivityBackgroundColor #E6F3FF
+skinparam ActivityBorderColor #356C96
+skinparam usecaseBackgroundColor #E7F5FC
+skinparam usecaseBorderColor #346993
+title Học viên • Làm bài kiểm tra có phiên
+actor "Học viên" as S
+participant "Giao diện" as UI
+participant "API • /api/v1/quizzes/{id}" as API
+database "PostgreSQL" as DB
+S -> UI : Bắt đầu hoặc làm tiếp
+UI -> API : POST /attempt
+API -> DB : Đọc đề, kiểm tra quyền và phiên
+alt Không có quyền hoặc không đủ điều kiện
+ API --> UI : Trả lý do từ chối
+else Hợp lệ
+ API -> DB : Tạo hoặc tiếp tục quiz_sessions
+ API --> UI : Mã phiên, hạn nộp và bản nháp
+ loop Khi có thay đổi
+  UI -> API : PUT /attempt/draft
+  API -> DB : Kiểm tra phiên và lưu bản nháp
+ end
+ alt Nộp chủ động trong hạn
+  S -> UI : Nộp bài
+  UI -> API : POST /submit
+  API -> DB : Xác thực lượt làm và câu trả lời
+ else Phiên hết hạn
+  API -> DB : Chốt theo bản nháp đã lưu
+ end
+ API -> DB : Ghi quiz_submissions và liên kết phiên
+end
+@enduml

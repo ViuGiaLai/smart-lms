@@ -1,71 +1,40 @@
-@startuml Sequence_02_AI_Tutor_RAG
-!theme plain
-autonumber "<b>[00]</b>"
-skinparam backgroundColor #FFFFFF
-skinparam defaultFontName "Arial"
-skinparam defaultFontSize 12
-skinparam roundCorner 8
+@startuml
 skinparam shadowing false
-
-skinparam sequence {
-  ArrowColor #2980B9
-  ArrowThickness 1.2
-  LifeLineBorderColor #34495E
-  LifeLineBackgroundColor #EBF5FB
-  ParticipantBorderColor #2C3E50
-  ParticipantBackgroundColor #EAEDED
-  ParticipantFontStyle bold
-  ParticipantFontColor #1A5276
-  ActorBorderColor #117864
-  ActorBackgroundColor #E8F8F5
-  ActorFontStyle bold
-  ActorFontColor #0E6251
-}
-
-actor "Học viên" as SV
-participant "Frontend\n(Next.js :3000)" as FE
-participant "Backend\n(FastAPI :8000)" as BE
-participant "AI Service\n(:8001)" as AIS
-database "Database\n(pgvector)" as DB
-participant "Gemini API\n(LLM)" as LLM
-
-SV -> FE : 1. Hỏi câu hỏi tại bài học
-activate FE
-FE -> BE : 2. POST /api/v1/ai-tutor/chat {lesson_id, question}
-activate BE
-
-BE -> DB : 3. Kiểm tra Enrollment & Quota ngày
-activate DB
-DB --> BE : 4. Hợp lệ
-deactivate DB
-
-BE -> AIS : 5. Gửi câu hỏi sang AI Service
-activate AIS
-
-AIS -> LLM : 6. Embed câu hỏi thành vector
-LLM --> AIS : 7. Vector 768 chiều
-
-AIS -> DB : 8. Tìm chunk tương đồng theo lesson_id (ngưỡng >= 0.5)
-activate DB
-DB --> AIS : 9. Trả chunk bài học & timestamp
-deactivate DB
-
-AIS -> LLM : 10. Prompt RAG (System Prompt + Chunks)
-activate LLM
-LLM --> AIS : 11. Stream kết quả
-deactivate LLM
-
-AIS --> BE : 12. Chuyển tiếp luồng SSE
-deactivate AIS
-
-BE --> FE : 13. Stream SSE về giao diện
-FE --> SV : 14. Hiển thị chữ chạy trực tiếp
-
-BE -> DB : 15. Lưu tin nhắn & trừ Quota token
-activate DB
-DB --> BE : 16. Hoàn tất
-deactivate DB
-
-deactivate BE
-deactivate FE
+skinparam defaultFontName Arial
+skinparam ArrowColor #425679
+skinparam ParticipantBackgroundColor #E3F2FA
+skinparam ParticipantBorderColor #306191
+skinparam ActivityBackgroundColor #E6F3FF
+skinparam ActivityBorderColor #356C96
+skinparam usecaseBackgroundColor #E7F5FC
+skinparam usecaseBorderColor #346993
+title Gia sư • Truy xuất kiến thức và phản hồi theo luồng
+participant "API LMS" as API
+participant "AI • RAG" as R
+database "PostgreSQL / pgvector" as V
+participant "Mô hình AI" as M
+API -> R : POST /api/v1/rag/ask/stream
+R -> R : Xác định phạm vi bài và ngữ cảnh câu hỏi
+opt Truy xuất tài liệu
+ R -> V : Tìm các đoạn liên quan trong phạm vi cho phép
+ V --> R : document_chunks
+end
+alt Không đủ căn cứ để trả lời
+ R --> API : Giới hạn câu trả lời theo dữ liệu có sẵn
+else Có ngữ cảnh
+ R --> API : SSE sources
+ R -> M : Câu hỏi, ngữ cảnh và ảnh nếu có
+ alt Nhận được phản hồi
+  loop Từng phần câu trả lời
+   M --> R : Nội dung
+   R --> API : SSE chunk
+  end
+ else Không phân tích được ảnh
+  R --> API : SSE error • Báo không đọc được ảnh
+ else Yêu cầu văn bản gặp lỗi
+  R -> R : Xét phương án dự phòng theo cấu hình
+  R --> API : Phản hồi dự phòng hoặc báo lỗi
+ end
+end
+R --> API : SSE done
 @enduml

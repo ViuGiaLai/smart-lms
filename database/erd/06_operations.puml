@@ -1,0 +1,50 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Thư viện và vận hành • Khóa và quan hệ
+entity "library_assets" as t_library_assets {
+  * id  PK
+  * owner_id  FK
+  * title  
+}
+entity "library_versions" as t_library_versions {
+  * id  PK
+  * asset_id  UQ,FK
+  * version  UQ
+  * storage_key  UQ
+}
+entity "support_tickets" as t_support_tickets {
+  * id  PK
+  * owner_id  FK
+  reviewer_id  FK
+}
+entity "notifications" as t_notifications {
+  * id  PK
+  * user_id  FK
+  * title  
+}
+entity "audit_logs" as t_audit_logs {
+  * id  PK
+  actor_id  FK
+}
+entity "alembic_version" as t_alembic_version {
+  * version_num  PK
+}
+entity "users" as t_users #FDF0D6 {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+t_users |o--o{ t_audit_logs : actor_id
+t_users ||--o{ t_library_assets : owner_id
+t_library_assets ||--o{ t_library_versions : asset_id
+t_users ||--o{ t_notifications : user_id
+t_users ||--o{ t_support_tickets : owner_id
+t_users |o--o{ t_support_tickets : reviewer_id
+@enduml

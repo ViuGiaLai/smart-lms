@@ -1,0 +1,81 @@
+@startuml
+title Smart LMS – Lớp nghiệp vụ học tập, kiểm tra và gia sư AI
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype polyline
+package "Khóa học" {
+  class User {
+    id : int
+    name : str
+    role : UserRole
+  }
+  class Course {
+    id : int
+    title : str
+    status : CourseStatus
+    +needs_approval : bool
+  }
+  class Enrollment {
+    enrolled_at : datetime
+  }
+  class CourseSection
+  class Lesson {
+    id : int
+    title : str
+    duration : int
+    transcript : str
+    is_required : bool
+  }
+  class Progress {
+    last_position : int
+    percent_complete : float
+    is_completed : bool
+  }
+}
+package "Đánh giá" {
+  class Quiz
+  class QuizQuestion
+  class QuizSubmission
+  class Assignment
+  class AssignmentSubmission
+}
+package "Gia sư AI" {
+  class ChatMessage {
+    role : str
+    content : str
+    sources : JSON
+    created_at : datetime
+  }
+  class ChatFrame {
+    message_id : int
+    second : int
+    jpeg : bytes
+    expires_at : datetime
+  }
+}
+User "1" -- "0..*" Course : phụ trách
+User "1" -- "0..*" Enrollment
+Course "1" -- "0..*" Enrollment
+Course "1" -- "0..*" CourseSection
+Course "1" -- "0..*" Lesson
+CourseSection "0..1" -- "0..*" Lesson
+User "1" -- "0..*" Progress
+Lesson "1" -- "0..*" Progress
+Course "1" -- "0..*" Quiz
+Lesson "0..1" -- "0..*" Quiz
+Quiz "1" -- "0..*" QuizQuestion
+Quiz "1" -- "0..*" QuizSubmission
+User "1" -- "0..*" QuizSubmission
+Course "1" -- "0..*" Assignment
+Assignment "1" -- "0..*" AssignmentSubmission
+User "1" -- "0..*" AssignmentSubmission : nộp
+User "1" -- "0..*" ChatMessage
+Course "0..1" -- "0..*" ChatMessage
+Lesson "1" -- "0..*" ChatMessage
+ChatMessage "1" *-- "0..1" ChatFrame
+note right of ChatFrame
+  Ảnh hết hạn sau 24 giờ.
+  Khi xóa ảnh, tin nhắn vẫn còn.
+end note
+@enduml

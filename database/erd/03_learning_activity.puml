@@ -1,0 +1,90 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Lớp học và tiến độ • Khóa và quan hệ
+entity "course_classes" as t_course_classes {
+  * id  PK
+  * course_id  FK
+  * semester_id  FK
+  * name  
+  * code  UQ
+  * invite_hash  UQ
+  facilitator_id  FK
+}
+entity "class_memberships" as t_class_memberships {
+  * class_id  PK,FK
+  * enrollment_id  PK,FK
+}
+entity "class_meetings" as t_class_meetings {
+  * id  PK
+  * class_id  FK
+  * title  
+}
+entity "meeting_attendance" as t_meeting_attendance {
+  * meeting_id  PK,FK
+  * user_id  PK,FK
+  * recorded_by  FK
+}
+entity "progress" as t_progress {
+  * id  PK
+  * user_id  UQ,FK
+  * lesson_id  UQ,FK
+}
+entity "learning_events" as t_learning_events {
+  * id  PK
+  * user_id  FK
+  course_id  FK
+  lesson_id  FK
+}
+entity "academic_catalog" as t_academic_catalog #FDF0D6 {
+  * id  PK
+  parent_id  FK
+  * name  
+}
+entity "courses" as t_courses #FDF0D6 {
+  * id  PK
+  * title  
+  * instructor_id  FK
+  * status  
+  * slug  UQ
+  category_id  FK
+  education_level_id  FK
+  prerequisite_id  FK
+}
+entity "enrollments" as t_enrollments #FDF0D6 {
+  * id  PK
+  * user_id  UQ,FK
+  * course_id  UQ,FK
+}
+entity "lessons" as t_lessons #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * title  
+  section_id  FK
+}
+entity "users" as t_users #FDF0D6 {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+t_course_classes ||--o{ t_class_meetings : class_id
+t_course_classes ||--o{ t_class_memberships : class_id
+t_enrollments ||--o{ t_class_memberships : enrollment_id
+t_courses ||--o{ t_course_classes : course_id
+t_users |o--o{ t_course_classes : facilitator_id
+t_academic_catalog ||--o{ t_course_classes : semester_id
+t_courses |o--o{ t_learning_events : course_id
+t_lessons |o--o{ t_learning_events : lesson_id
+t_users ||--o{ t_learning_events : user_id
+t_class_meetings ||--o{ t_meeting_attendance : meeting_id
+t_users ||--o{ t_meeting_attendance : recorded_by
+t_users ||--o{ t_meeting_attendance : user_id
+t_lessons ||--o{ t_progress : lesson_id
+t_users ||--o{ t_progress : user_id
+@enduml

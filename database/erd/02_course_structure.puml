@@ -1,0 +1,106 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Khóa học và ghi danh • Khóa và quan hệ
+entity "courses" as t_courses {
+  * id  PK
+  * title  
+  * instructor_id  FK
+  * status  
+  * slug  UQ
+  category_id  FK
+  education_level_id  FK
+  prerequisite_id  FK
+}
+entity "course_sections" as t_course_sections {
+  * id  PK
+  * course_id  FK
+  * title  
+}
+entity "lessons" as t_lessons {
+  * id  PK
+  * course_id  FK
+  * title  
+  section_id  FK
+}
+entity "lesson_materials" as t_lesson_materials {
+  * id  PK
+  * lesson_id  FK
+  * title  
+  storage_key  UQ
+  * status  
+  library_version_id  FK
+}
+entity "learning_categories" as t_learning_categories {
+  * id  PK
+  * name  
+  * slug  UQ
+  parent_id  FK
+}
+entity "enrollments" as t_enrollments {
+  * id  PK
+  * user_id  UQ,FK
+  * course_id  UQ,FK
+}
+entity "enrollment_requests" as t_enrollment_requests {
+  * course_id  PK,FK
+  * user_id  PK,FK
+  reviewer_id  FK
+}
+entity "course_reviews" as t_course_reviews {
+  * id  PK
+  * course_id  UQ,FK
+  * user_id  UQ,FK
+}
+entity "lesson_reviews" as t_lesson_reviews {
+  * lesson_id  PK,FK
+}
+entity "course_certificates" as t_course_certificates {
+  * id  PK
+  * course_id  UQ,FK
+  * user_id  UQ,FK
+  * code  UQ
+}
+entity "education_levels" as t_education_levels #FDF0D6 {
+  * id  PK
+  * name  
+  * code  UQ
+}
+entity "library_versions" as t_library_versions #FDF0D6 {
+  * id  PK
+  * asset_id  UQ,FK
+  * version  UQ
+  * storage_key  UQ
+}
+entity "users" as t_users #FDF0D6 {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+t_courses ||--o{ t_course_certificates : course_id
+t_users ||--o{ t_course_certificates : user_id
+t_courses ||--o{ t_course_reviews : course_id
+t_users ||--o{ t_course_reviews : user_id
+t_courses ||--o{ t_course_sections : course_id
+t_learning_categories |o--o{ t_courses : category_id
+t_education_levels |o--o{ t_courses : education_level_id
+t_users ||--o{ t_courses : instructor_id
+t_courses |o--o{ t_courses : prerequisite_id
+t_courses ||--o{ t_enrollment_requests : course_id
+t_users |o--o{ t_enrollment_requests : reviewer_id
+t_users ||--o{ t_enrollment_requests : user_id
+t_courses ||--o{ t_enrollments : course_id
+t_users ||--o{ t_enrollments : user_id
+t_learning_categories |o--o{ t_learning_categories : parent_id
+t_library_versions |o--o{ t_lesson_materials : library_version_id
+t_lessons ||--o{ t_lesson_materials : lesson_id
+t_lessons ||--o| t_lesson_reviews : lesson_id
+t_course_sections |o--o{ t_lessons : section_id
+t_courses ||--o{ t_lessons : course_id
+@enduml

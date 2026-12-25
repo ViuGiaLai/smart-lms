@@ -1,0 +1,44 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam ArrowColor #425679
+skinparam ParticipantBackgroundColor #E3F2FA
+skinparam ParticipantBorderColor #306191
+skinparam ActivityBackgroundColor #E6F3FF
+skinparam ActivityBorderColor #356C96
+skinparam usecaseBackgroundColor #E7F5FC
+skinparam usecaseBorderColor #346993
+title SmartTutor LMS • Kiến trúc triển khai
+left to right direction
+actor "Học viên\nGiảng viên\nQuản trị viên" as User
+rectangle "Thiết bị người dùng" {
+ component "Trình duyệt\nGiao diện học tập" as Browser
+ component "Tiện ích Chrome\nKhung hình • Dubbing" as Ext
+}
+rectangle "Ứng dụng" {
+ component "Next.js • 3000" as Web
+ component "FastAPI • 8000\nPhân quyền và nghiệp vụ" as API
+ component "Media worker\nTiến trình riêng" as Worker
+ component "AI FastAPI • 8001\nRAG • Quiz • Xử lý tài liệu" as AI
+}
+database "PostgreSQL + pgvector\nDữ liệu LMS và đoạn tài liệu" as DB
+database "Redis\nKhi được cấu hình" as Cache
+folder "Kho tệp\nLocal hoặc R2" as Files
+cloud "YouTube" as YT
+cloud "Nhà cung cấp AI\nTheo cấu hình" as Model
+User --> Browser
+Browser --> Web : Trang và tài nguyên
+Browser --> API : REST • JWT • SSE
+Browser <..> Ext : Tùy chọn
+Browser --> YT : Video nhúng
+API --> YT : Thông tin video và phụ đề
+API --> Cache : Bộ nhớ đệm
+API --> Files : Lưu học liệu
+API --> DB : SQLAlchemy
+API --> AI : HTTP / SSE
+Worker --> DB : Nhận tài liệu chờ xử lý
+Worker --> Files : Đọc tệp
+Worker --> AI : Gửi tài liệu
+AI --> DB : Chỉ mục và tìm kiếm
+AI --> Model : Sinh nội dung
+@enduml

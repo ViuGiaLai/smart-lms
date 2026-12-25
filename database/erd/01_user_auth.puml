@@ -1,0 +1,79 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Tài khoản và hồ sơ • Khóa và quan hệ
+entity "users" as t_users {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+entity "user_avatar_objects" as t_user_avatar_objects {
+  * user_id  PK,FK
+  * key  UQ
+}
+entity "password_reset_tokens" as t_password_reset_tokens {
+  * id  PK
+  * user_id  FK
+  * token_hash  UQ
+  * expires_at  
+}
+entity "email_changes" as t_email_changes {
+  * user_id  PK,FK
+  * token_hash  UQ
+  * expires_at  
+}
+entity "profile_change_requests" as t_profile_change_requests {
+  * id  PK
+  * user_id  FK
+  * status  
+  reviewer_id  FK
+}
+entity "academic_catalog" as t_academic_catalog {
+  * id  PK
+  parent_id  FK
+  * name  
+}
+entity "academic_profiles" as t_academic_profiles {
+  * user_id  PK,FK
+  organization_id  FK
+  faculty_id  FK
+  department_id  FK
+  major_id  FK
+  title_id  FK
+  degree_id  FK
+  admission_year_id  FK
+  student_group_id  FK
+}
+entity "academic_profile_topics" as t_academic_profile_topics {
+  * user_id  PK,FK
+  * topic_id  PK,FK
+}
+entity "education_levels" as t_education_levels {
+  * id  PK
+  * name  
+  * code  UQ
+}
+t_academic_catalog |o--o{ t_academic_catalog : parent_id
+t_academic_catalog ||--o{ t_academic_profile_topics : topic_id
+t_academic_profiles ||--o{ t_academic_profile_topics : user_id
+t_academic_catalog |o--o{ t_academic_profiles : admission_year_id
+t_academic_catalog |o--o{ t_academic_profiles : degree_id
+t_academic_catalog |o--o{ t_academic_profiles : department_id
+t_academic_catalog |o--o{ t_academic_profiles : faculty_id
+t_academic_catalog |o--o{ t_academic_profiles : major_id
+t_academic_catalog |o--o{ t_academic_profiles : organization_id
+t_academic_catalog |o--o{ t_academic_profiles : student_group_id
+t_academic_catalog |o--o{ t_academic_profiles : title_id
+t_users ||--o| t_academic_profiles : user_id
+t_users ||--o| t_email_changes : user_id
+t_users ||--o{ t_password_reset_tokens : user_id
+t_users |o--o{ t_profile_change_requests : reviewer_id
+t_users ||--o{ t_profile_change_requests : user_id
+t_users ||--o| t_user_avatar_objects : user_id
+@enduml

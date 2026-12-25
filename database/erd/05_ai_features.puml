@@ -1,0 +1,120 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Gia sư và ôn tập • Khóa và quan hệ
+entity "chat_messages" as t_chat_messages {
+  * id  PK
+  * user_id  FK
+  course_id  FK
+  * lesson_id  FK
+  * role  
+}
+entity "chat_frames" as t_chat_frames {
+  * message_id  PK,FK
+  * expires_at  
+}
+entity "ai_message_feedback" as t_ai_message_feedback {
+  * id  PK
+  * message_id  UQ,FK
+  * user_id  UQ,FK
+}
+entity "ai_usage_logs" as t_ai_usage_logs {
+  * id  PK
+}
+entity "document_chunks" as t_document_chunks {
+  * id  PK
+}
+entity "student_topic_mastery" as t_student_topic_mastery {
+  * id  PK
+  * user_id  UQ,FK
+  * course_id  UQ,FK
+  * topic_name  UQ
+}
+entity "study_cards" as t_study_cards {
+  * id  PK
+  * user_id  UQ,FK
+  * lesson_id  UQ,FK
+  * question  UQ
+}
+entity "study_prompts" as t_study_prompts {
+  * source_id  PK,FK
+  * position  PK
+}
+entity "study_sources" as t_study_sources {
+  * id  PK
+  * user_id  UQ,FK
+  * title  
+  * digest  UQ
+}
+entity "card_sets" as t_card_sets {
+  * id  PK
+  owner_id  FK
+  title  
+  class_id  FK
+  lesson_id  UQ,FK
+}
+entity "card_set_saves" as t_card_set_saves {
+  * user_id  PK,FK
+  * set_id  PK,FK
+}
+entity "card_set_progress" as t_card_set_progress {
+  * user_id  PK,FK
+  * set_id  PK,FK
+  * position  PK
+}
+entity "course_classes" as t_course_classes #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * semester_id  FK
+  * name  
+  * code  UQ
+  * invite_hash  UQ
+  facilitator_id  FK
+}
+entity "courses" as t_courses #FDF0D6 {
+  * id  PK
+  * title  
+  * instructor_id  FK
+  * status  
+  * slug  UQ
+  category_id  FK
+  education_level_id  FK
+  prerequisite_id  FK
+}
+entity "lessons" as t_lessons #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * title  
+  section_id  FK
+}
+entity "users" as t_users #FDF0D6 {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+t_chat_messages ||--o{ t_ai_message_feedback : message_id
+t_users ||--o{ t_ai_message_feedback : user_id
+t_card_sets ||--o{ t_card_set_progress : set_id
+t_users ||--o{ t_card_set_progress : user_id
+t_card_sets ||--o{ t_card_set_saves : set_id
+t_users ||--o{ t_card_set_saves : user_id
+t_course_classes |o--o{ t_card_sets : class_id
+t_lessons |o--o| t_card_sets : lesson_id
+t_users |o--o{ t_card_sets : owner_id
+t_chat_messages ||--o| t_chat_frames : message_id
+t_courses |o--o{ t_chat_messages : course_id
+t_lessons ||--o{ t_chat_messages : lesson_id
+t_users ||--o{ t_chat_messages : user_id
+t_courses ||--o{ t_student_topic_mastery : course_id
+t_users ||--o{ t_student_topic_mastery : user_id
+t_lessons ||--o{ t_study_cards : lesson_id
+t_users ||--o{ t_study_cards : user_id
+t_study_sources ||--o{ t_study_prompts : source_id
+t_users ||--o{ t_study_sources : user_id
+@enduml

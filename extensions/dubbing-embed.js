@@ -45,7 +45,8 @@
       clearMode()
       control?.click()
     } else if (req.action !== 'status') return
-    send({ dubbing: !!control, state: hidden ? 'subtitle-only' : state,
+    // The click may already have changed the player's state.
+    send({ dubbing: !!control, state: hidden ? 'subtitle-only' : (logo?.getAttribute('data-yd-dubbing-state') || state),
       clicked: !!control && req.action === 'switch' })
   })
 })()

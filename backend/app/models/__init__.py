@@ -1,4 +1,3 @@
-from app.models.organization import Organization, OrganizationMember, OrganizationPost
 from app.models.study_card import StudyCard
 from app.models.user import User
 from app.models.learning_bank import BankQuestion, BankQuestionVersion, LibraryAsset, LibraryVersion
@@ -16,7 +15,6 @@ from app.models.enrollment import Enrollment
 from app.models.password_reset import PasswordResetToken
 from app.models.category import LearningCategory
 from app.models.education_level import EducationLevel
-from app.models.discovery import DiscoveryJob, DiscoveryItem, DiscoveryStatus
 from app.models.mastery import StudentTopicMastery
 from app.models.lesson_material import LessonMaterial
 from app.models.essay_grading import EssayGrading
@@ -25,10 +23,8 @@ from app.models.ai_usage import AiUsageLog
 from app.models.review import CourseReview
 from app.models.learning_event import LearningEvent
 from app.models.ai_feedback import AiMessageFeedback
-from app.models.checkout import DemoOrder, DemoPayment
 
 __all__ = [
-    "Organization", "OrganizationMember", "OrganizationPost",
     "StudyCard",
     "User",
     "Course",
@@ -42,9 +38,6 @@ __all__ = [
     "PasswordResetToken",
     "LearningCategory",
     "EducationLevel",
-    "DiscoveryJob",
-    "DiscoveryItem",
-    "DiscoveryStatus",
     "StudentTopicMastery",
     "LessonMaterial",
     "EssayGrading",
@@ -53,8 +46,6 @@ __all__ = [
     "CourseReview",
     "LearningEvent",
     "AiMessageFeedback",
-    "DemoOrder",
-    "DemoPayment",
 ]
 
 from app.models.outcomes import Attendance, Certificate, EnrollmentRequest

@@ -1,0 +1,148 @@
+@startuml
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 55
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #34598A
+skinparam ArrowColor #526782
+title Đánh giá và bảng điểm • Khóa và quan hệ
+entity "assignments" as t_assignments {
+  * id  PK
+  * course_id  FK
+  * title  
+  class_id  FK
+}
+entity "assignment_submissions" as t_assignment_submissions {
+  * id  PK
+  * assignment_id  UQ,FK
+  * student_id  UQ,FK
+  * attempt  UQ
+  graded_by  FK
+}
+entity "quizzes" as t_quizzes {
+  * id  PK
+  * course_id  FK
+  * title  
+  lesson_id  FK
+}
+entity "quiz_questions" as t_quiz_questions {
+  * id  PK
+  * quiz_id  FK
+  bank_version_id  FK
+}
+entity "quiz_submissions" as t_quiz_submissions {
+  * id  PK
+  * quiz_id  FK
+  * user_id  FK
+}
+entity "quiz_sessions" as t_quiz_sessions {
+  * quiz_id  PK,FK
+  * user_id  PK,FK
+  submission_id  FK
+}
+entity "bank_questions" as t_bank_questions {
+  * id  PK
+  * course_id  FK
+  section_id  FK
+  * status  
+}
+entity "bank_question_versions" as t_bank_question_versions {
+  * id  PK
+  * question_id  UQ,FK
+  * version  UQ
+}
+entity "essay_gradings" as t_essay_gradings {
+  * id  PK
+  * instructor_id  FK
+  course_id  FK
+  lesson_id  FK
+}
+entity "class_grade_policies" as t_class_grade_policies {
+  * class_id  PK,FK
+  final_quiz_id  FK
+  midterm_quiz_id  FK
+}
+entity "class_grade_appeals" as t_class_grade_appeals {
+  * class_id  PK,FK
+  * student_id  PK,FK
+  * published_at  PK
+  reviewer_id  FK
+}
+entity "class_grade_exemptions" as t_class_grade_exemptions {
+  * class_id  PK,FK
+  * student_id  PK,FK
+  * assignment_id  PK,FK
+}
+entity "published_class_grades" as t_published_class_grades {
+  * class_id  PK,FK
+  * student_id  PK,FK
+}
+entity "course_classes" as t_course_classes #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * semester_id  FK
+  * name  
+  * code  UQ
+  * invite_hash  UQ
+  facilitator_id  FK
+}
+entity "course_sections" as t_course_sections #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * title  
+}
+entity "courses" as t_courses #FDF0D6 {
+  * id  PK
+  * title  
+  * instructor_id  FK
+  * status  
+  * slug  UQ
+  category_id  FK
+  education_level_id  FK
+  prerequisite_id  FK
+}
+entity "lessons" as t_lessons #FDF0D6 {
+  * id  PK
+  * course_id  FK
+  * title  
+  section_id  FK
+}
+entity "users" as t_users #FDF0D6 {
+  * id  PK
+  * email  UQ
+  * name  
+  * role  
+}
+t_assignments ||--o{ t_assignment_submissions : assignment_id
+t_users |o--o{ t_assignment_submissions : graded_by
+t_users ||--o{ t_assignment_submissions : student_id
+t_courses ||--o{ t_assignments : course_id
+t_course_classes |o--o{ t_assignments : class_id
+t_bank_questions ||--o{ t_bank_question_versions : question_id
+t_courses ||--o{ t_bank_questions : course_id
+t_course_sections |o--o{ t_bank_questions : section_id
+t_course_classes ||--o{ t_class_grade_appeals : class_id
+t_users |o--o{ t_class_grade_appeals : reviewer_id
+t_users ||--o{ t_class_grade_appeals : student_id
+t_assignments ||--o{ t_class_grade_exemptions : assignment_id
+t_course_classes ||--o{ t_class_grade_exemptions : class_id
+t_users ||--o{ t_class_grade_exemptions : student_id
+t_course_classes ||--o| t_class_grade_policies : class_id
+t_quizzes |o--o{ t_class_grade_policies : final_quiz_id
+t_quizzes |o--o{ t_class_grade_policies : midterm_quiz_id
+t_courses |o--o{ t_essay_gradings : course_id
+t_users ||--o{ t_essay_gradings : instructor_id
+t_lessons |o--o{ t_essay_gradings : lesson_id
+t_course_classes ||--o{ t_published_class_grades : class_id
+t_users ||--o{ t_published_class_grades : student_id
+t_bank_question_versions |o--o{ t_quiz_questions : bank_version_id
+t_quizzes ||--o{ t_quiz_questions : quiz_id
+t_quizzes ||--o{ t_quiz_sessions : quiz_id
+t_quiz_submissions |o--o{ t_quiz_sessions : submission_id
+t_users ||--o{ t_quiz_sessions : user_id
+t_quizzes ||--o{ t_quiz_submissions : quiz_id
+t_users ||--o{ t_quiz_submissions : user_id
+t_lessons |o--o{ t_quizzes : lesson_id
+t_courses ||--o{ t_quizzes : course_id
+@enduml

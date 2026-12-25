@@ -402,6 +402,10 @@ def test_demo_settlement_excludes_ambiguous_orders():
     from app.models.checkout import DemoOrder, DemoEarning, DemoPayment, DemoPayout, DemoRefund
 
     def check(session):
+        # Restore the historical schema only in this rolled-back transaction.
+        restore = runpy.run_path(str(Path(__file__).parents[1] / "alembic/versions/0051_retire_modules.py"))["downgrade"]
+        with Operations.context(MigrationContext.configure(session.connection())):
+            restore()
         upgrade = runpy.run_path(str(Path(__file__).parents[1] / "alembic/versions/0040_demo_payouts.py"))["upgrade"]
         key = uuid4().hex
         people = [User(name="QA", email=f"{key}-{i}@example.org", role=role, hashed_password="unused")

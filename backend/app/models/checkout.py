@@ -4,7 +4,16 @@ from decimal import Decimal
 from sqlalchemy import DateTime, ForeignKey, Numeric, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base
+from sqlalchemy.orm import DeclarativeBase
+from app.core.database import Base as LiveBase
+
+
+class Base(DeclarativeBase):
+    """Historical mappings for migration tests, excluded from startup DDL."""
+
+
+for table in ("users", "courses"):
+    LiveBase.metadata.tables[table].to_metadata(Base.metadata)
 
 
 class DemoOrder(Base):

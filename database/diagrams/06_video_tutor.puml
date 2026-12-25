@@ -1,0 +1,35 @@
+@startuml
+title Hỏi gia sư tại một mốc video
+actor "Học viên" as HV
+participant "Next.js" as UI
+participant "API khóa học" as API
+database "PostgreSQL" as DB
+participant "Dịch vụ AI" as AI
+HV -> UI : Đặt câu hỏi tại giây t
+UI -> API : POST /api/v1/ai-tutor/chat\nBài, câu hỏi, giây t và ảnh nếu có
+API -> DB : Tìm bài và kiểm tra quyền truy cập khóa
+alt Bài không có, sai khóa hoặc không có quyền
+  API --> UI : Từ chối yêu cầu
+else Có quyền
+  API -> API : Kiểm tra ảnh nếu có và hạn mức
+  alt Ảnh không hợp lệ hoặc vượt hạn mức
+    API --> UI : Báo lỗi
+  else Được phép hỏi
+    API -> API : Chọn đoạn phụ đề theo thời gian
+    opt Thiếu bản chung và có phụ đề cá nhân theo mốc
+      API -> API : Đánh dấu dữ liệu chưa xác minh, chỉ dùng trong lượt hỏi
+    end
+    API -> DB : Lưu câu hỏi, lưu riêng ảnh có hạn dùng 24 giờ nếu có
+    API -> AI : POST /api/v1/rag/ask/stream
+    AI -> DB : Tra cứu kiến thức giới hạn theo bài khi cần
+    loop Truyền phản hồi
+      AI --> API : Nội dung hoặc thông báo lỗi
+      API --> UI : Sự kiện SSE
+      UI --> HV : Cập nhật câu trả lời
+    end
+    opt Có câu trả lời để lưu
+      API -> DB : Lưu nội dung và nguồn
+    end
+  end
+end
+@enduml
