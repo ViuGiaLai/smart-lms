@@ -1,0 +1,45 @@
+✔ export respects timezone, date-only events and links to the selected meeting (23.5364ms)
+✔ long Vietnamese names survive folding and cannot add a new event (1.1828ms)
+✔ slug to room reuses only the response body within the account (153.7762ms)
+✔ locked preview is refreshed after enrollment (13.0557ms)
+✔ starting navigation shares a single request with the room and preserves resume time (9.4387ms)
+✔ standalone Dubbing installation does not require the frame extension (4.5024ms)
+✔ absence of the extension icon is not evidence of a playback control (0.9675ms)
+✔ a verified player control also works if the icon probe is blocked (0.5243ms)
+✔ Dubbing 4.8.1 sidebar routes settings and playback to separate native actions once (3.4791ms)
+✔ unavailable or disabled sidebar never reports an action as sent (0.9622ms)
+✔ Frame and caption bridges reply only to the lesson origin on http://localhost:3000 (71.7052ms)
+✔ Dubbing player toggles once on http://localhost:3000 (27.7805ms)
+✔ Dubbing popup requires a deliberate settings click on http://localhost:3000 (24.5281ms)
+✔ Frame and caption bridges reply only to the lesson origin on http://127.0.0.1:3000 (3.1282ms)
+✔ Dubbing player toggles once on http://127.0.0.1:3000 (2.0974ms)
+✔ Dubbing popup requires a deliberate settings click on http://127.0.0.1:3000 (2.243ms)
+✔ Frame and caption bridges reply only to the lesson origin on https://ailearn.viuphuthien.id.vn (3.1686ms)
+✔ Dubbing player toggles once on https://ailearn.viuphuthien.id.vn (2.4014ms)
+✔ Dubbing popup requires a deliberate settings click on https://ailearn.viuphuthien.id.vn (1.5478ms)
+✔ hover, focus and click share student dashboard and progress reads (184.8854ms)
+✔ prefetch respects roles and explicit refresh bypasses fresh data (17.9296ms)
+✔ instructor pages reuse the pending requests started by the menu (12.3236ms)
+✔ Đề AI thiếu hoặc mâu thuẫn đáp án không được gán A (9.5942ms)
+✔ Phương án trùng được xác định sau khi bỏ khoảng trắng và chuẩn hóa Unicode (4.0888ms)
+✔ Đề từ phụ đề dài lấy mẫu toàn bài, giữ nguyên bài ngắn (0.9059ms)
+✔ Các yêu cầu đồng thời chỉ gia hạn một lần và giữ cả hai token mới (74.364ms)
+✔ Lỗi mạng giữ nguyên phiên, máy chủ thu hồi phiên mới chuyển về đăng nhập (6.5075ms)
+✔ Không gửi dữ liệu sang máy chủ khác hoặc ghi đè phiên mới khi đang gia hạn (5.9943ms)
+✔ timers preserve seconds and distinguish short sessions from no activity (1.8598ms)
+✔ completed lessons alone never issue a certificate or restart the course (0.8364ms)
+✔ unavailable quizzes do not open an attempt (108.4946ms)
+✔ resume a timed attempt and distinguish retry from first attempt (0.3136ms)
+✔ resume the saved lesson, preserve deadlines and separate watched time from completion (0.3522ms)
+✔ real timestamps and gaps (4.1157ms)
+✔ only pause while crossing a new question without seeking (0.513ms)
+✔ no invented timing for old reviews or stale positions (0.8746ms)
+✔ a technical English caption never turns into a fill-in-the-blank task (0.6545ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2164.9304
